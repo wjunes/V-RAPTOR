@@ -88,6 +88,15 @@ async function rendererProbe() {
     });
   }
 
+  // Fluidez: pausa más larga del hilo de la interfaz durante la prueba de Internet.
+  let lastTick = performance.now();
+  let maxLag = 0;
+  const lagTimer = setInterval(() => {
+    const now = performance.now();
+    maxLag = Math.max(maxLag, now - lastTick - 50);
+    lastTick = now;
+  }, 50);
+
   // Prueba de Internet de punta a punta contra el servidor ndt7 local.
   const button = (text) => [...main.querySelectorAll('button')].find((b) => b.textContent === text || b.textContent.startsWith(text));
   location.hash = '#/internet';
@@ -101,6 +110,8 @@ async function rendererProbe() {
     const rows = main.querySelectorAll('.data-table tbody tr').length;
     return badge && rows === 1 ? { status: badge.textContent, download: main.querySelector('[aria-label="Download"]')?.dataset.state, jitter: main.querySelector('[aria-label="Jitter"]')?.dataset.state, loss: main.querySelector('[aria-label="Pérdida de paquetes"] .card-value')?.textContent } : null;
   }, 40000);
+  clearInterval(lagTimer);
+  r.maxLagMs = Math.round(maxLag);
   const canvas = main.querySelector('.chart-box canvas');
   r.chartDrawn = Boolean(canvas && canvas.width > 0 && canvas.height > 0);
   start?.click();
@@ -236,7 +247,7 @@ async function rendererProbe() {
   return r;
 }
 
-export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir = null } = {}) {
+export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir = null, startupMs = null, getMetrics = () => [], logFile = null } = {}) {
   const checks = [];
   const check = (name, pass, detail) => checks.push({ name, pass: Boolean(pass), ...(pass ? {} : { detail }) });
 
@@ -299,6 +310,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     );
     check('Internet: la pérdida de paquetes se informa como no medida', r.internetResult?.loss === 'No medida', r.internetResult);
     check('Internet: gráfico de throughput dibujado', r.chartDrawn);
+    check(`Rendimiento: la interfaz sigue fluida durante la medición (pausa máxima ${r.maxLagMs} ms)`, r.maxLagMs < 300, r.maxLagMs);
     check('Internet: la cancelación se registra', r.cancelResult === 'Cancelada', r.cancelResult);
     check('Internet: ambas pruebas quedan guardadas', r.internetState?.data?.recent?.length === 2 && r.internetState.data.dailyCount === 2, r.internetState);
     check('Internet: rechaza selección de servidor inválida', r.badSelection?.error?.code === 'E_INVALID_ARG', r.badSelection);
@@ -338,7 +350,30 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('autoverificación sin excepciones', false, String(err?.stack ?? err));
   }
 
+  // Rendimiento y registro técnico.
+  const perf = { startupMs: startupMs === null ? null : Math.round(startupMs) };
+  try {
+    const metrics = getMetrics();
+    perf.processes = metrics.length;
+    perf.workingSetMb = Math.round(metrics.reduce((a, m) => a + (m.memory?.workingSetSize ?? 0), 0) / 1024);
+    perf.mainHeapMb = Math.round(process.memoryUsage().heapUsed / 1024 / 1024);
+  } catch {
+    /* métricas no disponibles */
+  }
+  check(`Rendimiento: arranque hasta la interfaz cargada (${perf.startupMs} ms)`, perf.startupMs !== null && perf.startupMs < 8000, perf);
+  check(`Rendimiento: memoria total de la app (${perf.workingSetMb} MB en ${perf.processes} procesos)`, perf.workingSetMb > 0 && perf.workingSetMb < 1500, perf);
+  if (logFile) {
+    let text = '';
+    try {
+      text = readFileSync(logFile, 'utf8');
+    } catch {
+      /* no existe */
+    }
+    check('Registro técnico: el archivo de log existe y registra el inicio', /INFO \[app\] V-RAPTOR .* iniciado/.test(text), text.slice(0, 300));
+  }
+
   const result = {
+    perf,
     passed: checks.every((c) => c.pass),
     versions: { electron: process.versions.electron, node: process.versions.node, chrome: process.versions.chrome },
     checks,

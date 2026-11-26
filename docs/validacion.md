@@ -1,0 +1,61 @@
+# Validación y criterios de aceptación
+
+> Fase 9 · 2026-11-26 · Equipo de referencia: Windows 11 Pro (es-UY), Wi-Fi 802.11ac, conexión a Internet con salida por Buenos Aires (M-Lab)
+
+## 1. Pruebas automáticas
+
+| Conjunto | Comando | Contenido | Resultado |
+| --- | --- | --- | --- |
+| Unitarias e integración | `npm test` | 209 pruebas: intérpretes con salidas reales de Windows e iperf3, procesos reales (ping, tracert, PowerShell), servidores locales (ndt7, TCP, HTTP), base de datos, reportes, rendimiento, sintaxis | 209/209 en verde |
+| Autoverificación de la app real | `npm run test:electron` (incluida en `npm test`) | 74 verificaciones dentro de Electron: seguridad, las 8 secciones, temas, pruebas de Internet, LAN y diagnóstico de punta a punta, historial, exportación (PDF real), rendimiento, registro técnico | 74/74 |
+| Empaquetado | `npm run test:package` | Build `--dir`, fuses, contenido del ASAR, prueba de humo de la app empaquetada, `RunAsNode`, metadatos del ejecutable | 7/7 |
+
+## 2. Rendimiento
+
+| Medida | Resultado | Umbral |
+| --- | --- | --- |
+| Arranque hasta la interfaz cargada | 1,1 s | < 8 s |
+| Pausa máxima del hilo de la interfaz durante una prueba de Internet a > 2 Gbps (servidor local) | 21 ms | < 300 ms |
+| Memoria total de la app (5 procesos) | ~600 MB | < 1,5 GB |
+| Historial con 20 000 pruebas (27 MB): listar un mes | 5 ms | < 200 ms |
+| Ídem: última página / filtro por estado / 500 puntos para el gráfico | 10 / 90 / 42 ms | < 300 / — / < 500 ms |
+| Exportar 10 000 pruebas: CSV / JSON | 177 ms / 595 ms | < 3 s / < 5 s |
+| HTML del PDF con 2000 filas | 59 ms | < 3 s |
+
+Las mediciones intensivas corren en procesos separados: el `utilityProcess` para Internet y procesos hijos para iperf3, ping y tracert. La interfaz nunca ejecuta trabajo de red.
+
+## 3. Validación de las mediciones
+
+| Medición | Contraste | Resultado |
+| --- | --- | --- |
+| Información de red | `os.networkInterfaces()` de Node y `System.Net.NetworkInformation` de .NET (APIs distintas de Windows) | IPv4, MAC, gateway, DNS y velocidad de enlace coinciden (prueba automática) |
+| Internet (NDT7) | Valores del cliente frente a los del servidor (TCPInfo) en pruebas reales contra M-Lab | Download 197–205 Mbps (cliente) frente a 203–210 (servidor, con sobrecarga TLS/WS); upload coherente entre extremos; latencia 15–16 ms frente a MinRTT 11–14 ms |
+| LAN (iperf3) | Salidas reales de iperf 3.20 (TCP, inverso, flujos paralelos, UDP, `--json-stream`, error, servidor) | Interpretación exacta en todos los casos |
+| Ping / traceroute | Salidas reales de Windows es-UY; ejecución real contra 127.0.0.1; traceroute real a 8.8.8.8 desde la app | Mismos saltos que `tracert` en la línea de comandos |
+| Diagnóstico guiado | Red real | Los 5 niveles correctos |
+
+## 4. Criterios de aceptación (especificación §15)
+
+| # | Criterio | Estado | Evidencia |
+| --- | --- | --- | --- |
+| 1 | La aplicación se instala y ejecuta correctamente | **Parcial** | Se ejecuta en desarrollo y empaquetada (prueba de humo). El instalador es de la Fase 10. |
+| 2 | La interfaz no se bloquea durante las pruebas | Cumple | Pausa máxima de 21 ms durante una medición |
+| 3 | Las mediciones son reales y reproducibles | Cumple, con pendientes manuales | §3; contraste externo en §5 |
+| 4 | Se diferencia Internet de LAN | Cumple | Módulos, tablas e informes separados; etiquetas de origen (SO / Medido / Usuario) |
+| 5 | Los resultados incluyen unidades correctas | Cumple | Mbps = 10^6 bit/s y ms en la interfaz, las columnas de exportación y los informes |
+| 6 | Los errores están controlados | Cumple | Códigos estables, mensajes en español, registro técnico y recuperación ante caídas |
+| 7 | El historial funciona correctamente | Cumple | Pruebas unitarias y autoverificación (listar, filtrar, comparar, exportar, eliminar) |
+| 8 | Los reportes reflejan los datos reales | Cumple | Se generan desde la base de datos; PDF revisado visualmente |
+| 9 | Sin vulnerabilidades evidentes en la configuración de Electron | Cumple | [auditoria-seguridad.md](auditoria-seguridad.md): 20/20 |
+| 10 | La aplicación puede empaquetarse para Windows | Cumple (sin instalador) | `npm run test:package`. Instalador y firma en la Fase 10. |
+| 11 | La documentación está actualizada | Cumple | README, especificación, arquitectura, metodología, base de datos, dependencias, auditoría y este documento. Manual de usuario: Fase 10. |
+| 12 | Las pruebas de aceptación están completadas | **Pendiente** | §5 |
+
+## 5. Pruebas de aceptación manuales pendientes
+
+Requieren equipos o condiciones que no están disponibles en el entorno de desarrollo:
+
+1. **Internet:** alternar pruebas con <https://speed.measurementlab.net/> (cliente oficial de M-Lab) en las mismas condiciones, de preferencia por cable, y anotar la dispersión.
+2. **LAN:** con un `iperf3.exe` real entre dos equipos, probar cliente, servidor (con el aviso del Firewall de Windows), TCP, UDP y sentido inverso, y contrastar con la misma prueba hecha desde la línea de comandos.
+3. **Información de red:** un equipo con Ethernet física y uno con Windows en inglés.
+4. **Instalación:** instalar, desinstalar y actualizar en un Windows 10 y un Windows 11 limpios, con un usuario sin privilegios de administrador (Fase 10).

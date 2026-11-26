@@ -3,8 +3,9 @@
 | Paquete | Versión | Tipo | Licencia | Motivo | Alternativa nativa evaluada | Incorporado |
 | --- | --- | --- | --- | --- | --- | --- |
 | `electron` | 45.5.0 (exacta) | dev | MIT | Runtime de la aplicación | — | Fase 2 |
-| `chart.js` | 4.6.2 (exacta) | runtime (interfaz) | MIT | Gráfico de throughput de la prueba de Internet | Canvas/SVG a mano: más código y más errores de escalas | Fase 5 |
+| `chart.js` | 4.6.2 (exacta) | dev (se copia a `src/renderer/vendor`) | MIT | Gráficos de throughput y de evolución | Canvas/SVG a mano: más código y más errores de escalas | Fase 5; pasó a dev en la Fase 9 |
 | `ws` | 8.23.0 (exacta) | runtime (proceso de medición) | MIT | Cliente WebSocket del protocolo ndt7 | `WebSocket` nativo de Node. Descartado: ver abajo | Fase 5 (aprobado por el usuario) |
+| `electron-builder` | 26.18.0 (exacta) | dev | MIT | Empaquetado, fuses de seguridad y, en la Fase 10, el instalador | Electron Forge (decisión D6) | Fase 9 |
 
 ## Por qué `ws` y no el `WebSocket` nativo
 
@@ -58,6 +59,8 @@ Incluidas en Windows 10/11. Se ejecutan solo mediante `safe-exec`, por ruta abso
 | --- | --- | --- |
 | M-Lab Locate API v2 y servidores ndt7 | Prueba de Internet | [Política de uso aceptable](https://www.measurementlab.net/aup/) y [privacidad](https://www.measurementlab.net/privacy/). Los resultados son públicos e incluyen la IP. Máximo 40 pruebas por usuario por día. Las integraciones comerciales deben contribuir a la plataforma. |
 
-## Previstas (todavía no incorporadas)
+## Auditoría de dependencias
 
-- Empaquetador (`electron-builder`) y `@electron/fuses`: Fases 9–10.
+- **Producción** (`npm audit --omit=dev`): 0 vulnerabilidades.
+- **Desarrollo:** 9 avisos de severidad moderada por `minimatch` dentro de `electron-builder`. Es un riesgo aceptado, porque no se distribuye y solo procesa nuestra propia configuración (detalle en [auditoria-seguridad.md](auditoria-seguridad.md)).
+- **Scripts de instalación:** npm 12 no ejecuta los de las dependencias. El script omitido de `electron-winstaller` corresponde a Squirrel, que no se usa.

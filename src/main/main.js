@@ -35,6 +35,8 @@ import { createHistoryRepository } from '../persistence/history.js';
 import { createHistoryService } from './history.js';
 import { registerHistoryHandlers } from './ipc/handlers/history.js';
 import { renderPdf } from './report-window.js';
+import { createLogger } from './logger.js';
+import { runSmokeTest } from './smoke-test.js';
 
 const SRC_DIR = path.resolve(import.meta.dirname, '..');
 const RENDERER_DIR = path.join(SRC_DIR, 'renderer');
@@ -66,7 +68,12 @@ if (selfTest) {
   app.setPath('userData', profileDir);
 }
 
-if (!selfTest && !app.requestSingleInstanceLock()) {
+// Prueba de humo (también en la app empaquetada): perfil temporal junto al archivo de resultado.
+const smokeArg = process.argv.find((a) => a.startsWith('--smoke-test='));
+const smokeOut = smokeArg ? path.resolve(smokeArg.slice('--smoke-test='.length)) : null;
+if (smokeOut && !selfTest) app.setPath('userData', path.join(path.dirname(smokeOut), 'smoke-profile'));
+
+if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   registerAppSchemePrivileges(protocol);
@@ -78,6 +85,15 @@ if (!selfTest && !app.requestSingleInstanceLock()) {
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
+  });
+
+  // Registro técnico (§8). En desarrollo también se muestra en la consola.
+  const log = createLogger({ dir: path.join(app.getPath('userData'), 'logs'), echo: !app.isPackaged });
+  process.on('uncaughtException', (err) => log.error('main', 'excepción no controlada', err));
+  process.on('unhandledRejection', (err) => log.error('main', 'promesa rechazada sin manejar', err));
+  // Caídas de procesos auxiliares (GPU, red, medición): se registran; la app sigue funcionando.
+  app.on('child-process-gone', (_e, d) => {
+    if (d.reason !== 'clean-exit') log.warn('proceso', `${d.type}${d.name ? ` (${d.name})` : ''} terminó: ${d.reason}, código ${d.exitCode}`);
   });
 
   const exec = createSafeExec({ tools: process.platform === 'win32' ? windowsSystemTools() : {} });
@@ -98,7 +114,7 @@ if (!selfTest && !app.requestSingleInstanceLock()) {
     const router = createIpcRouter({
       ipcMain,
       isTrustedOrigin,
-      onInternalError: (err, channel) => console.error(`[ipc:${channel}]`, err),
+      onInternalError: (err, channel) => log.error(`ipc:${channel}`, 'error interno', err),
     });
     registerAppHandlers(router, { name: PKG.productName ?? PKG.name, version: APP_VERSION, isPackaged: app.isPackaged }, { openExternal: (url) => shell.openExternal(url) });
     registerSettingsHandlers(router, settings);
@@ -123,7 +139,7 @@ if (!selfTest && !app.requestSingleInstanceLock()) {
       diagRepo = createDiagnosticsRepository(db);
       historyRepo = createHistoryRepository(db);
     } catch (err) {
-      console.error('[db]', err);
+      log.error('db', 'no se pudo abrir la base de datos', err);
       repo = unavailableRepository(err);
       lanRepo = unavailableRepository(err);
       diagRepo = unavailableRepository(err);
@@ -204,6 +220,35 @@ if (!selfTest && !app.requestSingleInstanceLock()) {
     mainWindow.on('closed', () => {
       mainWindow = null;
     });
+    // Si el proceso de la interfaz se cae, se registra y se recarga (como máximo 3 veces por minuto).
+    const reloads = [];
+    mainWindow.webContents.on('render-process-gone', (_e, d) => {
+      log.error('renderer', `la interfaz terminó: ${d.reason}, código ${d.exitCode}`);
+      if (d.reason === 'clean-exit' || !mainWindow || selfTest) return;
+      const t = Date.now();
+      while (reloads.length && t - reloads[0] > 60000) reloads.shift();
+      if (reloads.length >= 3) return log.error('renderer', 'demasiadas caídas seguidas; no se recarga');
+      reloads.push(t);
+      mainWindow.reload();
+    });
+    log.info('app', `V-RAPTOR ${APP_VERSION} iniciado (Electron ${process.versions.electron})`);
+
+    if (smokeOut && !selfTest) {
+      mainWindow.webContents.once('did-finish-load', async () => {
+        const ok = await runSmokeTest({
+          win: mainWindow,
+          outPath: smokeOut,
+          rendererDir: RENDERER_DIR,
+          workerPath: WORKER_PATH,
+          fork: (modulePath) => utilityProcess.fork(modulePath, [], { serviceName: 'V-RAPTOR prueba de humo' }),
+          renderPdf,
+          expectedVersion: APP_VERSION,
+          isPackaged: app.isPackaged,
+        });
+        app.exit(ok ? 0 : 1);
+      });
+      mainWindow.webContents.once('did-fail-load', () => app.exit(1));
+    }
 
     if (selfTest) {
       const consoleErrors = [];
@@ -213,7 +258,7 @@ if (!selfTest && !app.requestSingleInstanceLock()) {
       mainWindow.webContents.once('did-finish-load', async () => {
         const loaded = new URL(mainWindow.webContents.getURL());
         loaded.hash = '';
-        const ok = loaded.href === APP_ENTRY_URL && (await runSelfTest(mainWindow, selfTestOut, { consoleErrors, exportDir: selfTestTargets?.exportDir }));
+        const ok = loaded.href === APP_ENTRY_URL && (await runSelfTest(mainWindow, selfTestOut, { consoleErrors, exportDir: selfTestTargets?.exportDir, startupMs: process.uptime() * 1000, getMetrics: () => app.getAppMetrics(), logFile: log.file }));
         app.exit(ok ? 0 : 1);
       });
       mainWindow.webContents.once('did-fail-load', () => app.exit(1));

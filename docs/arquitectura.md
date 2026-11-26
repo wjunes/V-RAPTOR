@@ -1,6 +1,6 @@
 # Arquitectura implementada
 
-> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 8 (2026-11-26).
+> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 9 (2026-11-26).
 > La metodología de cada dato está en [metodologia-medicion.md](metodologia-medicion.md).
 
 ## Runtime verificado
@@ -131,7 +131,20 @@ Renderer ──internet:start──▶ Main (internet-test.js)
 - **Comparación:** de 2 a 5 pruebas de Internet o LAN, con la diferencia porcentual respecto de la referencia y su color (mejor o peor según la métrica).
 - **Versión de la app:** se lee del `package.json` del proyecto, no de `app.getVersion()`, que devuelve la de Electron cuando la app se lanza desde otro punto de entrada.
 
-## Recursos gráficos
+## Robustez y empaquetado (Fase 9)
+
+- **Registro técnico** (`main/logger.js`): errores internos de IPC, falla de la base de datos, excepciones no controladas y caídas de procesos. Archivo en `userData/logs`, con rotación.
+- **Recuperación:** si el renderer se cae, se recarga (como máximo 3 veces por minuto). Las caídas de procesos auxiliares (GPU, red, medición) se registran sin cerrar la app.
+- **Prueba de humo** (`main/smoke-test.js`, `--smoke-test=<archivo>`):
+  - Funciona también en la app empaquetada: verifica aislamiento, carga desde el ASAR, script de PowerShell, base de datos, proceso de medición, PDF y que las herramientas de desarrollo estén deshabilitadas.
+  - Usa un perfil temporal y no hace mediciones.
+  - La autoverificación completa sigue disponible solo en desarrollo.
+- **Empaquetado:**
+  - `electron-builder` con la configuración en `package.json` (`build`): ASAR, ícono, metadatos del ejecutable y fuses de seguridad.
+  - Se empaquetan solo `src/` (sin `.md` ni source maps), `package.json`, `LICENSE` y la dependencia de producción `ws`.
+  - Detalle en [auditoria-seguridad.md](auditoria-seguridad.md).
+
+
 
 - **Logo:** `src/img/V-RAPTOR.png` se muestra en la barra lateral y en "Acerca de". El protocolo `app://` monta `src/img` en `/img/` con las mismas protecciones contra path traversal; el archivo no se duplica dentro del renderer.
 - **Ícono:** `src/icons/V-RAPTOR.ico` (256×256) es el ícono de la ventana y de la barra de tareas. El ícono del ejecutable y del instalador se configura en el empaquetado (Fase 10).
