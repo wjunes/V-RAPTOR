@@ -67,6 +67,18 @@ export function oneOf(allowed) {
   };
 }
 
+/** Arreglo de elementos validados, con cantidad acotada y sin duplicados. */
+export function arrayOf(validator, { minLength = 0, maxLength = 100 } = {}) {
+  return (value, path = '') => {
+    if (!Array.isArray(value)) fail(path, 'se esperaba una lista');
+    if (value.length < minLength) fail(path, `al menos ${minLength} elemento(s)`);
+    if (value.length > maxLength) fail(path, `como máximo ${maxLength} elementos`);
+    const out = value.map((v, i) => validator(v, `${path}[${i}]`));
+    if (new Set(out).size !== out.length) fail(path, 'elementos repetidos');
+    return out;
+  };
+}
+
 /** Marca una propiedad como opcional dentro de object(). */
 export function optional(validator) {
   const wrapped = (value, path) => (value === undefined ? undefined : validator(value, path));

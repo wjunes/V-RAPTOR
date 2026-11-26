@@ -19,7 +19,12 @@ export async function render() {
   return el(
     'div',
     { class: 'page' },
-    el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Acerca de' }), el('p', { text: 'V-RAPTOR · Medición y diagnóstico de redes e Internet.' })),
+    el(
+      'header',
+      { class: 'page-header about-header' },
+      el('img', { class: 'about-logo', src: 'img/V-RAPTOR.png', alt: 'Logotipo de V-RAPTOR', width: '160', height: '160' }),
+      el('div', {}, el('h1', { tabindex: '-1', text: 'Acerca de' }), el('p', { text: 'V-RAPTOR · Medición y diagnóstico de redes e Internet.' })),
+    ),
     el(
       'section',
       { class: 'panel', 'aria-labelledby': 'env-title' },

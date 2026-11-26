@@ -30,7 +30,8 @@ test('descarga: cuenta bytes, recibe mediciones del servidor y respeta el subpro
 test('subida: envía datos, crece el tamaño de mensaje y usa la medición del servidor', async (t) => {
   const srv = await startFakeNdt7Server({ durationMs: 5000 });
   t.after(() => srv.close());
-  const r = await runUpload({ url: `${srv.baseUrl}/ndt/v7/upload`, userAgent: UA, ...FAST });
+  // 1,5 s de subida: ~6 mediciones del servidor (cada 250 ms), margen para el umbral de 3 aunque la máquina esté cargada.
+  const r = await runUpload({ url: `${srv.baseUrl}/ndt/v7/upload`, userAgent: UA, ...FAST, uploadDurationMs: 1500 });
   assert.ok(r.numBytes > 1_000_000, `bytes: ${r.numBytes}`);
   assert.ok(r.lastServer.bytesReceived > 0);
   assert.ok(r.serverMessages >= 3, `mediciones del servidor durante la subida: ${r.serverMessages}`);
@@ -73,7 +74,9 @@ test('latencia en reposo con conexiones TCP reales', async (t) => {
 });
 
 test('prueba completa: fases, eventos y resultado', async (t) => {
-  const srv = await startFakeNdt7Server({ durationMs: 800 });
+  // 1,5 s por fase: el progreso de la subida depende de las mediciones del servidor (cada 250 ms),
+  // y con fases más cortas puede no llegar ninguna cuando la máquina está cargada.
+  const srv = await startFakeNdt7Server({ durationMs: 1500 });
   t.after(() => srv.close());
   const events = [];
   const locate = async () => [
@@ -82,7 +85,7 @@ test('prueba completa: fases, eventos y resultado', async (t) => {
   const result = await runInternetTest(
     { selection: { mode: 'auto' }, identity: { clientName: 'v-raptor', clientVersion: '0.1.0', userAgent: UA } },
     { signal: new AbortController().signal, emit: (e) => events.push(e) },
-    { locate, clientOptions: FAST },
+    { locate, clientOptions: { ...FAST, uploadDurationMs: 1500 } },
   );
   assert.deepEqual(events.filter((e) => e.type === 'phase').map((e) => e.phase), ['locate', 'latency', 'download', 'upload']);
   assert.ok(events.some((e) => e.type === 'progress' && e.direction === 'download'));

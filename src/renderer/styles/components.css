@@ -163,6 +163,11 @@
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
 }
 
+/* ---------- Acerca de ---------- */
+
+.about-header { flex-direction: row; align-items: center; gap: 20px; }
+.about-logo { width: 160px; height: 160px; object-fit: contain; }
+
 /* ---------- Paneles ---------- */
 
 .panel {
@@ -301,6 +306,31 @@
 .data-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
 .data-table th { color: var(--text-muted); font-size: 0.8rem; font-weight: 600; }
 .data-table td.num { text-align: right; }
+
+/* ---------- Diagnóstico ---------- */
+
+.step-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.step { padding: 10px 14px; border: 1px solid var(--border); border-left-width: 4px; border-radius: var(--radius-sm); }
+.step p { color: var(--text-muted); font-size: 0.85rem; margin-top: 4px; }
+.step[data-status='ok'] { border-left-color: var(--ok); }
+.step[data-status='warn'] { border-left-color: var(--warn); }
+.step[data-status='fail'] { border-left-color: var(--danger); }
+.live-list li + li { margin-top: 2px; }
+.data-table td.wrap { white-space: normal; min-width: 240px; }
+.form-row-wide { grid-template-columns: minmax(280px, 640px); }
+select.input { padding-right: 28px; }
+
+/* ---------- Historial ---------- */
+
+.action-bar { flex-wrap: wrap; }
+.input.input-inline { width: auto; }
+.btn-danger { border-color: var(--danger); background: var(--danger); color: var(--surface); }
+.btn-danger:hover { filter: brightness(0.92); background: var(--danger); }
+.compare-table th[scope='row'] { color: var(--text-muted); font-weight: 600; }
+.delta { font-size: 0.8rem; }
+.delta-ok { color: var(--ok); }
+.delta-danger { color: var(--danger); }
+.delta-neutral { color: var(--text-muted); }
 
 /* ---------- Formularios ---------- */
 

@@ -40,6 +40,18 @@ Incluidas en Windows 10/11. Se ejecutan solo mediante `safe-exec`, por ruta abso
 | `WindowsPowerShell\v1.0\powershell.exe` (5.1) | Script de solo lectura de información de red (CIM) | Fase 4 |
 | `netsh.exe` (invocado dentro del script) | `wlan show interfaces` para datos Wi-Fi | Fase 4 |
 
+## Herramientas provistas por el usuario
+
+| Herramienta | Uso | Notas |
+| --- | --- | --- |
+| `iperf3.exe` (3.x, BSD-3) | Medición LAN | No se incluye con V-RAPTOR (D4). Se elige con el diálogo nativo y se verifica con `--version`. ESnet no publica binarios para Windows. |
+
+## Herramientas de desarrollo (no se distribuyen)
+
+| Herramienta | Uso |
+| --- | --- |
+| Docker + `alpine:3` con el paquete `iperf3` | Generar las salidas reales de iperf3 usadas como fixtures (`tests/fixtures/iperf3/`) |
+
 ## Servicios externos
 
 | Servicio | Uso | Condiciones |

@@ -7,6 +7,7 @@
 > - **D9:** se eliminó `.dist/` (estaba vacía); el empaquetado irá a `out/`.
 > - **D8 (licencia):** MIT (decidido al iniciar la Fase 3).
 > - **D2 / D3 (Fase 5):** se implementó M-Lab NDT7. El jitter se mide con 10 conexiones TCP en reposo, con la fórmula de la §4.4. La pérdida de paquetes no se mide.
+> - **D4 (Fase 6):** iperf3 lo provee el usuario y se verifica antes de usarlo. Las pruebas LAN solo admiten destinos de red local.
 > - **Dependencia nueva (Fase 5, aprobada):** `ws` reemplaza al WebSocket nativo por un defecto de undici 7.30.2 en Electron 45 (ver docs/dependencias.md).
 
 ---

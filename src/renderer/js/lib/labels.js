@@ -63,6 +63,13 @@ export const TEST_STATUS = Object.freeze({
   timeout: ['Tiempo agotado', 'danger'],
 });
 
+export const LAN_DIRECTION = Object.freeze({
+  upload: 'Este equipo envía',
+  download: 'Este equipo recibe (-R)',
+});
+
+export const LAN_ROLE = Object.freeze({ client: 'Cliente', server: 'Servidor' });
+
 export const TEST_PHASES = Object.freeze([
   ['locate', 'Localizar servidor'],
   ['latency', 'Latencia en reposo'],

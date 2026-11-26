@@ -51,6 +51,7 @@ const TEXT_PAIRS = [
   ['text', 'danger-soft'],
   ['user', 'user-soft'],
   ['user', 'surface'],
+  ['surface', 'danger'], // botón "Eliminar"
 ];
 
 // Indicadores no textuales (bordes de campos, foco): mínimo 3:1

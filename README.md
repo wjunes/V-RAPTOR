@@ -2,8 +2,8 @@
 
 Aplicación de escritorio para medición y diagnóstico de redes e Internet (Windows 10/11).
 
-> **Estado: Fase 5 (medición de Internet).** Prueba de download, upload, latencia y jitter con M-Lab NDT7, guardada localmente; información de red y comprobación de conectividad.
-> Todavía no hay medición LAN, diagnóstico avanzado ni historial completo: las secciones correspondientes lo indican explícitamente.
+> **Estado: Fase 8 (historial y reportes).** Medición de Internet (M-Lab NDT7), medición LAN (iperf3 provisto por el usuario), diagnóstico, información de red, e historial con filtros, comparación, eliminación y exportación a CSV, JSON y PDF.
+> Pendiente: auditoría final de seguridad y rendimiento (Fase 9) y empaquetado e instalador (Fase 10).
 
 ## Requisitos
 

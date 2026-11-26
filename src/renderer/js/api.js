@@ -24,6 +24,21 @@ export const api = Object.freeze({
     getInfo: () => unwrap(bridge.app.getInfo()),
     openExternal: (url) => unwrap(bridge.app.openExternal({ url })),
   }),
+  diag: Object.freeze({
+    getState: () => unwrap(bridge.diag.getState()),
+    /** @param {'ping'|'traceroute'|'dns'|'tcp'|'http'|'guided'} tool */
+    run: (tool, params) => unwrap(bridge.diag.run({ tool, params })),
+    cancel: (jobId) => unwrap(bridge.diag.cancel({ jobId })),
+    onEvent: (callback) => bridge.diag.onEvent(callback),
+  }),
+  history: Object.freeze({
+    /** @param {'internet'|'lan'|'diag'} kind @param {{ from?: string|null, to?: string|null, status?: string|null }} filter */
+    list: (kind, filter, limit = 50, offset = 0) => unwrap(bridge.history.list({ kind, filter, limit, offset })),
+    get: (kind, ids) => unwrap(bridge.history.get({ kind, ids })),
+    delete: (kind, ids) => unwrap(bridge.history.delete({ kind, ids })),
+    /** @param {'csv'|'csv-es'|'json'|'pdf'} format */
+    export: (kind, format, { ids = null, filter = null } = {}) => unwrap(bridge.history.export({ kind, format, ids, filter })),
+  }),
   internet: Object.freeze({
     getState: () => unwrap(bridge.internet.getState()),
     setConsent: (accepted) => unwrap(bridge.internet.setConsent({ accepted })),
@@ -33,6 +48,16 @@ export const api = Object.freeze({
     cancel: (jobId) => unwrap(bridge.internet.cancel({ jobId })),
     /** @returns {() => void} función para desuscribirse */
     onEvent: (callback) => bridge.internet.onEvent(callback),
+  }),
+  lan: Object.freeze({
+    getState: () => unwrap(bridge.lan.getState()),
+    chooseIperf: () => unwrap(bridge.lan.chooseIperf()),
+    clearIperf: () => unwrap(bridge.lan.clearIperf()),
+    /** @param {{ host: string, port: number, protocol: 'tcp'|'udp', direction: 'upload'|'download', durationS: number, streams: number, udpMbps?: number|null }} params */
+    startClient: (params) => unwrap(bridge.lan.startClient(params)),
+    startServer: (port) => unwrap(bridge.lan.startServer({ port })),
+    cancel: (jobId) => unwrap(bridge.lan.cancel({ jobId })),
+    onEvent: (callback) => bridge.lan.onEvent(callback),
   }),
   network: Object.freeze({
     getSnapshot: () => unwrap(bridge.network.getSnapshot()),

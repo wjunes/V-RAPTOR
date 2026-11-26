@@ -1,6 +1,5 @@
 /**
- * Mapa de secciones. Los módulos aún no implementados se declaran con `phase`
- * y se muestran como "no implementado" (nunca con datos de ejemplo).
+ * Mapa de secciones.
  * Sin DOM: se puede importar en Node para pruebas.
  */
 export const DEFAULT_ROUTE = 'panel';
@@ -8,31 +7,10 @@ export const DEFAULT_ROUTE = 'panel';
 export const ROUTES = Object.freeze([
   { path: 'panel', label: 'Panel', icon: 'dashboard', load: () => import('./views/dashboard.js') },
   { path: 'internet', label: 'Internet', icon: 'globe', load: () => import('./views/internet.js') },
-  {
-    path: 'lan',
-    label: 'Red local',
-    icon: 'lan',
-    phase: 6,
-    summary: 'Throughput real entre dos equipos de la red local mediante iperf3.',
-    scope: ['Modo cliente y modo servidor', 'Pruebas TCP, UDP e inversas', 'Requiere un segundo equipo con iperf3 o V-RAPTOR en modo servidor'],
-  },
-  {
-    path: 'diagnostico',
-    label: 'Diagnóstico',
-    icon: 'activity',
-    phase: 7,
-    summary: 'Herramientas de diagnóstico de conectividad.',
-    scope: ['Ping y traceroute', 'Resolución DNS', 'Conexión TCP y HTTP(S)', 'Diagnóstico guiado: gateway → DNS → Internet'],
-  },
+  { path: 'lan', label: 'Red local', icon: 'lan', load: () => import('./views/lan.js') },
+  { path: 'diagnostico', label: 'Diagnóstico', icon: 'activity', load: () => import('./views/diagnostics.js') },
   { path: 'adaptadores', label: 'Adaptadores', icon: 'adapter', load: () => import('./views/adapters.js') },
-  {
-    path: 'historial',
-    label: 'Historial',
-    icon: 'history',
-    phase: 8,
-    summary: 'Historial local de mediciones y diagnósticos.',
-    scope: ['Consulta y filtros por fecha', 'Comparación de resultados', 'Eliminación de registros', 'Exportación CSV, JSON y PDF'],
-  },
+  { path: 'historial', label: 'Historial', icon: 'history', load: () => import('./views/history.js') },
   { path: 'configuracion', label: 'Configuración', icon: 'settings', load: () => import('./views/settings.js') },
   { path: 'acerca', label: 'Acerca de', icon: 'info', load: () => import('./views/about.js') },
 ]);
@@ -48,5 +26,5 @@ export function findRoute(path) {
 }
 
 export function loadView(route) {
-  return route.load ? route.load() : import('./views/pending.js');
+  return route.load();
 }

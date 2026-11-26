@@ -63,18 +63,29 @@ function validateArgs(args) {
 }
 
 /**
+ * Normaliza la definición de una herramienta.
+ * Admite una ruta absoluta o { path, prefixArgs?, env? }. prefixArgs y env existen solo
+ * para que las pruebas ejecuten simuladores con Node; la interfaz nunca los define.
+ */
+function toolSpec(name, spec) {
+  const s = typeof spec === "string" ? { path: spec } : spec;
+  if (!s || typeof s.path !== "string" || (!path.isAbsolute(s.path) && !path.win32.isAbsolute(s.path))) {
+    throw new TypeError(`La herramienta ${name} debe tener ruta absoluta`);
+  }
+  const prefixArgs = s.prefixArgs ?? [];
+  validateArgs(prefixArgs);
+  return { path: s.path, prefixArgs, env: s.env ?? null };
+}
+
+/**
  * @param {object} opts
- * @param {Record<string, string>} opts.tools  nombre lógico → ruta absoluta del ejecutable
+ * @param {Record<string, string | { path: string, prefixArgs?: string[], env?: object }>} opts.tools
+ *        nombre lógico → ruta absoluta del ejecutable
  * @param {string} [opts.platform]
  */
 export function createSafeExec({ tools, platform = process.platform }) {
   const allowlist = new Map();
-  for (const [name, exe] of Object.entries(tools)) {
-    if (!path.isAbsolute(exe) && !path.win32.isAbsolute(exe)) {
-      throw new TypeError(`La herramienta ${name} debe tener ruta absoluta`);
-    }
-    allowlist.set(name, exe);
-  }
+  for (const [name, spec] of Object.entries(tools)) allowlist.set(name, toolSpec(name, spec));
   const running = new Set();
 
   /**
@@ -88,8 +99,8 @@ export function createSafeExec({ tools, platform = process.platform }) {
    * @returns {Promise<{ exitCode: number|null, stdout: string, stderr: string, durationMs: number }>}
    */
   function run(tool, args, { timeoutMs, signal, maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES, onStdout } = {}) {
-    const exe = allowlist.get(tool);
-    if (!exe) return Promise.reject(new VRaptorError(ErrorCode.FORBIDDEN, { detail: `herramienta no permitida: ${tool}` }));
+    const spec = allowlist.get(tool);
+    if (!spec) return Promise.reject(new VRaptorError(ErrorCode.FORBIDDEN, { detail: `herramienta no permitida: ${tool}` }));
     try {
       validateArgs(args);
     } catch (err) {
@@ -102,8 +113,9 @@ export function createSafeExec({ tools, platform = process.platform }) {
 
     return new Promise((resolve, reject) => {
       const started = process.hrtime.bigint();
-      const child = spawn(exe, args, {
+      const child = spawn(spec.path, [...spec.prefixArgs, ...args], {
         shell: false,
+        env: spec.env ? { ...process.env, ...spec.env } : process.env,
         windowsHide: true,
         detached: platform !== 'win32',
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -167,5 +179,14 @@ export function createSafeExec({ tools, platform = process.platform }) {
     running.clear();
   }
 
-  return { run, killAll, runningCount: () => running.size };
+  /**
+   * Registra o reemplaza una herramienta elegida por el usuario (p. ej. iperf3).
+   * Quien llama debe verificar antes que el ejecutable sea la herramienta esperada.
+   */
+  function setTool(name, spec) {
+    if (spec === null) allowlist.delete(name);
+    else allowlist.set(name, toolSpec(name, spec));
+  }
+
+  return { run, killAll, setTool, hasTool: (name) => allowlist.has(name), runningCount: () => running.size };
 }

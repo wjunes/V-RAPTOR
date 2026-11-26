@@ -1,6 +1,6 @@
 # Arquitectura implementada
 
-> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 5 (2026-11-26).
+> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 8 (2026-11-26).
 > La metodología de cada dato está en [metodologia-medicion.md](metodologia-medicion.md).
 
 ## Runtime verificado
@@ -95,6 +95,52 @@ Renderer ──internet:start──▶ Main (internet-test.js)
 - **Requisitos de M-Lab que dependen de una decisión del proyecto** (antes de distribuir):
   - La política de uso aceptable pide a los clientes de terceros una política de privacidad publicada, coherente con la de M-Lab e informando sobre GDPR.
   - Las integraciones de uso comercial deben contribuir a la plataforma (contacto: hello@measurementlab.net).
+
+## Medición LAN (Fase 6)
+
+- **Módulos:** `main/lan-test.js` (servicio) · `services/lan/iperf3.js` (argumentos, interpretación y errores, todo puro) · `core/net-address.js` (clasificación de IP) · `persistence/lan-tests.js` · `ipc/handlers/lan.js` · `views/lan.js`.
+- **iperf3 configurable:** `safe-exec` tiene ahora `setTool(name, spec)`, con el que el servicio registra el iperf3 elegido, una vez verificado. La ruta se guarda en la configuración (`iperf3Path`, clave interna que `settings:update` no acepta).
+- **Una medición a la vez:** comparte el `JobManager` con la prueba de Internet, así que una medición LAN y una de Internet nunca se ejecutan al mismo tiempo.
+- **Eventos:** `lan:event` (`started` / `listening` / `progress` / `finished`), con suscripción por el preload igual que en Internet.
+- **Autoverificación:** usa `tests/helpers/fake-iperf3.js`, ejecutado con el propio binario de Electron en modo Node (`ELECTRON_RUN_AS_NODE=1` solo para ese proceso hijo).
+
+## Diagnóstico (Fase 7)
+
+- **Módulos:** `main/diagnostics.js` (servicio) · `services/diagnostics/`: `ping.js`, `traceroute.js`, `dns.js`, `tcp-http.js` y `guided.js` (intérpretes y pruebas, sin Electron) · `persistence/diagnostics.js` · `ipc/handlers/diagnostics.js` · `views/diagnostics.js`.
+- **Canales:** `diag:run` recibe `{ tool, params }` y valida los parámetros con el esquema de esa herramienta. Los eventos llegan por `diag:event` (`progress` con ecos, saltos, intentos o pasos, y `finished`).
+- **Reutilización:**
+  - El guiado usa el snapshot de red (Fase 4), la comprobación de conectividad y el ping del propio servicio.
+  - `core/stats.js` concentra el cálculo de latencia y jitter que usan la prueba de Internet y el ping.
+
+## Historial y reportes (Fase 8)
+
+- **Módulos:**
+  - `persistence/history.js`: listado con filtros y paginación, lectura por ids y borrado, sobre las tres tablas.
+  - `persistence/rows.js`: conversión de filas e INSERT, compartidos por todos los repositorios.
+  - `reports/definitions.js` (columnas, observaciones y limitaciones) y `reports/export.js` (CSV, JSON y HTML del PDF): todo puro.
+  - `main/history.js` (servicio), `main/report-window.js` (PDF), `ipc/handlers/history.js` y `views/history.js`.
+- **Seguridad de las consultas:** los nombres de tabla salen de una lista fija (`HISTORY_TABLES`). Fechas, estado e ids van siempre como parámetros de SQLite. El IPC solo acepta un tipo de prueba válido, fechas ISO 8601, ids enteros sin repetir (como máximo 500) y formatos conocidos.
+- **Exportación:**
+  - **Destino:** la ruta la elige el usuario en el diálogo nativo; la interfaz solo recibe el nombre del archivo guardado.
+  - **Contenido:** la selección o todo lo que cumple el filtro, hasta 10 000 registros.
+  - **CSV:** UTF-8 con BOM. Las celdas de texto que empiezan con `= + - @` se neutralizan con `'`, para evitar la inyección de fórmulas en planillas.
+- **PDF:**
+  - Se genera con `printToPDF` de Electron: A4 apaisado, con logo, metadatos, tabla, observaciones, método y limitaciones, y número de página.
+  - Se arma en una ventana oculta con JavaScript desactivado y sandbox, y en una sesión propia en memoria que solo admite el documento `data:` del informe.
+  - Todo el texto va escapado y el documento tiene CSP `default-src 'none'`.
+- **Comparación:** de 2 a 5 pruebas de Internet o LAN, con la diferencia porcentual respecto de la referencia y su color (mejor o peor según la métrica).
+- **Versión de la app:** se lee del `package.json` del proyecto, no de `app.getVersion()`, que devuelve la de Electron cuando la app se lanza desde otro punto de entrada.
+
+## Recursos gráficos
+
+- **Logo:** `src/img/V-RAPTOR.png` se muestra en la barra lateral y en "Acerca de". El protocolo `app://` monta `src/img` en `/img/` con las mismas protecciones contra path traversal; el archivo no se duplica dentro del renderer.
+- **Ícono:** `src/icons/V-RAPTOR.ico` (256×256) es el ícono de la ventana y de la barra de tareas. El ícono del ejecutable y del instalador se configura en el empaquetado (Fase 10).
+
+## Pruebas automatizadas de la app real
+
+- **Punto de entrada:** `tests/helpers/electron-entry.mjs` carga el proceso principal capturando errores de carga. Sin él, Electron muestra un diálogo modal y el proceso queda esperando.
+- **Límite de tiempo:** la prueba cierra la app si se excede.
+- **Sintaxis:** `tests/unit/syntax.test.js` verifica la sintaxis de todos los archivos con `node --check`.
 
 ## Interfaz (Fase 3)
 

@@ -30,6 +30,18 @@ const api = Object.freeze({
     getInfo: invoke('app:getInfo'),
     openExternal: invoke('app:openExternal'),
   }),
+  diag: Object.freeze({
+    getState: invoke('diag:getState'),
+    run: invoke('diag:run'),
+    cancel: invoke('diag:cancel'),
+    onEvent: subscribe('diag:event'),
+  }),
+  history: Object.freeze({
+    list: invoke('history:list'),
+    get: invoke('history:get'),
+    delete: invoke('history:delete'),
+    export: invoke('history:export'),
+  }),
   internet: Object.freeze({
     getState: invoke('internet:getState'),
     setConsent: invoke('internet:setConsent'),
@@ -37,6 +49,15 @@ const api = Object.freeze({
     start: invoke('internet:start'),
     cancel: invoke('internet:cancel'),
     onEvent: subscribe('internet:event'),
+  }),
+  lan: Object.freeze({
+    getState: invoke('lan:getState'),
+    chooseIperf: invoke('lan:chooseIperf'),
+    clearIperf: invoke('lan:clearIperf'),
+    startClient: invoke('lan:startClient'),
+    startServer: invoke('lan:startServer'),
+    cancel: invoke('lan:cancel'),
+    onEvent: subscribe('lan:event'),
   }),
   network: Object.freeze({
     getSnapshot: invoke('network:getSnapshot'),

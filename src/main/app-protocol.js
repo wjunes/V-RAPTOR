@@ -50,9 +50,11 @@ export function isTrustedOrigin(url) {
 
 /**
  * Traduce una URL app://vraptor/... a una ruta absoluta dentro de rootDir.
- * Devuelve null si la URL no pertenece a la app, sale de rootDir o el tipo no está permitido.
+ * `mounts` sirve carpetas adicionales bajo un prefijo (p. ej. { img: 'src/img' } → /img/...),
+ * con las mismas reglas: sin salir de la carpeta y solo tipos permitidos.
+ * Devuelve null si la URL no pertenece a la app, sale de la carpeta o el tipo no está permitido.
  */
-export function resolveAppUrl(rootDir, urlString) {
+export function resolveAppUrl(rootDir, urlString, mounts = {}) {
   let url;
   try {
     url = new URL(urlString);
@@ -70,7 +72,12 @@ export function resolveAppUrl(rootDir, urlString) {
   if (pathname.includes('\0')) return null;
   if (pathname === '/' || pathname === '') pathname = '/index.html';
 
-  const root = path.resolve(rootDir);
+  let root = path.resolve(rootDir);
+  const mount = /^\/([a-z]+)\//.exec(pathname);
+  if (mount && Object.hasOwn(mounts, mount[1])) {
+    root = path.resolve(mounts[mount[1]]);
+    pathname = pathname.slice(mount[0].length - 1);
+  }
   const filePath = path.resolve(root, `.${pathname}`);
   if (!filePath.startsWith(root + path.sep)) return null;
 
@@ -87,9 +94,9 @@ export function registerAppSchemePrivileges(protocol) {
 }
 
 /** Debe llamarse después de app.whenReady(). */
-export function handleAppProtocol(protocol, rootDir) {
+export function handleAppProtocol(protocol, rootDir, mounts = {}) {
   protocol.handle(APP_SCHEME, async (request) => {
-    const resolved = resolveAppUrl(rootDir, request.url);
+    const resolved = resolveAppUrl(rootDir, request.url, mounts);
     if (!resolved) return new Response('Not found', { status: 404 });
     try {
       const body = await readFile(resolved.filePath);

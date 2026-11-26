@@ -34,6 +34,24 @@ test('rechaza NUL y codificación inválida', () => {
   assert.equal(resolveAppUrl(ROOT, 'app://vraptor/%2e%2e%5c%2e%2e%5cpackage.json'), null);
 });
 
+test('carpetas montadas (/img/): sirve solo dentro de la carpeta montada', () => {
+  const IMG = path.resolve(import.meta.dirname, '../../src/img');
+  const mounts = { img: IMG };
+  assert.equal(resolveAppUrl(ROOT, 'app://vraptor/img/V-RAPTOR.png', mounts).filePath, path.join(IMG, 'V-RAPTOR.png'));
+  assert.match(resolveAppUrl(ROOT, 'app://vraptor/img/V-RAPTOR.png', mounts).mime, /^image\/png/);
+  for (const url of [
+    'app://vraptor/img/%2e%2e/main/main.js',
+    'app://vraptor/img/..%5c..%5cpackage.json',
+    'app://vraptor/img/%2e%2e%2f%2e%2e%2fpackage.json',
+    'app://vraptor/img/x.exe',
+  ]) {
+    const r = resolveAppUrl(ROOT, url, mounts);
+    assert.ok(r === null || r.filePath.startsWith(IMG + path.sep) || r.filePath.startsWith(ROOT + path.sep), `${url} → ${r?.filePath}`);
+    assert.ok(!r || !/package\.json$|main\.js$/.test(r.filePath) || r.filePath.startsWith(ROOT + path.sep), url);
+  }
+  assert.equal(resolveAppUrl(ROOT, 'app://vraptor/img/V-RAPTOR.png').filePath, path.join(ROOT, 'img', 'V-RAPTOR.png'), 'sin montaje no se sale del renderer');
+});
+
 test('rechaza otros hosts, esquemas y extensiones no permitidas', () => {
   assert.equal(resolveAppUrl(ROOT, 'app://otro/index.html'), null);
   assert.equal(resolveAppUrl(ROOT, 'file:///C:/index.html'), null);

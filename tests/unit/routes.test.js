@@ -18,17 +18,15 @@ test('rutas únicas y ruta por defecto existente', () => {
   assert.equal(findRoute('no-existe'), null);
 });
 
-test('cada ruta tiene vista implementada o fase y alcance declarados', () => {
+test('cada ruta tiene etiqueta, ícono y vista', () => {
   for (const r of ROUTES) {
     assert.ok(r.label && r.icon, r.path);
-    if (r.load) continue;
-    assert.ok(Number.isInteger(r.phase) && r.phase >= 4 && r.phase <= 10, r.path);
-    assert.ok(r.summary && r.scope.length > 0, r.path);
+    assert.equal(typeof r.load, 'function', r.path);
   }
 });
 
 test('los archivos de las vistas existen', () => {
-  for (const name of ['dashboard', 'settings', 'about', 'pending']) {
+  for (const name of ['dashboard', 'internet', 'lan', 'diagnostics', 'adapters', 'history', 'settings', 'about']) {
     assert.ok(existsSync(new URL(`../../src/renderer/js/views/${name}.js`, import.meta.url)), name);
   }
 });

@@ -6,8 +6,11 @@
  * Usa un perfil temporal (ver main.js). No genera tráfico externo: las URL de prueba
  * se bloquean antes de salir (CSP + webRequest).
  */
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import net from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { MIGRATIONS, openDatabase, currentSchemaVersion } from '../persistence/db.js';
 import { isTrustedOrigin } from './app-protocol.js';
 
@@ -26,6 +29,13 @@ export async function createSelfTestTargets() {
     ndt7: { baseUrl: ndt7.baseUrl },
     ndt7ClientOptions: { uploadDurationMs: 1200, uploadCloseGraceMs: 1500, downloadMaxMs: 4000 },
     servers: [{ machine: 'local-selftest', site: null, city: 'Local', country: null }],
+    exportDir: mkdtempSync(path.join(tmpdir(), 'vraptor-selftest-export-')),
+    // iperf3 simulado, ejecutado con el propio binario de Electron en modo Node.
+    iperf3: {
+      path: process.execPath,
+      prefixArgs: [fileURLToPath(new URL('../../tests/helpers/fake-iperf3.js', import.meta.url))],
+      env: { ELECTRON_RUN_AS_NODE: '1', FAKE_IPERF_SECOND_MS: '40' },
+    },
     close: () => {
       server.close();
       ndt7.close();
@@ -68,7 +78,7 @@ async function rendererProbe() {
   for (const a of links) {
     const path = a.dataset.route;
     location.hash = `#/${path}`;
-    const ok = await waitFor(() => main.dataset.route === path && !main.querySelector('.state-loading') && main.querySelector('h1'));
+    const ok = await waitFor(() => main.dataset.route === path && !main.querySelector('.state-loading') && main.querySelector('h1'), 15000);
     r.routes.push({
       path,
       rendered: Boolean(ok),
@@ -100,6 +110,68 @@ async function rendererProbe() {
   r.internetState = await window.vraptor.internet.getState();
   r.badSelection = await window.vraptor.internet.start({ selection: { mode: 'manual', machine: 'x; rm -rf /', site: null } });
   r.badExternal = await window.vraptor.app.openExternal({ url: 'https://evil.example/' });
+
+  // Medición LAN con el iperf3 simulado.
+  location.hash = '#/lan';
+  r.lanReady = Boolean(await waitFor(() => main.dataset.route === 'lan' && main.querySelector('#lan-host'), 10000));
+  const lanHost = main.querySelector('#lan-host');
+  if (lanHost) lanHost.value = '127.0.0.1';
+  [...main.querySelectorAll('button')].find((b) => b.textContent === 'Iniciar')?.click();
+  r.lanResult = await waitFor(() => {
+    const badge = main.querySelector('#lan-result-title')?.parentElement?.querySelector('.badge');
+    return badge ? { status: badge.textContent, throughput: main.querySelector('[aria-label="Throughput"]')?.dataset.state, link: main.querySelector('[aria-label="Velocidad de enlace local"]')?.dataset.state, rows: main.querySelectorAll('.data-table tbody tr').length } : null;
+  }, 20000);
+  r.lanPublic = await window.vraptor.lan.startClient({ host: '8.8.8.8', port: 5201, protocol: 'tcp', direction: 'upload', durationS: 3, streams: 1, udpMbps: null });
+  r.lanBadPort = await window.vraptor.lan.startClient({ host: '127.0.0.1', port: 70000, protocol: 'tcp', direction: 'upload', durationS: 3, streams: 1, udpMbps: null });
+  r.lanServer = await window.vraptor.lan.startServer({ port: 5202 });
+  r.lanState = null;
+  for (let i = 0; i < 100; i++) {
+    const st = await window.vraptor.lan.getState();
+    if (st.ok && st.data.recent.length >= 2 && !st.data.running) { r.lanState = st; break; }
+    await sleep(100);
+  }
+
+  // Diagnóstico: ping real a 127.0.0.1 desde la interfaz y prueba TCP al servidor local.
+  location.hash = '#/diagnostico';
+  await waitFor(() => main.dataset.route === 'diagnostico' && main.querySelector('input[name="diag-tool"]'), 10000);
+  main.querySelector('input[name="diag-tool"][value="ping"]')?.click();
+  const pingHost = await waitFor(() => main.querySelector('#d-ping-host'), 3000);
+  if (pingHost) pingHost.value = '127.0.0.1';
+  const pingCount = main.querySelector('#d-ping-count');
+  if (pingCount) pingCount.value = '2';
+  [...main.querySelectorAll('button')].find((b) => b.textContent === 'Ejecutar')?.click();
+  r.diagPing = await waitFor(() => {
+    const title = main.querySelector('#diag-result-title');
+    if (!title || !/Ping/.test(title.textContent)) return null;
+    return { badge: title.parentElement.querySelector('.badge')?.textContent, replies: main.querySelector('[aria-label="Respuestas"] .card-value')?.textContent };
+  }, 20000);
+  r.diagTcp = await window.vraptor.diag.run({ tool: 'tcp', params: { host: '127.0.0.1', port: 1, attempts: 1, timeoutMs: 1000 } });
+  for (let i = 0; i < 100; i++) {
+    const st = await window.vraptor.diag.getState();
+    if (st.ok && !st.data.running && st.data.recent.length >= 2) {
+      r.diagState = st;
+      break;
+    }
+    await sleep(100);
+  }
+  r.diagBad = await window.vraptor.diag.run({ tool: 'ping', params: { host: '8.8.8.8 & calc', count: 1, timeoutMs: 1000 } });
+
+  // Historial: tabla, gráfico, comparación, exportación y eliminación.
+  location.hash = '#/historial';
+  r.histRows = await waitFor(() => main.dataset.route === 'historial' && main.querySelectorAll('.data-table tbody tr').length, 10000);
+  r.histChart = await waitFor(() => {
+    const c = main.querySelector('.chart-box canvas');
+    return c && c.width > 0 ? true : null;
+  }, 5000);
+  for (const box of [...main.querySelectorAll('.data-table tbody input[type="checkbox"]')].slice(0, 2)) box.click();
+  [...main.querySelectorAll('button')].find((b) => b.textContent === 'Comparar')?.click();
+  r.histCompare = await waitFor(() => main.querySelectorAll('.compare-table tbody tr').length, 5000);
+  r.histExports = [];
+  for (const format of ['pdf', 'json', 'csv-es']) r.histExports.push(await window.vraptor.history.export({ kind: 'internet', format, ids: null, filter: null }));
+  const listed = await window.vraptor.history.list({ kind: 'internet', filter: { status: 'cancelled' }, limit: 10, offset: 0 });
+  r.histDelete = await window.vraptor.history.delete({ kind: 'internet', ids: listed.data.items.map((x) => x.id) });
+  r.histAfter = await window.vraptor.history.list({ kind: 'internet', filter: {}, limit: 10, offset: 0 });
+  r.histBadKind = await window.vraptor.history.list({ kind: 'sqlite_master', filter: {}, limit: 10, offset: 0 });
 
   // Información de red real (Windows) y comprobación de conectividad (destino local).
   r.snapshot = await window.vraptor.network.getSnapshot();
@@ -164,7 +236,7 @@ async function rendererProbe() {
   return r;
 }
 
-export async function runSelfTest(win, outPath, { consoleErrors = [] } = {}) {
+export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir = null } = {}) {
   const checks = [];
   const check = (name, pass, detail) => checks.push({ name, pass: Boolean(pass), ...(pass ? {} : { detail }) });
 
@@ -182,7 +254,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [] } = {}) {
     check('renderer sin module', r.typeofModule === 'undefined');
     check('renderer sin Buffer', r.typeofBuffer === 'undefined');
     check('renderer sin ipcRenderer', r.typeofIpcRenderer === 'undefined');
-    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","internet","network","settings"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
+    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","diag","history","internet","lan","network","settings"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
     check('API congelada', r.vraptorFrozen);
     check('origen app://vraptor', isTrustedOrigin(r.origin + '/'), r.origin);
     check('IPC app:getInfo responde datos reales', r.info?.ok === true && r.info.data.electron === process.versions.electron, r.info);
@@ -194,6 +266,29 @@ export async function runSelfTest(win, outPath, { consoleErrors = [] } = {}) {
     for (const route of r.routes) {
       check(`sección ${route.path} se muestra sin errores`, route.rendered && route.h1 && route.current && !route.error, route);
     }
+    check('Historial: tabla con las pruebas de Internet', r.histRows === 2, r.histRows);
+    check('Historial: gráfico de evolución dibujado', r.histChart === true);
+    check('Historial: comparación de 2 pruebas desde la interfaz', r.histCompare >= 9, r.histCompare);
+    check('Historial: exportación a PDF, JSON y CSV', r.histExports.every((e) => e.ok && e.data.saved && e.data.count === 2), r.histExports);
+    if (exportDir) {
+      const files = readdirSync(exportDir);
+      const pdf = files.find((f) => f.endsWith('.pdf'));
+      check('Historial: el PDF generado es un PDF válido', pdf && readFileSync(path.join(exportDir, pdf)).subarray(0, 5).toString('latin1') === '%PDF-', files);
+      const json = files.find((f) => f.endsWith('.json'));
+      const parsed = json && JSON.parse(readFileSync(path.join(exportDir, json), 'utf8'));
+      check('Historial: el JSON incluye limitaciones, registros y la versión de V-RAPTOR', parsed && parsed.limitations.length > 0 && parsed.generator.version === JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version, parsed?.generator);
+      rmSync(exportDir, { recursive: true, force: true });
+    }
+    check('Historial: eliminación', r.histDelete?.data?.deleted === 1 && r.histAfter?.data?.total === 1, { del: r.histDelete, after: r.histAfter?.data?.total });
+    check('Historial: rechaza tipos desconocidos', r.histBadKind?.error?.code === 'E_INVALID_ARG', r.histBadKind);
+    check('Diagnóstico: ping real a 127.0.0.1 desde la interfaz', r.diagPing?.badge === 'Correcto' && /^2 de 2$/.test(r.diagPing.replies ?? ''), r.diagPing);
+    check('Diagnóstico: TCP a un puerto cerrado se interpreta como rechazo', r.diagState?.data?.recent?.[0]?.tool === 'tcp' && r.diagState.data.recent[0].outcome === 'fail' && /rechazó/.test(r.diagState.data.recent[0].summary), r.diagState?.data?.recent?.[0]);
+    check('Diagnóstico: rechaza destinos con caracteres no permitidos', r.diagBad?.error?.code === 'E_INVALID_ARG', r.diagBad);
+    check('LAN: iperf3 verificado y formulario disponible', r.lanReady);
+    check('LAN: prueba de cliente de punta a punta (loopback: sin comparar con un enlace ajeno)', r.lanResult?.status === 'Completa' && r.lanResult.throughput === 'ready' && r.lanResult.link === 'unavailable', r.lanResult);
+    check('LAN: rechaza destinos fuera de la red local', r.lanPublic?.error?.code === 'E_INVALID_ARG', r.lanPublic);
+    check('LAN: rechaza parámetros inválidos', r.lanBadPort?.error?.code === 'E_INVALID_ARG', r.lanBadPort);
+    check('LAN: modo servidor de punta a punta', r.lanServer?.ok && r.lanState?.data?.recent?.[0]?.role === 'server' && r.lanState.data.recent[0].status === 'completed', r.lanState?.data?.recent?.[0]);
     check('Internet: pide consentimiento antes de la primera prueba', r.consentShown && r.startBeforeConsent?.error?.code === 'E_CONSENT_REQUIRED', r.startBeforeConsent);
     check('Internet: prueba completa de punta a punta', r.internetResult?.status === 'Completa' && r.internetResult.download === 'ready' && r.internetResult.jitter === 'ready', r.internetResult);
     const completed = r.internetState?.data?.recent?.find((x) => x.status === 'completed');

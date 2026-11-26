@@ -18,7 +18,6 @@ export function buildNav(list) {
           { class: 'nav-link', href: `#/${r.path}`, title: r.label, dataset: { route: r.path } },
           icon(r.icon),
           el('span', { class: 'nav-label', text: r.label }),
-          r.phase ? el('span', { class: 'nav-tag', text: 'Pendiente', 'aria-label': `(no implementado, fase ${r.phase})` }) : null,
         ),
       ),
     ),

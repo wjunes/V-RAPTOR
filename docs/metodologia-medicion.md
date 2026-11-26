@@ -1,6 +1,6 @@
 # Metodología de medición y origen de los datos
 
-> Describe solo lo implementado. Actualizado al cierre de la Fase 5 (2026-11-26).
+> Describe solo lo implementado. Actualizado al cierre de la Fase 7 (2026-11-26).
 
 V-RAPTOR distingue siempre entre lo que **informa el sistema operativo** (`SO`), lo que **mide V-RAPTOR** (`Medido`) y lo que **declara el usuario** (`Usuario`).
 
@@ -75,6 +75,7 @@ El Panel muestra este resultado junto a lo que informa Windows (NCSI), para que 
   - Selección automática: se usa el primero.
   - Selección manual: el usuario elige de la lista. Al iniciar se vuelve a consultar Locate y, si ese servidor ya no está entre los cercanos, se lo pide por su sitio (`site=`).
   - Solo se aceptan URLs `wss://` de `*.measurement-lab.org`.
+  - **Cobertura:** M-Lab no tiene servidores en todos los países. Verificado el 2026-11-26: no hay ninguno en Uruguay (`country=UY&strict=true` devuelve error) y los más cercanos a Montevideo son Buenos Aires y el sur de Brasil. La interfaz lo aclara junto a la selección de servidor. Medir contra servidores dentro de un país sin cobertura requiere un proveedor propio (servidor NDT o LibreSpeed), que la arquitectura de proveedores admite.
 - **Identificación del cliente:** `client_name=v-raptor`, `client_version=<versión>` y User-Agent `v-raptor/<versión>`. No se envían otros datos del equipo.
 
 ### Fases y cálculos
@@ -113,7 +114,81 @@ Otros datos que se registran:
 | Falla una sola dirección | Resultado "Parcial", con el error de esa fase. |
 | Cancelación o timeout global (90 s) | Se termina el `utilityProcess` y se registra como "Cancelada" o "Tiempo agotado". |
 
-## 4. Validación
+## 4. Medición LAN con iperf3 (origen: Medido)
+
+### Herramienta
+
+- **Origen de iperf3:** lo provee el usuario (decisión D4). Se elige con el diálogo nativo de Windows; la interfaz nunca envía rutas.
+- **Verificación:** antes de usarlo se ejecuta `--version`, que debe identificarse como `iperf 3.x`. Si falla, no se registra.
+- **Formato de salida:** con iperf3 3.17 o posterior se usa `--json-stream --forceflush`, que da progreso por segundo. Con versiones anteriores se usa `-J` y el resultado llega al final.
+- **Ejecución:** por `safe-exec`, sin shell, con timeout (duración + 20 s en el cliente, 10 min en el servidor) y terminación del árbol de procesos al cancelar.
+
+### Pruebas
+
+| Modo | Comando | Notas |
+| --- | --- | --- |
+| Cliente, este equipo envía | `iperf3 -c <ip> -p <puerto> -t <s> -P <n>` | TCP, 1–8 flujos |
+| Cliente, este equipo recibe | igual, con `-R` | Sentido inverso |
+| Cliente UDP | `-u -b <Mbps>M` | La tasa objetivo es obligatoria |
+| Servidor | `iperf3 -s -1 -p <puerto>` | Atiende una sola prueba y termina |
+
+### Resultados
+
+- **Throughput:** `end.sum_received.bits_per_second`, medido en el extremo receptor. Se guarda también lo enviado según el emisor.
+- **Retransmisiones TCP:** `sum_sent.retransmits` (del emisor; en `-R` el emisor es el otro equipo).
+- **UDP:** jitter (RFC 3550, calculado por iperf3), datagramas perdidos y porcentaje de pérdida, informados por el receptor.
+- **En modo servidor:** si un lado no envía, iperf3 informa 0 bytes enviados. Ese valor no se muestra como "0 Mbps".
+
+### Reglas
+
+- **Solo destinos de red local:** RFC 1918, enlace local, loopback, ULA o enlace local IPv6. Un nombre se resuelve antes de la prueba y se rechaza si alguna de sus direcciones no es local. iperf3 se ejecuta contra la IP resuelta.
+- **Interfaz asociada:** solo el adaptador cuya subred IPv4 contiene al otro equipo. Si no hay ninguno (por ejemplo, con un router en el medio) o el destino es loopback, no se asocia interfaz ni se compara con una velocidad de enlace. Hacerlo sería engañoso: una prueba a 127.0.0.1 llegó a compararse con la Wi-Fi antes de corregirlo.
+- **Interpretación orientativa:**
+  - Throughput frente a la velocidad de enlace de este equipo: ≥ 85 % es el límite del enlace; < 50 % indica revisar el cableado, el switch o la carga.
+  - En Wi-Fi se aclara que lo habitual es entre 50 y 70 % del enlace negociado.
+  - También se señalan las retransmisiones TCP y una pérdida UDP mayor al 1 %.
+  - Siempre se aclara que el otro extremo o los equipos intermedios pueden tener un enlace menor.
+- **Firewall:** el modo servidor puede disparar el aviso del Firewall de Windows. La interfaz lo advierte antes.
+
+## 5. Diagnóstico (origen: Medido)
+
+Todas las herramientas trabajan sobre un único destino, sin rangos ni barridos de puertos.
+
+- **Resolución de nombres:** la hace V-RAPTOR antes de la prueba, así que `ping` y `tracert` reciben siempre una IP. Si el nombre no resuelve, la prueba falla con `E_DNS` sin ejecutar nada.
+- **Una prueba a la vez:** se comparte el turno con las mediciones de Internet y LAN, porque un diagnóstico simultáneo alteraría sus resultados.
+- **Cancelación y registro:** toda prueba es cancelable y se guarda en la tabla `diagnostics`.
+
+| Herramienta | Implementación | Qué se informa | Límites |
+| --- | --- | --- | --- |
+| Ping | `PING.EXE -n N -w ms -4/-6 <ip>` | Respuestas y pérdida; tiempo mínimo, medio y máximo; jitter (misma fórmula que la prueba de Internet); TTL; equipo que informa "inaccesible" | 1–100 ecos; espera de 200–5000 ms |
+| Traceroute | `TRACERT.EXE -d -h N -w ms -4/-6 <ip>` | Saltos con tres mediciones, IP y notas; si se llegó al destino | 1–30 saltos |
+| DNS | `getaddrinfo` (resolución del sistema: archivo hosts y caché) o consulta DNS directa A/AAAA/CNAME/MX/TXT/NS a los servidores de Windows o a uno indicado | Registros, servidores usados, tiempo y error traducido (NXDOMAIN, SERVFAIL, timeout…) | Un nombre |
+| Conexión TCP | `node:net` | Por intento: conectado, rechazado, sin respuesta o inaccesible, y tiempo de conexión | 1 puerto; 1–10 intentos |
+| HTTP(S) | `node:http`/`node:https`, GET | Código, tiempos (DNS, TCP, TLS, primer byte, total), certificado (emisor, vencimiento, validez), redirección (no se sigue) | Solo http/https y sin credenciales; se leen como máximo 64 KiB |
+| Diagnóstico guiado | Adaptador → gateway (ping) → DNS → TCP 443 → página de prueba de Windows (`msftconnecttest.com/connecttest.txt`) | Estado de cada nivel y conclusión: el primer nivel que falla | — |
+
+### Lectura de `ping` y `tracert` independiente del idioma
+
+- **Ping:**
+  - El bloque de resultados va del encabezado a la primera línea en blanco, con una línea por eco.
+  - Una línea es una respuesta si contiene `<IP destino>:` y un tiempo `=N ms` o `<N ms`.
+  - Windows en español escribe `tiempo<1m`, sin la "s": se acepta igual.
+  - Las estadísticas traducidas de Windows no se leen; V-RAPTOR calcula las suyas.
+- **Traceroute:** una línea de salto empieza con su número y tiene tres mediciones (`N ms`, `<1 ms` o `*`) seguidas de la IP o de un mensaje.
+- **Codificación:** la salida llega en CP850. Las palabras con acentos se alteran al leerla, pero el intérprete no depende de ellas.
+
+### Interpretación de los diagnósticos
+
+- **Sin respuesta al ping:** nunca se informa como "fuera de servicio". Se aclara que el ICMP puede estar filtrado y se sugiere la prueba TCP.
+- **Conexión TCP:**
+  - Rechazada: el equipo está accesible y no hay servicio en ese puerto.
+  - Sin respuesta: un firewall descarta la conexión, o el equipo no está accesible.
+  - Inaccesible: no hay ruta hacia el destino.
+- **Diagnóstico guiado:**
+  - Si el gateway no responde al ping, es una advertencia y no una falla, porque muchos routers no responden a ICMP; el diagnóstico continúa.
+  - Una redirección o un contenido distinto en la página de prueba indica un portal cautivo o un proxy.
+
+## 6. Validación
 
 | Verificación | Método | Resultado (Windows 11, es-UY, 2026-11-26) |
 | --- | --- | --- |
@@ -126,6 +201,14 @@ Otros datos que se registran:
 | Prueba completa dentro de la app real (`utilityProcess`, IPC, guardado, cancelación) | Autoverificación contra el servidor ndt7 local | En verde |
 | Coherencia entre los dos extremos en pruebas reales contra M-Lab (Buenos Aires, Wi-Fi) | Download cliente vs. `BytesAcked` del servidor; upload servidor vs. conteo del cliente; latencia TCP vs. `MinRTT` | Download 197–205 Mbps (cliente) vs. 203–210 (servidor, con sobrecarga TLS/WS); upload coherente entre extremos; latencia 15–16 ms vs. MinRTT 11–14 ms |
 
+| Interpretación de iperf3 | Salidas **reales** de iperf 3.20 (Alpine, entre contenedores Docker): TCP, inverso, 2 flujos, UDP, `--json-stream`, error de conexión, servidor `-s -1` ([fixtures](../tests/fixtures/iperf3/README.md)) | Pruebas unitarias en verde |
+| Servicio LAN con procesos reales | iperf3 simulado (`tests/helpers/fake-iperf3.js`) ejecutado por `safe-exec`: TCP con `--json-stream`, UDP con `-J`, errores, servidor, cancelación, asociación por subred | Pruebas de integración en verde |
+| LAN de punta a punta dentro de la app | Autoverificación con el iperf3 simulado | En verde |
+
+| Intérpretes de ping y tracert | Salidas **reales** de Windows es-UY (gateway, destino público, loopback con `tiempo<1m`, sin respuesta, traceroute) y en inglés (`<1ms`, router que informa inaccesible, IPv6 sin TTL, saltos `*`) | Pruebas unitarias en verde |
+| Diagnóstico con herramientas reales | `PING.EXE` y `TRACERT.EXE` contra 127.0.0.1; TCP y HTTP contra servidores locales; cancelación de un ping largo | Pruebas de integración en verde |
+| Diagnóstico guiado y traceroute en red real | Ejecutados desde la app: los 5 niveles correctos; traceroute a 8.8.8.8 en 10 saltos, igual que `tracert` en la línea de comandos | Verificado manualmente |
+
 La prueba [tests/integration/network-info.test.js](../tests/integration/network-info.test.js) repite las comparaciones automáticas en cada `npm test`.
 
 ### Problema detectado y corregido durante la validación
@@ -137,4 +220,5 @@ Para detectar una regresión, la autoverificación (que corre con el runtime rea
 **Pendiente de aceptación manual:**
 
 - **Información de red:** verificar en un equipo con Ethernet física y en uno con Windows en inglés.
+- **LAN en Windows:** probar con un `iperf3.exe` real entre dos equipos (cliente, servidor con el aviso del firewall, TCP, UDP y sentido inverso) y contrastar con la misma prueba hecha desde la línea de comandos.
 - **Prueba de Internet:** contrastar con el cliente oficial de M-Lab en <https://speed.measurementlab.net/>, alternando pruebas en las mismas condiciones (de preferencia por cable), y anotar la dispersión.

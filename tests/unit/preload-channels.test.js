@@ -6,6 +6,9 @@ import { registerAppHandlers } from '../../src/main/ipc/handlers/app.js';
 import { registerSettingsHandlers } from '../../src/main/ipc/handlers/settings.js';
 import { registerNetworkHandlers } from '../../src/main/ipc/handlers/network.js';
 import { registerInternetHandlers } from '../../src/main/ipc/handlers/internet.js';
+import { registerLanHandlers } from '../../src/main/ipc/handlers/lan.js';
+import { registerDiagnosticsHandlers } from '../../src/main/ipc/handlers/diagnostics.js';
+import { registerHistoryHandlers } from '../../src/main/ipc/handlers/history.js';
 
 const preload = readFileSync(new URL('../../src/preload/preload.cjs', import.meta.url), 'utf8');
 
@@ -15,6 +18,9 @@ test('el preload expone exactamente los canales registrados en el main', () => {
   registerSettingsHandlers(router, { get() {}, update() {} });
   registerNetworkHandlers(router, { networkInfo: {}, connectivity: {} });
   registerInternetHandlers(router, { service: {}, listServers: async () => [] });
+  registerLanHandlers(router, {});
+  registerDiagnosticsHandlers(router, {});
+  registerHistoryHandlers(router, {});
   const registered = new Set(router.channels());
   const used = [...preload.matchAll(/invoke\('([^']+)'\)/g)].map((m) => m[1]);
   assert.ok(used.length > 0);

@@ -24,9 +24,10 @@ const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyV
 
 /**
  * @param {HTMLCanvasElement} canvas
+ * @param {{ downloadLabel?: string, uploadLabel?: string, xTitle?: string }} [opts]
  * @returns {Promise<{ add(direction: 'download'|'upload', tMs: number, mbps: number): void, set(download: Array, upload: Array): void, reset(): void, destroy(): void }>}
  */
-export async function createThroughputChart(canvas) {
+export async function createThroughputChart(canvas, { downloadLabel = 'Descarga', uploadLabel = 'Subida', xTitle = 'Tiempo de la fase (s)' } = {}) {
   const Chart = await loadChartJs();
   const text = cssVar('--text-muted');
   const grid = cssVar('--border');
@@ -34,18 +35,19 @@ export async function createThroughputChart(canvas) {
     type: 'line',
     data: {
       datasets: [
-        { label: 'Descarga', data: [], borderColor: cssVar('--accent'), backgroundColor: cssVar('--accent'), borderWidth: 2, pointRadius: 0, tension: 0.2 },
-        { label: 'Subida', data: [], borderColor: cssVar('--user'), backgroundColor: cssVar('--user'), borderWidth: 2, pointRadius: 0, tension: 0.2 },
+        { label: downloadLabel, data: [], borderColor: cssVar('--accent'), backgroundColor: cssVar('--accent'), borderWidth: 2, pointRadius: 0, tension: 0.2 },
+        { label: uploadLabel, data: [], borderColor: cssVar('--user'), backgroundColor: cssVar('--user'), borderWidth: 2, pointRadius: 0, tension: 0.2 },
       ],
     },
     options: {
       animation: false,
+      locale: 'es',
       responsive: true,
       maintainAspectRatio: false,
       parsing: false,
       interaction: { mode: 'nearest', intersect: false },
       scales: {
-        x: { type: 'linear', min: 0, suggestedMax: 10, title: { display: true, text: 'Tiempo de la fase (s)', color: text }, ticks: { color: text }, grid: { color: grid } },
+        x: { type: 'linear', min: 0, suggestedMax: 10, title: { display: true, text: xTitle, color: text }, ticks: { color: text }, grid: { color: grid } },
         y: { type: 'linear', min: 0, title: { display: true, text: 'Throughput (Mbps)', color: text }, ticks: { color: text }, grid: { color: grid } },
       },
       plugins: {

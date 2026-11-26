@@ -1,0 +1,11 @@
+
+Pinging 192.0.2.10 with 32 bytes of data:
+Reply from 192.0.2.10: bytes=32 time<1ms TTL=128
+Request timed out.
+Reply from 192.168.1.1: Destination host unreachable.
+Reply from 192.0.2.10: bytes=32 time=3ms TTL=128
+
+Ping statistics for 192.0.2.10:
+    Packets: Sent = 4, Received = 3, Lost = 1 (25% loss),
+Approximate round trip times in milli-seconds:
+    Minimum = 0ms, Maximum = 3ms, Average = 1ms

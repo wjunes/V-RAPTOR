@@ -20,9 +20,9 @@ export const SECURE_WEB_PREFERENCES = Object.freeze({
 });
 
 /**
- * @param {{ preloadPath: string, devTools: boolean }} opts
+ * @param {{ preloadPath: string, iconPath?: string, devTools: boolean }} opts
  */
-export function createMainWindow({ preloadPath, devTools }) {
+export function createMainWindow({ preloadPath, iconPath, devTools }) {
   const win = new BrowserWindow({
     title: 'V-RAPTOR',
     width: 1280,
@@ -32,6 +32,7 @@ export function createMainWindow({ preloadPath, devTools }) {
     show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0e1318' : '#f4f6f9',
     autoHideMenuBar: true,
+    icon: iconPath,
     webPreferences: {
       ...SECURE_WEB_PREFERENCES,
       preload: path.resolve(preloadPath),

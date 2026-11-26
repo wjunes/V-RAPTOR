@@ -3,9 +3,9 @@
  * No contiene lógica de negocio; solo conecta servicios, IPC, seguridad y ventana.
  */
 import path from 'node:path';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { app, BrowserWindow, ipcMain, nativeTheme, protocol, session, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, session, shell, utilityProcess } from 'electron';
 import { APP_ENTRY_URL, handleAppProtocol, isTrustedOrigin, registerAppSchemePrivileges } from './app-protocol.js';
 import { applySessionPolicies, applyWebContentsPolicies } from './security.js';
 import { createIpcRouter } from './ipc/router.js';
@@ -25,18 +25,32 @@ import { ErrorCode, VRaptorError } from '../core/errors.js';
 import { JobManager } from './jobs.js';
 import { createInternetTestService } from './internet-test.js';
 import { registerInternetHandlers } from './ipc/handlers/internet.js';
+import { registerLanHandlers } from './ipc/handlers/lan.js';
+import { createLanService } from './lan-test.js';
+import { createLanTestsRepository } from '../persistence/lan-tests.js';
+import { createDiagnosticsRepository } from '../persistence/diagnostics.js';
+import { createDiagnosticsService } from './diagnostics.js';
+import { registerDiagnosticsHandlers } from './ipc/handlers/diagnostics.js';
+import { createHistoryRepository } from '../persistence/history.js';
+import { createHistoryService } from './history.js';
+import { registerHistoryHandlers } from './ipc/handlers/history.js';
+import { renderPdf } from './report-window.js';
 
 const SRC_DIR = path.resolve(import.meta.dirname, '..');
 const RENDERER_DIR = path.join(SRC_DIR, 'renderer');
 const PRELOAD_PATH = path.join(SRC_DIR, 'preload', 'preload.cjs');
 const WORKER_PATH = path.join(SRC_DIR, 'services', 'internet', 'worker.js');
+// Nombre y versión desde el package.json del proyecto: app.getVersion() devuelve la versión
+// de Electron cuando la app se lanza desde otro punto de entrada (p. ej. la autoverificación).
+const PKG = JSON.parse(readFileSync(path.join(SRC_DIR, '..', 'package.json'), 'utf8'));
+const APP_VERSION = PKG.version;
 
 /** Repositorio que falla de forma controlada cuando la base de datos no está disponible. */
 function unavailableRepository(cause) {
   const fail = () => {
     throw new VRaptorError(ErrorCode.DB_UNAVAILABLE, { detail: cause?.detail ?? cause?.message });
   };
-  return { save: fail, recent: fail, lastValid: fail, countSince: fail };
+  return { save: fail, recent: fail, lastValid: fail, countSince: fail, list: fail, getMany: fail, all: fail, deleteMany: fail };
 }
 
 const selfTestArg = process.argv.find((a) => a === '--self-test' || a.startsWith('--self-test='));
@@ -71,7 +85,7 @@ if (!selfTest && !app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     applySessionPolicies(session.defaultSession);
-    handleAppProtocol(protocol, RENDERER_DIR);
+    handleAppProtocol(protocol, RENDERER_DIR, { img: path.join(SRC_DIR, 'img') });
 
     const settings = createSettingsStore({
       filePath: path.join(app.getPath('userData'), 'settings.json'),
@@ -86,30 +100,40 @@ if (!selfTest && !app.requestSingleInstanceLock()) {
       isTrustedOrigin,
       onInternalError: (err, channel) => console.error(`[ipc:${channel}]`, err),
     });
-    registerAppHandlers(router, { name: app.getName(), version: app.getVersion(), isPackaged: app.isPackaged }, { openExternal: (url) => shell.openExternal(url) });
+    registerAppHandlers(router, { name: PKG.productName ?? PKG.name, version: APP_VERSION, isPackaged: app.isPackaged }, { openExternal: (url) => shell.openExternal(url) });
     registerSettingsHandlers(router, settings);
 
     // En autoverificación la conectividad y la medición usan servidores locales (sin tráfico externo).
     const selfTestTargets = selfTest ? await createSelfTestTargets() : null;
     if (selfTestTargets) app.on('will-quit', () => selfTestTargets.close());
     const networkInfo = createNetworkInfoService({ exec });
-    registerNetworkHandlers(router, {
-      networkInfo,
-      connectivity: createConnectivityService(selfTestTargets ? { targets: selfTestTargets.targets } : {}),
-    });
+    const connectivity = createConnectivityService(selfTestTargets ? { targets: selfTestTargets.targets } : {});
+    registerNetworkHandlers(router, { networkInfo, connectivity });
 
     // Persistencia local. Si la base no abre, la app sigue funcionando y la prueba informa el error.
     let repo;
+    let lanRepo;
+    let diagRepo;
+    let historyRepo;
     try {
       const db = openDatabase(path.join(app.getPath('userData'), 'v-raptor.db'));
       app.on('will-quit', () => db.close());
       repo = createInternetTestsRepository(db);
+      lanRepo = createLanTestsRepository(db);
+      diagRepo = createDiagnosticsRepository(db);
+      historyRepo = createHistoryRepository(db);
     } catch (err) {
       console.error('[db]', err);
       repo = unavailableRepository(err);
+      lanRepo = unavailableRepository(err);
+      diagRepo = unavailableRepository(err);
+      historyRepo = unavailableRepository(err);
     }
+    const broadcast = (channel, payload) => {
+      for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, payload);
+    };
 
-    const identity = { clientName: 'v-raptor', clientVersion: app.getVersion(), userAgent: `v-raptor/${app.getVersion()}` };
+    const identity = { clientName: 'v-raptor', clientVersion: APP_VERSION, userAgent: `v-raptor/${APP_VERSION}` };
     const jobs = new JobManager({ maxConcurrent: 1 });
     app.on('before-quit', () => jobs.cancelAll());
     const internet = createInternetTestService({
@@ -119,9 +143,7 @@ if (!selfTest && !app.requestSingleInstanceLock()) {
       repo,
       settings,
       networkInfo,
-      broadcast: (channel, payload) => {
-        for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, payload);
-      },
+      broadcast,
       identity,
       testServer: selfTestTargets?.ndt7 ?? undefined,
       clientOptions: selfTestTargets?.ndt7ClientOptions ?? undefined,
@@ -131,7 +153,54 @@ if (!selfTest && !app.requestSingleInstanceLock()) {
       listServers: selfTestTargets ? async () => selfTestTargets.servers : () => locateServers(identity),
     });
 
-    mainWindow = createMainWindow({ preloadPath: PRELOAD_PATH, devTools: !app.isPackaged });
+    registerLanHandlers(
+      router,
+      createLanService({
+        exec,
+        jobs,
+        settings,
+        repo: lanRepo,
+        networkInfo,
+        broadcast,
+        chooseExecutable: async () => {
+          const r = await dialog.showOpenDialog(mainWindow, {
+            title: 'Seleccionar iperf3.exe',
+            properties: ['openFile', 'dontAddToRecent'],
+            filters: [{ name: 'iperf3', extensions: ['exe'] }],
+          });
+          return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
+        },
+        iperfSpecOverride: selfTestTargets?.iperf3 ?? null,
+      }),
+    );
+
+    registerDiagnosticsHandlers(router, createDiagnosticsService({ exec, jobs, repo: diagRepo, networkInfo, connectivity, broadcast }));
+
+    let logoDataUri = null;
+    try {
+      logoDataUri = `data:image/png;base64,${readFileSync(path.join(SRC_DIR, 'img', 'V-RAPTOR.png')).toString('base64')}`;
+    } catch {
+      /* el informe se genera sin logo */
+    }
+    const EXPORT_FILTERS = { csv: [{ name: 'CSV', extensions: ['csv'] }], 'csv-es': [{ name: 'CSV', extensions: ['csv'] }], json: [{ name: 'JSON', extensions: ['json'] }], pdf: [{ name: 'PDF', extensions: ['pdf'] }] };
+    registerHistoryHandlers(
+      router,
+      createHistoryService({
+        repo: historyRepo,
+        appVersion: APP_VERSION,
+        logoDataUri,
+        renderPdf,
+        // En autoverificación se guarda en la carpeta temporal de la prueba, sin diálogo.
+        chooseSavePath: selfTestTargets
+          ? async ({ defaultName }) => path.join(selfTestTargets.exportDir, defaultName)
+          : async ({ defaultName, format }) => {
+              const r = await dialog.showSaveDialog(mainWindow, { title: 'Exportar historial', defaultPath: path.join(app.getPath('documents'), defaultName), filters: EXPORT_FILTERS[format] });
+              return r.canceled || !r.filePath ? null : r.filePath;
+            },
+      }),
+    );
+
+    mainWindow = createMainWindow({ preloadPath: PRELOAD_PATH, iconPath: path.join(SRC_DIR, 'icons', 'V-RAPTOR.ico'), devTools: !app.isPackaged });
     mainWindow.on('closed', () => {
       mainWindow = null;
     });
@@ -144,7 +213,7 @@ if (!selfTest && !app.requestSingleInstanceLock()) {
       mainWindow.webContents.once('did-finish-load', async () => {
         const loaded = new URL(mainWindow.webContents.getURL());
         loaded.hash = '';
-        const ok = loaded.href === APP_ENTRY_URL && (await runSelfTest(mainWindow, selfTestOut, { consoleErrors }));
+        const ok = loaded.href === APP_ENTRY_URL && (await runSelfTest(mainWindow, selfTestOut, { consoleErrors, exportDir: selfTestTargets?.exportDir }));
         app.exit(ok ? 0 : 1);
       });
       mainWindow.webContents.once('did-fail-load', () => app.exit(1));

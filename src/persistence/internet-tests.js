@@ -2,6 +2,7 @@
  * Repositorio de pruebas de Internet.
  * Guarda cada prueba (completa, parcial, fallida, cancelada o vencida) con su estado y errores.
  */
+import { fromRow, insertStatement } from './rows.js';
 const COLUMNS = [
   'started_at',
   'duration_ms',
@@ -66,17 +67,8 @@ export function toRow({ result, error, status, startedAt, durationMs, provider, 
   };
 }
 
-function fromRow(r) {
-  if (!r) return null;
-  const { details_json: details, ...rest } = r;
-  const out = {};
-  for (const [k, v] of Object.entries(rest)) out[k.replace(/_([a-z])/g, (_, c) => c.toUpperCase())] = v;
-  out.details = JSON.parse(details);
-  return out;
-}
-
 export function createInternetTestsRepository(db) {
-  const insert = db.prepare(`INSERT INTO internet_tests (${COLUMNS.join(', ')}) VALUES (${COLUMNS.map((c) => `:${c}`).join(', ')})`);
+  const insert = insertStatement(db, 'internet_tests', COLUMNS);
   const recent = db.prepare('SELECT * FROM internet_tests ORDER BY started_at DESC, id DESC LIMIT ?');
   const lastValid = db.prepare("SELECT * FROM internet_tests WHERE status IN ('completed', 'partial') ORDER BY started_at DESC, id DESC LIMIT 1");
   const countSince = db.prepare('SELECT COUNT(*) AS n FROM internet_tests WHERE started_at >= ? AND server_machine IS NOT NULL');

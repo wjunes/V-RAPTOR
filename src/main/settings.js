@@ -20,6 +20,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   contractedUploadMbps: null,
   /** Fecha (ISO) en que el usuario aceptó las condiciones de M-Lab. Solo la modifica internet:setConsent. */
   mlabConsentAt: null,
+  /** Ruta de iperf3.exe elegida por el usuario con el diálogo nativo. Solo la modifica lan:chooseIperf. */
+  iperf3Path: null,
 });
 
 const speed = () => nullable(number({ min: 0.01, max: 100000 }));
@@ -38,6 +40,7 @@ const validateStored = object({
   contractedDownloadMbps: optional(speed()),
   contractedUploadMbps: optional(speed()),
   mlabConsentAt: optional(nullable(string({ maxLength: 30, pattern: ISO_DATE }))),
+  iperf3Path: optional(nullable(string({ maxLength: 1024, pattern: /^[a-zA-Z]:\\.+\.exe$/i }))),
 });
 
 /** Valida un archivo leído de disco: descarta claves inválidas en lugar de fallar entero. */

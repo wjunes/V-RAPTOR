@@ -105,6 +105,10 @@ function serverPanel(getSelection) {
     'section',
     { class: 'panel', 'aria-labelledby': 'server-title' },
     el('div', { class: 'panel-header' }, el('h2', { id: 'server-title', text: 'Servidor' }), el('p', { text: 'M-Lab asigna servidores según su ubicación. Las credenciales de acceso duran un minuto, así que se piden de nuevo al iniciar la prueba.' })),
+    infoAlert(
+      'M-Lab no tiene servidores en todos los países',
+      el('p', { text: 'Se muestran los servidores más cercanos disponibles, que pueden estar en otro país (por ejemplo, desde Uruguay suelen ser Buenos Aires o el sur de Brasil). La medición refleja la salida a Internet hasta ese servidor, incluido el enlace internacional; puede diferir de pruebas contra servidores dentro de la red de su proveedor.' }),
+    ),
     mode,
     manualBox,
   );
