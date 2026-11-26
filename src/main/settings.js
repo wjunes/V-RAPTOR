@@ -1,0 +1,84 @@
+/**
+ * Configuración de la aplicación, persistida en userData/settings.json.
+ *
+ * - Esquema cerrado: solo se guardan claves conocidas y validadas.
+ * - Escritura atómica (archivo temporal + rename) para no corromper el archivo.
+ * - Si el archivo está dañado, se conserva como settings.json.corrupt y se usan valores por defecto.
+ *
+ * No importa 'electron'.
+ */
+import { readFileSync, renameSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import path from 'node:path';
+import { nullable, number, object, oneOf, optional } from '../core/validation.js';
+
+export const THEMES = Object.freeze(['system', 'light', 'dark']);
+
+export const DEFAULT_SETTINGS = Object.freeze({
+  theme: 'system',
+  /** Velocidad contratada declarada por el usuario (Mbps). null = no declarada. */
+  contractedDownloadMbps: null,
+  contractedUploadMbps: null,
+});
+
+const speed = () => nullable(number({ min: 0.01, max: 100000 }));
+
+/** Validador de una actualización parcial (lo que acepta el IPC). */
+export const validateSettingsPatch = object({
+  theme: optional(oneOf(THEMES)),
+  contractedDownloadMbps: optional(speed()),
+  contractedUploadMbps: optional(speed()),
+});
+
+/** Valida un archivo leído de disco: descarta claves inválidas en lugar de fallar entero. */
+function sanitize(raw) {
+  const out = { ...DEFAULT_SETTINGS };
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const key of Object.keys(DEFAULT_SETTINGS)) {
+    if (!Object.hasOwn(raw, key)) continue;
+    try {
+      const v = validateSettingsPatch({ [key]: raw[key] });
+      if (Object.hasOwn(v, key)) out[key] = v[key];
+    } catch {
+      /* clave inválida: se mantiene el valor por defecto */
+    }
+  }
+  return out;
+}
+
+export function createSettingsStore({ filePath, onChange = () => {} }) {
+  let current = load();
+
+  function load() {
+    if (!existsSync(filePath)) return { ...DEFAULT_SETTINGS };
+    try {
+      return sanitize(JSON.parse(readFileSync(filePath, 'utf8')));
+    } catch {
+      try {
+        renameSync(filePath, `${filePath}.corrupt`);
+      } catch {
+        /* sin permiso para renombrar: se sobrescribirá en el próximo guardado */
+      }
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
+
+  function persist(data) {
+    mkdirSync(path.dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.tmp`;
+    writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    renameSync(tmp, filePath);
+  }
+
+  return {
+    get: () => ({ ...current }),
+    /** @param {object} patch  ya validado con validateSettingsPatch */
+    update(patch) {
+      const next = { ...current, ...patch };
+      persist(next);
+      const previous = current;
+      current = next;
+      onChange(next, previous);
+      return { ...current };
+    },
+  };
+}

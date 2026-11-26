@@ -1,0 +1,60 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createSettingsStore, DEFAULT_SETTINGS, validateSettingsPatch } from '../../src/main/settings.js';
+
+function tempFile(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'vraptor-settings-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return path.join(dir, 'sub', 'settings.json');
+}
+
+test('sin archivo usa valores por defecto', (t) => {
+  const store = createSettingsStore({ filePath: tempFile(t) });
+  assert.deepEqual(store.get(), DEFAULT_SETTINGS);
+});
+
+test('update persiste, notifica y sobrevive a reabrir', (t) => {
+  const file = tempFile(t);
+  const changes = [];
+  const store = createSettingsStore({ filePath: file, onChange: (n, p) => changes.push([p.theme, n.theme]) });
+  store.update({ theme: 'dark', contractedDownloadMbps: 300 });
+  assert.deepEqual(changes, [['system', 'dark']]);
+  assert.equal(existsSync(`${file}.tmp`), false);
+  const reopened = createSettingsStore({ filePath: file });
+  assert.deepEqual(reopened.get(), { ...DEFAULT_SETTINGS, theme: 'dark', contractedDownloadMbps: 300 });
+});
+
+test('get devuelve copias (no se puede mutar el estado interno)', (t) => {
+  const store = createSettingsStore({ filePath: tempFile(t) });
+  store.get().theme = 'dark';
+  assert.equal(store.get().theme, 'system');
+});
+
+test('archivo dañado: se respalda y se usan valores por defecto', (t) => {
+  const file = tempFile(t);
+  createSettingsStore({ filePath: file }).update({ theme: 'light' });
+  writeFileSync(file, '{ esto no es json');
+  const store = createSettingsStore({ filePath: file });
+  assert.deepEqual(store.get(), DEFAULT_SETTINGS);
+  assert.equal(readFileSync(`${file}.corrupt`, 'utf8'), '{ esto no es json');
+});
+
+test('claves inválidas o desconocidas en disco se descartan individualmente', (t) => {
+  const file = tempFile(t);
+  createSettingsStore({ filePath: file }).update({ theme: 'light' });
+  writeFileSync(file, JSON.stringify({ theme: 'dark', contractedDownloadMbps: -3, contractedUploadMbps: 50, admin: true }));
+  const s = createSettingsStore({ filePath: file }).get();
+  assert.deepEqual(s, { theme: 'dark', contractedDownloadMbps: null, contractedUploadMbps: 50 });
+});
+
+test('validateSettingsPatch acepta parciales y null, rechaza lo demás', () => {
+  assert.deepEqual(validateSettingsPatch({}), {});
+  assert.deepEqual(validateSettingsPatch({ contractedUploadMbps: null }), { contractedUploadMbps: null });
+  assert.deepEqual(validateSettingsPatch({ contractedDownloadMbps: 7.5 }), { contractedDownloadMbps: 7.5 });
+  for (const bad of [{ theme: 'rosa' }, { contractedDownloadMbps: 0 }, { contractedDownloadMbps: '300' }, { contractedDownloadMbps: Infinity }, { otra: 1 }, null, []]) {
+    assert.throws(() => validateSettingsPatch(bad), (e) => e.code === 'E_INVALID_ARG', JSON.stringify(bad));
+  }
+});

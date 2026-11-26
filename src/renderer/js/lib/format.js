@@ -1,0 +1,39 @@
+/**
+ * Formateo y lectura de valores. Funciones puras (sin DOM) para poder probarlas en Node.
+ * Unidades: las velocidades se expresan siempre en Mbps (megabits por segundo, 10^6 bit/s).
+ */
+const LOCALE = 'es';
+
+/** Decimales según magnitud: 2 por debajo de 10, 1 por debajo de 100, ninguno a partir de 100. */
+export function formatMbps(value) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return null;
+  const digits = value < 10 ? 2 : value < 100 ? 1 : 0;
+  return new Intl.NumberFormat(LOCALE, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+}
+
+export function formatDateTime(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeStyle: 'medium' }).format(date);
+}
+
+/**
+ * Lee una velocidad escrita por el usuario. Acepta coma o punto decimal.
+ * Vacío = no declarada (null).
+ * @returns {{ ok: true, value: number|null } | { ok: false, error: string }}
+ */
+export function parseSpeedInput(text, { min = 0.01, max = 100000 } = {}) {
+  const trimmed = String(text ?? '').trim();
+  if (trimmed === '') return { ok: true, value: null };
+  if (!/^\d+([.,]\d+)?$/.test(trimmed)) return { ok: false, error: 'Ingrese un número, por ejemplo 300 o 7,5.' };
+  const value = Number(trimmed.replace(',', '.'));
+  if (value < min || value > max) {
+    return { ok: false, error: `Debe estar entre ${formatMbps(min)} y ${formatMbps(max)} Mbps.` };
+  }
+  return { ok: true, value };
+}
+
+/** Valor para mostrar en un campo de texto (con coma decimal). */
+export function speedToInput(value) {
+  return value === null || value === undefined ? '' : String(value).replace('.', ',');
+}

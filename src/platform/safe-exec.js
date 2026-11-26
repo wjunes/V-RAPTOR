@@ -1,0 +1,165 @@
+/**
+ * Ejecución controlada de procesos externos.
+ *
+ * Es el ÚNICO módulo autorizado a llamar a child_process.spawn.
+ * - Solo ejecuta herramientas de una allowlist, por ruta absoluta (sin búsqueda en PATH).
+ * - Nunca usa shell: los argumentos se pasan como vector, sin interpretación.
+ * - Timeout obligatorio, límite de salida y cancelación mediante AbortSignal.
+ * - Al cancelar, por timeout o al cerrar la app, termina el árbol completo de procesos
+ *   (en Windows con taskkill /T /F) para no dejar procesos huérfanos.
+ *
+ * Limitación conocida: si el proceso de V-RAPTOR muere de forma abrupta (p. ej. se mata
+ * desde el Administrador de tareas), Windows no termina automáticamente a los hijos.
+ * Resolverlo requiere Job Objects (API nativa); se evaluará si aparece en la práctica.
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { ErrorCode, VRaptorError } from '../core/errors.js';
+
+const MAX_ARGS = 64;
+const MAX_ARG_LENGTH = 1024;
+const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
+const MAX_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** Herramientas del sistema permitidas en Windows, resueltas desde %SystemRoot%. */
+export function windowsSystemTools(systemRoot = process.env.SystemRoot || 'C:\\Windows') {
+  const sys32 = path.win32.join(systemRoot, 'System32');
+  return {
+    ping: path.win32.join(sys32, 'PING.EXE'),
+    tracert: path.win32.join(sys32, 'TRACERT.EXE'),
+    powershell: path.win32.join(sys32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+  };
+}
+
+function killTree(child, platform) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (platform === 'win32') {
+    const taskkill = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+    spawnSync(taskkill, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+  } else {
+    try {
+      process.kill(-child.pid, 'SIGKILL'); // grupo de procesos (spawn con detached: true)
+    } catch {
+      child.kill('SIGKILL');
+    }
+  }
+}
+
+function validateArgs(args) {
+  if (!Array.isArray(args) || args.length > MAX_ARGS) {
+    throw new VRaptorError(ErrorCode.INVALID_ARG, { detail: 'argumentos de proceso inválidos' });
+  }
+  for (const arg of args) {
+    if (typeof arg !== 'string' || arg.length > MAX_ARG_LENGTH || arg.includes('\0')) {
+      throw new VRaptorError(ErrorCode.INVALID_ARG, { detail: 'argumento de proceso inválido' });
+    }
+  }
+}
+
+/**
+ * @param {object} opts
+ * @param {Record<string, string>} opts.tools  nombre lógico → ruta absoluta del ejecutable
+ * @param {string} [opts.platform]
+ */
+export function createSafeExec({ tools, platform = process.platform }) {
+  const allowlist = new Map();
+  for (const [name, exe] of Object.entries(tools)) {
+    if (!path.isAbsolute(exe) && !path.win32.isAbsolute(exe)) {
+      throw new TypeError(`La herramienta ${name} debe tener ruta absoluta`);
+    }
+    allowlist.set(name, exe);
+  }
+  const running = new Set();
+
+  /**
+   * @param {string} tool   nombre lógico de la allowlist
+   * @param {string[]} args
+   * @param {object} opts
+   * @param {number} opts.timeoutMs              obligatorio
+   * @param {AbortSignal} [opts.signal]
+   * @param {number} [opts.maxOutputBytes]
+   * @param {(chunk: string) => void} [opts.onStdout]  salida incremental (progreso)
+   * @returns {Promise<{ exitCode: number|null, stdout: string, stderr: string, durationMs: number }>}
+   */
+  function run(tool, args, { timeoutMs, signal, maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES, onStdout } = {}) {
+    const exe = allowlist.get(tool);
+    if (!exe) return Promise.reject(new VRaptorError(ErrorCode.FORBIDDEN, { detail: `herramienta no permitida: ${tool}` }));
+    try {
+      validateArgs(args);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
+      return Promise.reject(new VRaptorError(ErrorCode.INVALID_ARG, { detail: 'timeout de proceso inválido' }));
+    }
+    if (signal?.aborted) return Promise.reject(new VRaptorError(ErrorCode.CANCELLED));
+
+    return new Promise((resolve, reject) => {
+      const started = process.hrtime.bigint();
+      const child = spawn(exe, args, {
+        shell: false,
+        windowsHide: true,
+        detached: platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      running.add(child);
+
+      const stdout = [];
+      const stderr = [];
+      let outputBytes = 0;
+      let settled = false;
+
+      const finish = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        fn(value);
+      };
+      const abortWith = (error) => {
+        killTree(child, platform);
+        finish(reject, error);
+      };
+      const onAbort = () => abortWith(new VRaptorError(ErrorCode.CANCELLED));
+      const timer = setTimeout(
+        () => abortWith(new VRaptorError(ErrorCode.TIMEOUT, { detail: `${tool} superó ${timeoutMs} ms` })),
+        timeoutMs,
+      );
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      const collect = (target, isStdout) => (chunk) => {
+        outputBytes += chunk.length;
+        if (outputBytes > maxOutputBytes) {
+          abortWith(new VRaptorError(ErrorCode.PROCESS_FAILED, { detail: `${tool}: salida excede el límite` }));
+          return;
+        }
+        target.push(chunk);
+        if (isStdout && onStdout) onStdout(chunk.toString('utf8'));
+      };
+      child.stdout.on('data', collect(stdout, true));
+      child.stderr.on('data', collect(stderr, false));
+
+      child.on('error', (err) => {
+        running.delete(child);
+        finish(reject, new VRaptorError(ErrorCode.PROCESS_FAILED, { detail: `${tool}: ${err.code ?? 'error al iniciar'}`, cause: err }));
+      });
+      child.on('close', (exitCode) => {
+        running.delete(child);
+        finish(resolve, {
+          exitCode,
+          stdout: Buffer.concat(stdout).toString('utf8'),
+          stderr: Buffer.concat(stderr).toString('utf8'),
+          durationMs: Number(process.hrtime.bigint() - started) / 1e6,
+        });
+      });
+    });
+  }
+
+  /** Termina todos los procesos en curso (se usa al cerrar la aplicación). */
+  function killAll() {
+    for (const child of running) killTree(child, platform);
+    running.clear();
+  }
+
+  return { run, killAll, runningCount: () => running.size };
+}

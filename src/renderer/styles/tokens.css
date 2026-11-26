@@ -1,0 +1,63 @@
+/*
+ * Tokens de diseño. El tema lo decide el proceso principal (nativeTheme.themeSource),
+ * y Chromium lo refleja en prefers-color-scheme. No hay JS de tema en el renderer.
+ *
+ * Los pares de contraste se verifican en tests/unit/contrast.test.js (WCAG AA ≥ 4.5:1).
+ */
+:root {
+  color-scheme: light;
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --surface-2: #eef1f5;
+  --border: #d5dbe3;
+  --border-strong: #7d8896;
+  --text: #18202a;
+  --text-muted: #4f5b69;
+  --accent: #1f5fbf;
+  --accent-hover: #1a4f9e;
+  --on-accent: #ffffff;
+  --accent-soft: #e3ecfa;
+  --ok: #1d7a3e;
+  --ok-soft: #e4f3e9;
+  --warn: #855600;
+  --warn-soft: #fbf0d9;
+  --danger: #b42318;
+  --danger-soft: #fdeceb;
+  --user: #6b3fa0;
+  --user-soft: #f1eafa;
+  --focus: #1f5fbf;
+
+  --radius: 8px;
+  --radius-sm: 6px;
+  --shadow: 0 1px 2px rgb(16 24 40 / 0.06);
+  --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', Consolas, monospace;
+  --sidebar-w: 224px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0e1318;
+    --surface: #161d25;
+    --surface-2: #1e2731;
+    --border: #2c3743;
+    --border-strong: #66788a;
+    --text: #e6eaef;
+    --text-muted: #a0abb8;
+    --accent: #7cb0ff;
+    --accent-hover: #9cc3ff;
+    --on-accent: #0b1220;
+    --accent-soft: #1b2b44;
+    --ok: #5fd08a;
+    --ok-soft: #15301f;
+    --warn: #f0bf4c;
+    --warn-soft: #33280f;
+    --danger: #ff8a80;
+    --danger-soft: #3a1816;
+    --user: #c9a8f7;
+    --user-soft: #2a1f3d;
+    --focus: #7cb0ff;
+    --shadow: none;
+  }
+}

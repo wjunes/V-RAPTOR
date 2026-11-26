@@ -1,0 +1,139 @@
+/**
+ * Configuración: tema y velocidad contratada.
+ * El tema se aplica en el proceso principal (nativeTheme) y el CSS lo refleja al instante.
+ */
+import { api } from '../api.js';
+import { el } from '../dom.js';
+import { parseSpeedInput, speedToInput } from '../lib/format.js';
+
+const THEME_OPTIONS = [
+  ['system', 'Según el sistema'],
+  ['light', 'Claro'],
+  ['dark', 'Oscuro'],
+];
+
+function setStatus(node, text, tone) {
+  node.textContent = text;
+  if (tone) node.dataset.tone = tone;
+  else delete node.dataset.tone;
+}
+
+function themePanel(settings) {
+  const status = el('span', { class: 'form-status', role: 'status' });
+  const group = el(
+    'fieldset',
+    { class: 'choice-group' },
+    el('legend', { text: 'Tema' }),
+    THEME_OPTIONS.map(([value, label]) =>
+      el('label', { class: 'choice' }, el('input', { type: 'radio', name: 'theme', value, checked: settings.theme === value }), label),
+    ),
+  );
+
+  group.addEventListener('change', async (e) => {
+    const theme = e.target.value;
+    setStatus(status, 'Aplicando…');
+    try {
+      await api.settings.update({ theme });
+      setStatus(status, 'Tema aplicado.', 'ok');
+    } catch (err) {
+      setStatus(status, `No se pudo guardar: ${err.message}`, 'danger');
+    }
+  });
+
+  return el(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'theme-title' },
+    el('div', { class: 'panel-header' }, el('h2', { id: 'theme-title', text: 'Apariencia' })),
+    group,
+    status,
+  );
+}
+
+function speedField(id, label, value) {
+  const hintId = `${id}-hint`;
+  const errorId = `${id}-error`;
+  const input = el('input', {
+    id,
+    class: 'input',
+    type: 'text',
+    inputmode: 'decimal',
+    autocomplete: 'off',
+    value: speedToInput(value),
+    'aria-describedby': `${hintId} ${errorId}`,
+  });
+  const error = el('span', { id: errorId, class: 'field-error' });
+  const field = el(
+    'div',
+    { class: 'field' },
+    el('label', { for: id, text: label }),
+    el('div', { class: 'input-group' }, input, el('span', { class: 'card-unit', text: 'Mbps' })),
+    el('span', { id: hintId, class: 'field-hint', text: 'Vacío si no la conoce.' }),
+    error,
+  );
+
+  const read = () => {
+    const r = parseSpeedInput(input.value);
+    input.setAttribute('aria-invalid', String(!r.ok));
+    error.textContent = r.ok ? '' : r.error;
+    return r;
+  };
+  return { field, input, read };
+}
+
+function contractedPanel(settings) {
+  const down = speedField('contracted-down', 'Bajada (download)', settings.contractedDownloadMbps);
+  const up = speedField('contracted-up', 'Subida (upload)', settings.contractedUploadMbps);
+  const status = el('span', { class: 'form-status', role: 'status' });
+  const save = el('button', { type: 'submit', class: 'btn btn-primary', text: 'Guardar' });
+
+  const form = el(
+    'form',
+    { class: 'form', novalidate: true },
+    el('div', { class: 'form-row' }, down.field, up.field),
+    el('div', { class: 'form-actions' }, save, status),
+  );
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = down.read();
+    const u = up.read();
+    if (!d.ok || !u.ok) {
+      setStatus(status, 'Revise los valores marcados.', 'danger');
+      (d.ok ? up.input : down.input).focus();
+      return;
+    }
+    save.disabled = true;
+    setStatus(status, 'Guardando…');
+    try {
+      await api.settings.update({ contractedDownloadMbps: d.value, contractedUploadMbps: u.value });
+      setStatus(status, 'Guardado.', 'ok');
+    } catch (err) {
+      setStatus(status, `No se pudo guardar: ${err.message}`, 'danger');
+    } finally {
+      save.disabled = false;
+    }
+  });
+
+  return el(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'contracted-title' },
+    el(
+      'div',
+      { class: 'panel-header' },
+      el('h2', { id: 'contracted-title', text: 'Velocidad contratada' }),
+      el('p', { text: 'La que figura en su plan con el proveedor. Se usa solo como referencia para comparar con las mediciones; V-RAPTOR no la mide.' }),
+    ),
+    form,
+  );
+}
+
+export async function render() {
+  const settings = await api.settings.get();
+  return el(
+    'div',
+    { class: 'page' },
+    el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Configuración' }), el('p', { text: 'Los cambios se guardan en este equipo.' })),
+    themePanel(settings),
+    contractedPanel(settings),
+  );
+}
