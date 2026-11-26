@@ -58,6 +58,20 @@
 
 .card[data-state='unavailable'] { background: var(--surface-2); box-shadow: none; }
 
+.card-value.card-loading {
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 0.95rem;
+  font-weight: 400;
+}
+
+.card-value[data-tone='ok'] { color: var(--ok); }
+.card-value[data-tone='warn'] { color: var(--warn); }
+.card-value[data-tone='danger'] { color: var(--danger); }
+
+.card-note.is-warning { color: var(--warn); }
+
 /* ---------- Etiquetas de origen del dato ---------- */
 
 .badge {
@@ -186,6 +200,25 @@
 .legend li { display: flex; flex-direction: column; gap: 4px; }
 .legend li p { color: var(--text-muted); font-size: 0.82rem; }
 
+.page-body { display: flex; flex-direction: column; gap: 16px; }
+
+.collected-at { color: var(--text-muted); font-size: 0.85rem; }
+
+.adapter-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.badges { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.plain-list { margin: 0; padding: 0; list-style: none; }
+.plain-list li + li { margin-top: 2px; }
+
+.kv dd { overflow-wrap: anywhere; }
+
 .scope-list { margin: 0; padding-left: 20px; color: var(--text-muted); }
 .scope-list li + li { margin-top: 4px; }
 
@@ -218,6 +251,56 @@
 .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 
 .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.btn-link {
+  min-height: 0;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-weight: 400;
+  text-decoration: underline;
+}
+
+.btn-link:hover { background: none; color: var(--accent-hover); }
+
+.btn-large { min-height: 42px; padding: 8px 22px; font-size: 1rem; }
+
+/* ---------- Prueba de Internet ---------- */
+
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.server-list { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+
+.live {
+  display: grid;
+  grid-template-columns: minmax(180px, 220px) 1fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.phase-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.phase-list li { color: var(--text-muted); }
+.phase-list li[data-state='active'] { color: var(--accent); font-weight: 600; }
+.phase-list li[data-state='done'] { color: var(--ok); }
+.phase-list li[data-state='done']::after { content: ' ✓'; }
+.phase-list li[data-state='failed'] { color: var(--danger); }
+
+.live-main { display: flex; flex-direction: column; gap: 8px; }
+.live-label { color: var(--text-muted); font-weight: 600; }
+.live-value { display: flex; align-items: baseline; gap: 8px; }
+.live-number { font-size: 2.6rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
+
+.phase-progress { width: 100%; height: 8px; accent-color: var(--accent); }
+
+.chart-box { position: relative; height: 260px; }
+
+.table-wrap { overflow-x: auto; }
+
+.data-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.data-table th,
+.data-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.data-table th { color: var(--text-muted); font-size: 0.8rem; font-weight: 600; }
+.data-table td.num { text-align: right; }
 
 /* ---------- Formularios ---------- */
 

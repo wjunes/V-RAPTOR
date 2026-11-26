@@ -9,7 +9,7 @@
  */
 import { readFileSync, renameSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { nullable, number, object, oneOf, optional } from '../core/validation.js';
+import { nullable, number, object, oneOf, optional, string } from '../core/validation.js';
 
 export const THEMES = Object.freeze(['system', 'light', 'dark']);
 
@@ -18,15 +18,26 @@ export const DEFAULT_SETTINGS = Object.freeze({
   /** Velocidad contratada declarada por el usuario (Mbps). null = no declarada. */
   contractedDownloadMbps: null,
   contractedUploadMbps: null,
+  /** Fecha (ISO) en que el usuario aceptó las condiciones de M-Lab. Solo la modifica internet:setConsent. */
+  mlabConsentAt: null,
 });
 
 const speed = () => nullable(number({ min: 0.01, max: 100000 }));
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
-/** Validador de una actualización parcial (lo que acepta el IPC). */
+/** Validador de una actualización parcial desde la interfaz (settings:update). */
 export const validateSettingsPatch = object({
   theme: optional(oneOf(THEMES)),
   contractedDownloadMbps: optional(speed()),
   contractedUploadMbps: optional(speed()),
+});
+
+/** Validador de todas las claves, incluidas las internas (para leer el archivo). */
+const validateStored = object({
+  theme: optional(oneOf(THEMES)),
+  contractedDownloadMbps: optional(speed()),
+  contractedUploadMbps: optional(speed()),
+  mlabConsentAt: optional(nullable(string({ maxLength: 30, pattern: ISO_DATE }))),
 });
 
 /** Valida un archivo leído de disco: descarta claves inválidas en lugar de fallar entero. */
@@ -36,7 +47,7 @@ function sanitize(raw) {
   for (const key of Object.keys(DEFAULT_SETTINGS)) {
     if (!Object.hasOwn(raw, key)) continue;
     try {
-      const v = validateSettingsPatch({ [key]: raw[key] });
+      const v = validateStored({ [key]: raw[key] });
       if (Object.hasOwn(v, key)) out[key] = v[key];
     } catch {
       /* clave inválida: se mantiene el valor por defecto */

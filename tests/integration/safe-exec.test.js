@@ -49,6 +49,8 @@ test('rechaza argumentos y timeouts inválidos', async () => {
   await assert.rejects(exec.run('node', 'no-array', { timeoutMs: 1000 }), (e) => e.code === 'E_INVALID_ARG');
   await assert.rejects(exec.run('node', ['a\0b'], { timeoutMs: 1000 }), (e) => e.code === 'E_INVALID_ARG');
   await assert.rejects(exec.run('node', [1], { timeoutMs: 1000 }), (e) => e.code === 'E_INVALID_ARG');
+  await assert.rejects(exec.run('node', ['x'.repeat(16385)], { timeoutMs: 1000 }), (e) => e.code === 'E_INVALID_ARG');
+  await assert.rejects(exec.run('node', ['x'.repeat(16000), 'y'.repeat(16000)], { timeoutMs: 1000 }), (e) => e.code === 'E_INVALID_ARG' && /larga/.test(e.detail));
   await assert.rejects(exec.run('node', [], {}), (e) => e.code === 'E_INVALID_ARG');
   await assert.rejects(exec.run('node', [], { timeoutMs: 0 }), (e) => e.code === 'E_INVALID_ARG');
 });

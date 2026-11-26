@@ -11,6 +11,31 @@ export function formatMbps(value) {
   return new Intl.NumberFormat(LOCALE, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
 }
 
+/**
+ * Velocidad de enlace en bit/s → { value, unit } en Mbps o Gbps (decimal, 10^6 / 10^9).
+ * Es la velocidad negociada por el adaptador, no un throughput medido.
+ */
+export function formatLinkSpeed(bps) {
+  if (!Number.isFinite(bps) || bps <= 0) return null;
+  if (bps >= 1e9) {
+    const g = bps / 1e9;
+    return { value: new Intl.NumberFormat(LOCALE, { maximumFractionDigits: g % 1 === 0 ? 0 : 1 }).format(g), unit: 'Gbps' };
+  }
+  const m = bps / 1e6;
+  return { value: new Intl.NumberFormat(LOCALE, { maximumFractionDigits: m >= 100 ? 1 : 2 }).format(m), unit: 'Mbps' };
+}
+
+export function formatMs(ms) {
+  if (!Number.isFinite(ms)) return null;
+  return new Intl.NumberFormat(LOCALE, { maximumFractionDigits: ms < 10 ? 1 : 0 }).format(ms);
+}
+
+export function formatTime(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat(LOCALE, { timeStyle: 'medium' }).format(date);
+}
+
 export function formatDateTime(value) {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return null;

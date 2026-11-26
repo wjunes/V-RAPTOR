@@ -3,3 +3,4 @@ out/
 *.log
 .env
 .env.*
+src/renderer/vendor/

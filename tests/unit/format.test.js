@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatMbps, formatDateTime, parseSpeedInput, speedToInput } from '../../src/renderer/js/lib/format.js';
+import { formatMbps, formatDateTime, formatLinkSpeed, parseSpeedInput, speedToInput } from '../../src/renderer/js/lib/format.js';
 
 test('formatMbps ajusta decimales a la magnitud y usa coma decimal', () => {
   assert.equal(formatMbps(7.456), '7,46');
@@ -12,6 +12,17 @@ test('formatMbps ajusta decimales a la magnitud y usa coma decimal', () => {
 
 test('formatMbps devuelve null para valores ausentes o no finitos', () => {
   for (const v of [null, undefined, Number.NaN, Infinity]) assert.equal(formatMbps(v), null);
+});
+
+test('formatLinkSpeed usa Mbps o Gbps decimales', () => {
+  assert.deepEqual(formatLinkSpeed(866700000), { value: '866,7', unit: 'Mbps' });
+  assert.deepEqual(formatLinkSpeed(1e9), { value: '1', unit: 'Gbps' });
+  assert.deepEqual(formatLinkSpeed(2.5e9), { value: '2,5', unit: 'Gbps' });
+  assert.deepEqual(formatLinkSpeed(10e9), { value: '10', unit: 'Gbps' });
+  assert.deepEqual(formatLinkSpeed(100e6), { value: '100', unit: 'Mbps' });
+  assert.deepEqual(formatLinkSpeed(54e6), { value: '54', unit: 'Mbps' });
+  assert.deepEqual(formatLinkSpeed(3e6), { value: '3', unit: 'Mbps' });
+  for (const v of [0, -1, null, undefined, Number.NaN]) assert.equal(formatLinkSpeed(v), null);
 });
 
 test('formatDateTime rechaza fechas inválidas', () => {

@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { createIpcRouter } from '../../src/main/ipc/router.js';
 import { registerAppHandlers } from '../../src/main/ipc/handlers/app.js';
 import { registerSettingsHandlers } from '../../src/main/ipc/handlers/settings.js';
+import { registerNetworkHandlers } from '../../src/main/ipc/handlers/network.js';
+import { registerInternetHandlers } from '../../src/main/ipc/handlers/internet.js';
 
 const preload = readFileSync(new URL('../../src/preload/preload.cjs', import.meta.url), 'utf8');
 
@@ -11,6 +13,8 @@ test('el preload expone exactamente los canales registrados en el main', () => {
   const router = createIpcRouter({ ipcMain: { handle() {}, removeHandler() {} }, isTrustedOrigin: () => true });
   registerAppHandlers(router, { name: 'V-RAPTOR', version: '0.0.0', isPackaged: false });
   registerSettingsHandlers(router, { get() {}, update() {} });
+  registerNetworkHandlers(router, { networkInfo: {}, connectivity: {} });
+  registerInternetHandlers(router, { service: {}, listServers: async () => [] });
   const registered = new Set(router.channels());
   const used = [...preload.matchAll(/invoke\('([^']+)'\)/g)].map((m) => m[1]);
   assert.ok(used.length > 0);

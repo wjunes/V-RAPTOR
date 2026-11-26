@@ -2,8 +2,8 @@
 
 Aplicación de escritorio para medición y diagnóstico de redes e Internet (Windows 10/11).
 
-> **Estado: Fase 3 (interfaz principal).** Hay navegación, panel, tema claro/oscuro y configuración.
-> Todavía no hay funciones de medición ni de diagnóstico: las secciones correspondientes lo indican explícitamente.
+> **Estado: Fase 5 (medición de Internet).** Prueba de download, upload, latencia y jitter con M-Lab NDT7, guardada localmente; información de red y comprobación de conectividad.
+> Todavía no hay medición LAN, diagnóstico avanzado ni historial completo: las secciones correspondientes lo indican explícitamente.
 
 ## Requisitos
 
@@ -22,7 +22,7 @@ no ejecuta los scripts de instalación de las dependencias.
 ## Uso
 
 | Comando | Qué hace |
-|---|---|
+| --- | --- |
 | `npm start` | Abre la aplicación |
 | `npm test` | Pruebas unitarias e integración (incluye la autoverificación de seguridad en Electron) |
 | `npm run test:unit` | Solo pruebas unitarias (no requiere entorno gráfico) |
@@ -35,6 +35,8 @@ entorno. Algunos hosts (p. ej. extensiones de VS Code) definen esa variable y co
 
 - [Especificación (Fase 1)](docs/fase-1-especificacion.md)
 - [Arquitectura implementada](docs/arquitectura.md)
+- [Metodología y origen de los datos](docs/metodologia-medicion.md)
+- [Base de datos](docs/base-de-datos.md)
 - [Dependencias](docs/dependencias.md)
 
 ## Licencia

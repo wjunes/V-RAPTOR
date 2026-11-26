@@ -1,0 +1,37 @@
+{
+  "schema": 2,
+  "adapters": [
+    { "index": 7, "name": "Wi-Fi", "description": "Intel(R) Wi-Fi 6 AX201 160MHz", "state": 2, "operStatus": 1, "mediaConnectState": 1, "currentMac": "02005E0000A1", "permanentMac": "02005E0000A1", "receiveLinkSpeed": 1200900000, "transmitLinkSpeed": 864800000, "ndisPhysicalMedium": 9, "virtual": false, "hardwareInterface": true },
+    { "index": 12, "name": "Ethernet", "description": "Intel(R) Ethernet Connection I219-V", "state": 2, "operStatus": 1, "mediaConnectState": 1, "currentMac": "02005E0000B2", "permanentMac": "02005E0000B2", "receiveLinkSpeed": 1000000000, "transmitLinkSpeed": 1000000000, "ndisPhysicalMedium": 14, "virtual": false, "hardwareInterface": true },
+    { "index": 30, "name": "Ethernet 2", "description": "Realtek USB GbE Family Controller", "state": 3, "operStatus": 2, "mediaConnectState": 0, "currentMac": "02005E0000C3", "permanentMac": "02005E0000C3", "receiveLinkSpeed": 0, "transmitLinkSpeed": 0, "ndisPhysicalMedium": 14, "virtual": false, "hardwareInterface": true }
+  ],
+  "addresses": [
+    { "index": 7, "address": "192.168.1.50", "prefixLength": 24, "family": 2, "state": 4, "prefixOrigin": 3 },
+    { "index": 7, "address": "fe80::1111:2222:3333:4444%7", "prefixLength": 64, "family": 23, "state": 4, "prefixOrigin": 2 },
+    { "index": 12, "address": "10.0.0.25", "prefixLength": 22, "family": 2, "state": 4, "prefixOrigin": 1 },
+    { "index": 12, "address": "2001:db8:10::25", "prefixLength": 64, "family": 23, "state": 4, "prefixOrigin": 4 },
+    { "index": 12, "address": "fe80::aaaa:bbbb:cccc:dddd%12", "prefixLength": 64, "family": 23, "state": 4, "prefixOrigin": 2 },
+    { "index": 1, "address": "127.0.0.1", "prefixLength": 8, "family": 2, "state": 4, "prefixOrigin": 2 }
+  ],
+  "routes": [
+    { "index": 7, "family": 2, "nextHop": "192.168.1.1", "routeMetric": 0 },
+    { "index": 12, "family": 2, "nextHop": "10.0.0.1", "routeMetric": 0 },
+    { "index": 12, "family": 23, "nextHop": "fe80::1%12", "routeMetric": 256 }
+  ],
+  "ipInterfaces": [
+    { "index": 7, "family": 2, "interfaceMetric": 35, "dhcp": 1 },
+    { "index": 12, "family": 2, "interfaceMetric": 25, "dhcp": 0 },
+    { "index": 12, "family": 23, "interfaceMetric": 25, "dhcp": 1 }
+  ],
+  "dns": [
+    { "index": 7, "family": 2, "servers": ["192.168.1.1"] },
+    { "index": 12, "family": 2, "servers": ["10.0.0.2", "10.0.0.3", "1.1.1.1"] },
+    { "index": 12, "family": 23, "servers": ["2001:db8:10::53"] }
+  ],
+  "profiles": [
+    { "index": 12, "name": "oficina.local", "category": 2, "ipv4Connectivity": 4, "ipv6Connectivity": 4 },
+    { "index": 7, "name": "Invitados", "category": 0, "ipv4Connectivity": 4, "ipv6Connectivity": 1 }
+  ],
+  "wlanText": "\r\nThere is 1 interface on the system:\r\n\r\n    Name                   : Wi-Fi\r\n    Description            : Intel(R) Wi-Fi 6 AX201 160MHz\r\n    GUID                   : 11111111-2222-3333-4444-555555555555\r\n    Physical address       : 02:00:5e:00:00:a1\r\n    Interface type         : Primary\r\n    State                  : connected\r\n    SSID                   : Invitados\r\n    AP BSSID               : aa:bb:cc:dd:ee:01\r\n    Band                   : 2.4 GHz\r\n    Channel                : 6\r\n    Network type           : Infrastructure\r\n    Radio type             : 802.11ax\r\n    Authentication         : WPA2-Personal\r\n    Cipher                 : CCMP\r\n    Connection mode        : Auto Connect\r\n    Receive rate (Mbps)    : 1200.9\r\n    Transmit rate (Mbps)   : 864.8\r\n    Signal                 : 78% \r\n    Rssi                   : -61\r\n    Profile                : Invitados \r\n\r\n    Hosted network status  : Not available\r\n\r\n",
+  "errors": []
+}

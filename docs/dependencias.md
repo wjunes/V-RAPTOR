@@ -1,18 +1,51 @@
 # Registro de dependencias
 
 | Paquete | Versión | Tipo | Licencia | Motivo | Alternativa nativa evaluada | Incorporado |
-|---|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- |
 | `electron` | 45.5.0 (exacta) | dev | MIT | Runtime de la aplicación | — | Fase 2 |
+| `chart.js` | 4.6.2 (exacta) | runtime (interfaz) | MIT | Gráfico de throughput de la prueba de Internet | Canvas/SVG a mano: más código y más errores de escalas | Fase 5 |
+| `ws` | 8.23.0 (exacta) | runtime (proceso de medición) | MIT | Cliente WebSocket del protocolo ndt7 | `WebSocket` nativo de Node. Descartado: ver abajo | Fase 5 (aprobado por el usuario) |
+
+## Por qué `ws` y no el `WebSocket` nativo
+
+El `WebSocket` nativo (undici) que trae Electron 45.5.0 (Node 24.22.3, undici 7.30.2) deja de entregar los mensajes entrantes mientras hay envío sostenido.
+
+- **Efecto:** en la subida ndt7 el cliente recibió 1 medición del servidor en lugar de ~45, y el upload informado fue de 3,4 Mbps en lugar de ~35.
+- **Comprobación:**
+  - Con undici 7.29.1 (Node 24.21.0) no ocurre.
+  - Achicar el búfer de envío hace que los mensajes lleguen, pero con segundos de retraso y midiendo un tercio de la velocidad.
+  - Con `ws` 8.23.0, en las mismas condiciones, llegan ~45 mediciones regulares.
+- **Configuración usada:** sin `permessage-deflate` y con `maxPayload` de 32 MiB (el protocolo exige ≥ 16 MiB). Los módulos nativos opcionales (`bufferutil`, `utf-8-validate`) no se instalan.
+
+## Cómo llega Chart.js a la interfaz
+
+La interfaz solo puede cargar archivos de `app://`. `scripts/vendor.js` (en `postinstall`) copia `chart.umd.min.js` y su licencia a `src/renderer/vendor/chart/`, carpeta que no se versiona. Se carga a demanda solo en la vista Internet.
 
 ## Módulos integrados utilizados (sin dependencia externa)
 
 | Módulo | Uso |
-|---|---|
+| --- | --- |
 | `node:sqlite` | Persistencia local. Reemplaza a `better-sqlite3` (decisión D5, verificado en Electron 45.5.0) |
 | `node:test` | Pruebas unitarias e integración |
 | `node:child_process` | Solo desde `src/platform/safe-exec.js` |
+| `fetch` (Node) | Locate API de M-Lab |
+| `utilityProcess` (Electron) | Proceso aislado para la medición de Internet |
+
+## Herramientas del sistema operativo utilizadas
+
+Incluidas en Windows 10/11. Se ejecutan solo mediante `safe-exec`, por ruta absoluta en `%SystemRoot%\System32`.
+
+| Herramienta | Uso | Desde |
+| --- | --- | --- |
+| `WindowsPowerShell\v1.0\powershell.exe` (5.1) | Script de solo lectura de información de red (CIM) | Fase 4 |
+| `netsh.exe` (invocado dentro del script) | `wlan show interfaces` para datos Wi-Fi | Fase 4 |
+
+## Servicios externos
+
+| Servicio | Uso | Condiciones |
+| --- | --- | --- |
+| M-Lab Locate API v2 y servidores ndt7 | Prueba de Internet | [Política de uso aceptable](https://www.measurementlab.net/aup/) y [privacidad](https://www.measurementlab.net/privacy/). Los resultados son públicos e incluyen la IP. Máximo 40 pruebas por usuario por día. Las integraciones comerciales deben contribuir a la plataforma. |
 
 ## Previstas (todavía no incorporadas)
 
-- `chart.js`: se pospuso de la Fase 3 a la Fase 5. En la Fase 3 no hay datos reales que graficar y no se incorporan gráficos con datos de ejemplo.
 - Empaquetador (`electron-builder`) y `@electron/fuses`: Fases 9–10.

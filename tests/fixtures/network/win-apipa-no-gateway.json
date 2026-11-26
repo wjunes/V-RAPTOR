@@ -1,0 +1,20 @@
+{
+  "schema": 2,
+  "adapters": [
+    { "index": 5, "name": "Ethernet", "description": "Realtek PCIe GbE Family Controller", "state": 2, "operStatus": 1, "mediaConnectState": 1, "currentMac": "02-00-5E-00-00-D4", "permanentMac": "02005E0000D4", "receiveLinkSpeed": 100000000, "transmitLinkSpeed": 100000000, "ndisPhysicalMedium": 14, "virtual": false, "hardwareInterface": true },
+    { "index": 9, "name": "Wi-Fi", "description": "Qualcomm Atheros QCA9377", "state": 2, "operStatus": 2, "mediaConnectState": 2, "currentMac": "02005E0000E5", "permanentMac": "02005E0000E5", "receiveLinkSpeed": 0, "transmitLinkSpeed": 0, "ndisPhysicalMedium": 9, "virtual": false, "hardwareInterface": true }
+  ],
+  "addresses": [
+    { "index": 5, "address": "169.254.10.20", "prefixLength": 16, "family": 2, "state": 4, "prefixOrigin": 2 },
+    { "index": 5, "address": "fe80::5%5", "prefixLength": 64, "family": 23, "state": 4, "prefixOrigin": 2 }
+  ],
+  "routes": [],
+  "ipInterfaces": [{ "index": 5, "family": 2, "interfaceMetric": 25, "dhcp": 1 }],
+  "dns": [
+    { "index": 5, "family": 2, "servers": [] },
+    { "index": 5, "family": 23, "servers": ["fec0:0:0:ffff::1", "fec0:0:0:ffff::2", "fec0:0:0:ffff::3"] }
+  ],
+  "profiles": [{ "index": 5, "name": "Red no identificada", "category": 0, "ipv4Connectivity": 1, "ipv6Connectivity": 1 }],
+  "wlanText": "\r\nThere is 1 interface on the system:\r\n\r\n    Name                   : Wi-Fi\r\n    Description            : Qualcomm Atheros QCA9377\r\n    GUID                   : 22222222-3333-4444-5555-666666666666\r\n    Physical address       : 02:00:5e:00:00:e5\r\n    Interface type         : Primary\r\n    State                  : disconnected\r\n    Radio status           : Hardware On\r\n                             Software On\r\n\r\n    Hosted network status  : Not available\r\n\r\n",
+  "errors": ["MSFT_NetConnectionProfile: ejemplo de error parcial"]
+}

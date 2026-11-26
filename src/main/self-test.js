@@ -7,8 +7,31 @@
  * se bloquean antes de salir (CSP + webRequest).
  */
 import { writeFileSync } from 'node:fs';
-import { openDatabase, currentSchemaVersion } from '../persistence/db.js';
+import net from 'node:net';
+import { MIGRATIONS, openDatabase, currentSchemaVersion } from '../persistence/db.js';
 import { isTrustedOrigin } from './app-protocol.js';
+
+/**
+ * Destinos locales para la autoverificación: conectividad (TCP) y medición (servidor ndt7 de pruebas).
+ * El servidor ndt7 se importa de forma dinámica porque vive en tests/ y no se empaqueta.
+ */
+export async function createSelfTestTargets() {
+  const server = net.createServer((socket) => socket.destroy());
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const { startFakeNdt7Server } = await import('../../tests/helpers/fake-ndt7-server.js');
+  const ndt7 = await startFakeNdt7Server({ durationMs: 1200 });
+  return {
+    targets: { tcp: [{ host: '127.0.0.1', port, label: 'Local (autoverificación)' }], dnsName: 'localhost' },
+    ndt7: { baseUrl: ndt7.baseUrl },
+    ndt7ClientOptions: { uploadDurationMs: 1200, uploadCloseGraceMs: 1500, downloadMaxMs: 4000 },
+    servers: [{ machine: 'local-selftest', site: null, city: 'Local', country: null }],
+    close: () => {
+      server.close();
+      ndt7.close();
+    },
+  };
+}
 
 /* Se ejecuta en el renderer: debe ser autocontenida. */
 async function rendererProbe() {
@@ -54,6 +77,48 @@ async function rendererProbe() {
       error: Boolean(main.querySelector('.alert-error')),
     });
   }
+
+  // Prueba de Internet de punta a punta contra el servidor ndt7 local.
+  const button = (text) => [...main.querySelectorAll('button')].find((b) => b.textContent === text || b.textContent.startsWith(text));
+  location.hash = '#/internet';
+  r.consentShown = Boolean(await waitFor(() => main.dataset.route === 'internet' && main.querySelector('#consent-title'), 5000));
+  r.startBeforeConsent = await window.vraptor.internet.start({ selection: { mode: 'auto' } });
+  button('Acepto')?.click();
+  const start = await waitFor(() => button('Iniciar prueba'), 5000);
+  start?.click();
+  r.internetResult = await waitFor(() => {
+    const badge = main.querySelector('#result-title')?.parentElement?.querySelector('.badge');
+    const rows = main.querySelectorAll('.data-table tbody tr').length;
+    return badge && rows === 1 ? { status: badge.textContent, download: main.querySelector('[aria-label="Download"]')?.dataset.state, jitter: main.querySelector('[aria-label="Jitter"]')?.dataset.state, loss: main.querySelector('[aria-label="Pérdida de paquetes"] .card-value')?.textContent } : null;
+  }, 40000);
+  const canvas = main.querySelector('.chart-box canvas');
+  r.chartDrawn = Boolean(canvas && canvas.width > 0 && canvas.height > 0);
+  start?.click();
+  await waitFor(() => main.querySelector('.phase-list li[data-state="active"][data-phase="download"]'), 15000);
+  button('Cancelar prueba')?.click();
+  r.cancelResult = await waitFor(() => (main.querySelectorAll('.data-table tbody tr').length === 2 ? main.querySelector('.data-table tbody tr .badge')?.textContent : null), 20000);
+  r.internetState = await window.vraptor.internet.getState();
+  r.badSelection = await window.vraptor.internet.start({ selection: { mode: 'manual', machine: 'x; rm -rf /', site: null } });
+  r.badExternal = await window.vraptor.app.openExternal({ url: 'https://evil.example/' });
+
+  // Información de red real (Windows) y comprobación de conectividad (destino local).
+  r.snapshot = await window.vraptor.network.getSnapshot();
+  location.hash = '#/adaptadores';
+  r.adapterPanels = await waitFor(() => main.dataset.route === 'adaptadores' && main.querySelectorAll('.adapter').length, 20000);
+  r.adapterError = Boolean(main.querySelector('.alert-error'));
+  location.hash = '#/panel';
+  r.dashNetwork = await waitFor(() => {
+    if (main.dataset.route !== 'panel') return null;
+    const cards = [...main.querySelectorAll('#dash-connection-grid .card')];
+    const inet = main.querySelector('[aria-label="Estado de Internet"]');
+    if (cards.length === 0 || cards.some((c) => c.dataset.state === 'loading') || !inet || inet.dataset.state === 'loading') return null;
+    return {
+      lastDownload: main.querySelector('[aria-label="Download"]')?.dataset.state,
+      internet: inet.querySelector('.card-value')?.textContent,
+      iface: main.querySelector('[aria-label="Interfaz activa"] .card-value')?.textContent,
+      banner: main.querySelector('.status-banner h2')?.textContent,
+    };
+  }, 20000);
 
   // Acerca de: datos reales del entorno.
   location.hash = '#/acerca';
@@ -117,7 +182,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [] } = {}) {
     check('renderer sin module', r.typeofModule === 'undefined');
     check('renderer sin Buffer', r.typeofBuffer === 'undefined');
     check('renderer sin ipcRenderer', r.typeofIpcRenderer === 'undefined');
-    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","settings"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
+    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","internet","network","settings"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
     check('API congelada', r.vraptorFrozen);
     check('origen app://vraptor', isTrustedOrigin(r.origin + '/'), r.origin);
     check('IPC app:getInfo responde datos reales', r.info?.ok === true && r.info.data.electron === process.versions.electron, r.info);
@@ -129,6 +194,26 @@ export async function runSelfTest(win, outPath, { consoleErrors = [] } = {}) {
     for (const route of r.routes) {
       check(`sección ${route.path} se muestra sin errores`, route.rendered && route.h1 && route.current && !route.error, route);
     }
+    check('Internet: pide consentimiento antes de la primera prueba', r.consentShown && r.startBeforeConsent?.error?.code === 'E_CONSENT_REQUIRED', r.startBeforeConsent);
+    check('Internet: prueba completa de punta a punta', r.internetResult?.status === 'Completa' && r.internetResult.download === 'ready' && r.internetResult.jitter === 'ready', r.internetResult);
+    const completed = r.internetState?.data?.recent?.find((x) => x.status === 'completed');
+    check(
+      'Internet: la subida recibe mediciones del servidor durante toda la prueba (runtime de Electron)',
+      completed?.details?.upload?.serverMessages >= 3 && completed.details.upload.method === 'server-tcpinfo-bytes-received',
+      completed?.details?.upload && { serverMessages: completed.details.upload.serverMessages, method: completed.details.upload.method },
+    );
+    check('Internet: la pérdida de paquetes se informa como no medida', r.internetResult?.loss === 'No medida', r.internetResult);
+    check('Internet: gráfico de throughput dibujado', r.chartDrawn);
+    check('Internet: la cancelación se registra', r.cancelResult === 'Cancelada', r.cancelResult);
+    check('Internet: ambas pruebas quedan guardadas', r.internetState?.data?.recent?.length === 2 && r.internetState.data.dailyCount === 2, r.internetState);
+    check('Internet: rechaza selección de servidor inválida', r.badSelection?.error?.code === 'E_INVALID_ARG', r.badSelection);
+    check('app:openExternal rechaza URL fuera de la lista', r.badExternal?.error?.code === 'E_INVALID_ARG', r.badExternal);
+    check('panel muestra la última medición', r.dashNetwork?.lastDownload === 'ready', r.dashNetwork);
+    check('IPC network:getSnapshot devuelve adaptadores reales', r.snapshot?.ok === true && r.snapshot.data.adapters.length > 0, r.snapshot?.error);
+    check('Adaptadores muestra un panel por adaptador', r.adapterPanels === r.snapshot?.data?.adapters?.length && !r.adapterError, r.adapterPanels);
+    const primary = r.snapshot?.data?.adapters?.find((a) => a.index === r.snapshot.data.primaryIndex);
+    check('panel muestra la interfaz activa de Windows', primary ? r.dashNetwork?.iface === primary.name : r.dashNetwork?.iface === 'Sin interfaz activa', r.dashNetwork);
+    check('panel muestra la comprobación de conectividad', r.dashNetwork?.internet === 'Conectado' && /conectado/.test(r.dashNetwork?.banner ?? ''), r.dashNetwork);
     check('Acerca de muestra el entorno real', r.envRows === 7 && r.envElectron === process.versions.electron, r);
     check('tema oscuro aplicado', r.themeDark);
     check('tema claro aplicado', r.themeLight);
@@ -152,7 +237,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [] } = {}) {
 
     const db = openDatabase(':memory:');
     const sqliteVersion = db.prepare('SELECT sqlite_version() AS v').get().v;
-    check('node:sqlite operativo en el main', currentSchemaVersion(db) === 0, sqliteVersion);
+    check('node:sqlite operativo en el main con el esquema actual', currentSchemaVersion(db) === MIGRATIONS.at(-1).version, sqliteVersion);
     db.close();
   } catch (err) {
     check('autoverificación sin excepciones', false, String(err?.stack ?? err));

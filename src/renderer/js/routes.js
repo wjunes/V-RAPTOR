@@ -7,14 +7,7 @@ export const DEFAULT_ROUTE = 'panel';
 
 export const ROUTES = Object.freeze([
   { path: 'panel', label: 'Panel', icon: 'dashboard', load: () => import('./views/dashboard.js') },
-  {
-    path: 'internet',
-    label: 'Internet',
-    icon: 'globe',
-    phase: 5,
-    summary: 'Medición de la velocidad efectiva de Internet.',
-    scope: ['Download y upload en Mbps', 'Latencia y, si el motor lo permite, jitter', 'Selección e identificación del servidor de medición', 'Registro de cada prueba con fecha, duración y estado'],
-  },
+  { path: 'internet', label: 'Internet', icon: 'globe', load: () => import('./views/internet.js') },
   {
     path: 'lan',
     label: 'Red local',
@@ -31,14 +24,7 @@ export const ROUTES = Object.freeze([
     summary: 'Herramientas de diagnóstico de conectividad.',
     scope: ['Ping y traceroute', 'Resolución DNS', 'Conexión TCP y HTTP(S)', 'Diagnóstico guiado: gateway → DNS → Internet'],
   },
-  {
-    path: 'adaptadores',
-    label: 'Adaptadores',
-    icon: 'adapter',
-    phase: 4,
-    summary: 'Información de los adaptadores de red reportada por el sistema operativo.',
-    scope: ['Interfaces Ethernet y Wi-Fi', 'IPv4, IPv6, máscara, MAC', 'Gateway y DNS', 'Velocidad de enlace reportada por el adaptador'],
-  },
+  { path: 'adaptadores', label: 'Adaptadores', icon: 'adapter', load: () => import('./views/adapters.js') },
   {
     path: 'historial',
     label: 'Historial',

@@ -114,6 +114,15 @@
 
 .page-header p { color: var(--text-muted); }
 
+.page-header-actions {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.page-header-actions > div { display: flex; flex-direction: column; gap: 4px; }
+
 .section {
   display: flex;
   flex-direction: column;

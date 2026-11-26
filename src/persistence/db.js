@@ -6,12 +6,13 @@
  * una transacción y se registra en schema_version. Nunca se modifica una migración ya
  * publicada: los cambios de esquema se agregan como una migración nueva.
  *
- * Fase 2: solo infraestructura (apertura + migraciones). El esquema de datos se define en la Fase 8.
+ * El esquema está en migrations.js y se documenta en docs/base-de-datos.md.
  */
 import { DatabaseSync } from 'node:sqlite';
 import { ErrorCode, VRaptorError } from '../core/errors.js';
+import { MIGRATIONS } from './migrations.js';
 
-export const MIGRATIONS = Object.freeze([]);
+export { MIGRATIONS };
 
 /**
  * @param {string} filePath  ruta del archivo o ':memory:'

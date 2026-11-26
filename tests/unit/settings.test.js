@@ -45,9 +45,16 @@ test('archivo dañado: se respalda y se usan valores por defecto', (t) => {
 test('claves inválidas o desconocidas en disco se descartan individualmente', (t) => {
   const file = tempFile(t);
   createSettingsStore({ filePath: file }).update({ theme: 'light' });
-  writeFileSync(file, JSON.stringify({ theme: 'dark', contractedDownloadMbps: -3, contractedUploadMbps: 50, admin: true }));
+  writeFileSync(file, JSON.stringify({ theme: 'dark', contractedDownloadMbps: -3, contractedUploadMbps: 50, admin: true, mlabConsentAt: 'ayer' }));
   const s = createSettingsStore({ filePath: file }).get();
-  assert.deepEqual(s, { theme: 'dark', contractedDownloadMbps: null, contractedUploadMbps: 50 });
+  assert.deepEqual(s, { theme: 'dark', contractedDownloadMbps: null, contractedUploadMbps: 50, mlabConsentAt: null });
+});
+
+test('el consentimiento se conserva en disco pero no se puede cambiar con settings:update', (t) => {
+  const file = tempFile(t);
+  createSettingsStore({ filePath: file }).update({ mlabConsentAt: '2026-11-26T16:00:00.000Z' });
+  assert.equal(createSettingsStore({ filePath: file }).get().mlabConsentAt, '2026-11-26T16:00:00.000Z');
+  assert.throws(() => validateSettingsPatch({ mlabConsentAt: '2026-11-26T16:00:00.000Z' }), (e) => e.code === 'E_INVALID_ARG');
 });
 
 test('validateSettingsPatch acepta parciales y null, rechaza lo demás', () => {

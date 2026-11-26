@@ -1,0 +1,28 @@
+
+Hay 1 interfaz en el sistema: 
+
+    Nombre                   : Wi-Fi
+    Descripción            : Realtek 8822CE Wireless LAN 802.11ac PCI-E NIC
+    GUID                   : 11111111-2222-3333-4444-555555555555
+    Dirección       : 02:00:5e:00:00:01
+    Tipo de interfaz         : Principal
+    Estado                  : conectado
+    SSID                   : RedEjemplo-5G
+    AP BSSID               : aa:bb:cc:dd:ee:ff
+    Banda                 : 5 GHz
+    Canal: 153
+    cifrado Akm conectado: [ akm = 00-0f-ac:02, cifrado = 00-0f-ac:04 ]
+    Tipo de red            : Infraestructura
+    Tipo de radio          : 802.11ac
+    Autenticación          : WPA2-Personal
+    Cifrado                : CCMP
+    Modo de conexión       : Conexión automática
+    Velocidad de recepción (Mbps)   : 866.7
+    Velocidad de transmisión (Mbps) : 866.7
+    Señal                           : 100% 
+    Rssi           : -34
+    Perfil                 : RedEjemplo-5G 
+    MSCS de QoS configurado: 0
+    Asignación de QoS configurada: 0
+    Asignación de QoS permitida por la directiva : 0
+

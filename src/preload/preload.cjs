@@ -14,9 +14,33 @@ const { contextBridge, ipcRenderer } = require('electron');
 const invoke = (channel) => (arg) =>
   arg === undefined ? ipcRenderer.invoke(channel) : ipcRenderer.invoke(channel, arg);
 
+/**
+ * Suscripción a un canal de eventos fijo. El callback recibe solo los datos
+ * (nunca el objeto IpcRendererEvent). Devuelve la función para desuscribirse.
+ */
+const subscribe = (channel) => (callback) => {
+  if (typeof callback !== 'function') return () => {};
+  const listener = (_event, data) => callback(data);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+};
+
 const api = Object.freeze({
   app: Object.freeze({
     getInfo: invoke('app:getInfo'),
+    openExternal: invoke('app:openExternal'),
+  }),
+  internet: Object.freeze({
+    getState: invoke('internet:getState'),
+    setConsent: invoke('internet:setConsent'),
+    listServers: invoke('internet:listServers'),
+    start: invoke('internet:start'),
+    cancel: invoke('internet:cancel'),
+    onEvent: subscribe('internet:event'),
+  }),
+  network: Object.freeze({
+    getSnapshot: invoke('network:getSnapshot'),
+    checkConnectivity: invoke('network:checkConnectivity'),
   }),
   settings: Object.freeze({
     get: invoke('settings:get'),

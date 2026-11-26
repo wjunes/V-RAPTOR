@@ -1,0 +1,325 @@
+{
+  "schema": 2,
+  "adapters": [
+    {
+      "index": 21,
+      "name": "Wi-Fi",
+      "description": "Realtek 8822CE Wireless LAN 802.11ac PCI-E NIC",
+      "state": 2,
+      "operStatus": 1,
+      "mediaConnectState": 1,
+      "currentMac": "02005E000001",
+      "permanentMac": "02005E000001",
+      "receiveLinkSpeed": 866700000,
+      "transmitLinkSpeed": 866700000,
+      "ndisPhysicalMedium": 9,
+      "virtual": false,
+      "hardwareInterface": true
+    },
+    {
+      "index": 17,
+      "name": "Bluetooth Network Connection",
+      "description": "Bluetooth Device (Personal Area Network)",
+      "state": 2,
+      "operStatus": 2,
+      "mediaConnectState": 2,
+      "currentMac": "02005E000002",
+      "permanentMac": "02005E000002",
+      "receiveLinkSpeed": 3000000,
+      "transmitLinkSpeed": 3000000,
+      "ndisPhysicalMedium": 10,
+      "virtual": true,
+      "hardwareInterface": false
+    },
+    {
+      "index": 24,
+      "name": "vEthernet (Default Switch)",
+      "description": "Hyper-V Virtual Ethernet Adapter",
+      "state": 1,
+      "operStatus": 1,
+      "mediaConnectState": 1,
+      "currentMac": "02005E000003",
+      "permanentMac": "02005E000003",
+      "receiveLinkSpeed": 10000000000,
+      "transmitLinkSpeed": 10000000000,
+      "ndisPhysicalMedium": 0,
+      "virtual": true,
+      "hardwareInterface": false
+    }
+  ],
+  "addresses": [
+    {
+      "index": 20,
+      "address": "fe80::ebd4:e146:a132:e232%20",
+      "prefixLength": 64,
+      "family": 23,
+      "state": 3,
+      "prefixOrigin": 2
+    },
+    {
+      "index": 16,
+      "address": "fe80::a168:17ab:e50e:485c%16",
+      "prefixLength": 64,
+      "family": 23,
+      "state": 3,
+      "prefixOrigin": 2
+    },
+    {
+      "index": 24,
+      "address": "fe80::d3fb:4f4a:d686:bb26%24",
+      "prefixLength": 64,
+      "family": 23,
+      "state": 4,
+      "prefixOrigin": 2
+    },
+    {
+      "index": 17,
+      "address": "fe80::5bfc:6cd0:3bb1:d75a%17",
+      "prefixLength": 64,
+      "family": 23,
+      "state": 3,
+      "prefixOrigin": 2
+    },
+    {
+      "index": 21,
+      "address": "fe80::23bb:652e:678d:43c4%21",
+      "prefixLength": 64,
+      "family": 23,
+      "state": 4,
+      "prefixOrigin": 2
+    },
+    {
+      "index": 1,
+      "address": "::1",
+      "prefixLength": 128,
+      "family": 23,
+      "state": 4,
+      "prefixOrigin": 2
+    },
+    {
+      "index": 20,
+      "address": "169.254.255.233",
+      "prefixLength": 16,
+      "family": 2,
+      "state": 1,
+      "prefixOrigin": 2
+    },
+    {
+      "index": 16,
+      "address": "169.254.217.154",
+      "prefixLength": 16,
+      "family": 2,
+      "state": 1,
+      "prefixOrigin": 2
+    },
+    {
+      "index": 24,
+      "address": "172.30.192.1",
+      "prefixLength": 20,
+      "family": 2,
+      "state": 4,
+      "prefixOrigin": 1
+    },
+    {
+      "index": 17,
+      "address": "169.254.164.250",
+      "prefixLength": 16,
+      "family": 2,
+      "state": 1,
+      "prefixOrigin": 2
+    },
+    {
+      "index": 21,
+      "address": "192.168.0.6",
+      "prefixLength": 24,
+      "family": 2,
+      "state": 4,
+      "prefixOrigin": 3
+    },
+    {
+      "index": 1,
+      "address": "127.0.0.1",
+      "prefixLength": 8,
+      "family": 2,
+      "state": 4,
+      "prefixOrigin": 2
+    }
+  ],
+  "routes": [
+    {
+      "index": 21,
+      "family": 2,
+      "nextHop": "192.168.0.1",
+      "routeMetric": 0
+    }
+  ],
+  "ipInterfaces": [
+    {
+      "index": 20,
+      "family": 23,
+      "interfaceMetric": 25,
+      "dhcp": 0
+    },
+    {
+      "index": 16,
+      "family": 23,
+      "interfaceMetric": 25,
+      "dhcp": 0
+    },
+    {
+      "index": 24,
+      "family": 23,
+      "interfaceMetric": 5000,
+      "dhcp": 1
+    },
+    {
+      "index": 17,
+      "family": 23,
+      "interfaceMetric": 65,
+      "dhcp": 0
+    },
+    {
+      "index": 21,
+      "family": 23,
+      "interfaceMetric": 35,
+      "dhcp": 1
+    },
+    {
+      "index": 1,
+      "family": 23,
+      "interfaceMetric": 75,
+      "dhcp": 0
+    },
+    {
+      "index": 20,
+      "family": 2,
+      "interfaceMetric": 25,
+      "dhcp": 0
+    },
+    {
+      "index": 16,
+      "family": 2,
+      "interfaceMetric": 25,
+      "dhcp": 1
+    },
+    {
+      "index": 24,
+      "family": 2,
+      "interfaceMetric": 5000,
+      "dhcp": 0
+    },
+    {
+      "index": 17,
+      "family": 2,
+      "interfaceMetric": 65,
+      "dhcp": 1
+    },
+    {
+      "index": 21,
+      "family": 2,
+      "interfaceMetric": 35,
+      "dhcp": 1
+    },
+    {
+      "index": 1,
+      "family": 2,
+      "interfaceMetric": 75,
+      "dhcp": 0
+    }
+  ],
+  "dns": [
+    {
+      "index": 16,
+      "family": 2,
+      "servers": []
+    },
+    {
+      "index": 16,
+      "family": 23,
+      "servers": [
+        "fec0:0:0:ffff::1",
+        "fec0:0:0:ffff::2",
+        "fec0:0:0:ffff::3"
+      ]
+    },
+    {
+      "index": 20,
+      "family": 2,
+      "servers": []
+    },
+    {
+      "index": 20,
+      "family": 23,
+      "servers": [
+        "fec0:0:0:ffff::1",
+        "fec0:0:0:ffff::2",
+        "fec0:0:0:ffff::3"
+      ]
+    },
+    {
+      "index": 21,
+      "family": 2,
+      "servers": [
+        "192.168.0.1"
+      ]
+    },
+    {
+      "index": 21,
+      "family": 23,
+      "servers": []
+    },
+    {
+      "index": 17,
+      "family": 2,
+      "servers": []
+    },
+    {
+      "index": 17,
+      "family": 23,
+      "servers": [
+        "fec0:0:0:ffff::1",
+        "fec0:0:0:ffff::2",
+        "fec0:0:0:ffff::3"
+      ]
+    },
+    {
+      "index": 1,
+      "family": 2,
+      "servers": []
+    },
+    {
+      "index": 1,
+      "family": 23,
+      "servers": [
+        "fec0:0:0:ffff::1",
+        "fec0:0:0:ffff::2",
+        "fec0:0:0:ffff::3"
+      ]
+    },
+    {
+      "index": 24,
+      "family": 2,
+      "servers": []
+    },
+    {
+      "index": 24,
+      "family": 23,
+      "servers": [
+        "fec0:0:0:ffff::1",
+        "fec0:0:0:ffff::2",
+        "fec0:0:0:ffff::3"
+      ]
+    }
+  ],
+  "profiles": [
+    {
+      "index": 21,
+      "name": "RedEjemplo-5G",
+      "category": 0,
+      "ipv4Connectivity": 4,
+      "ipv6Connectivity": 1
+    }
+  ],
+  "wlanText": "\r\nHay 1 interfaz en el sistema: \r\n\r\n    Nombre                   : Wi-Fi\r\n    Descripción            : Realtek 8822CE Wireless LAN 802.11ac PCI-E NIC\r\n    GUID                   : 11111111-2222-3333-4444-555555555555\r\n    Dirección       : 02:00:5e:00:00:01\r\n    Tipo de interfaz         : Principal\r\n    Estado                  : conectado\r\n    SSID                   : RedEjemplo-5G\r\n    AP BSSID               : aa:bb:cc:dd:ee:ff\r\n    Banda                 : 5 GHz\r\n    Canal: 153\r\n    cifrado Akm conectado: [ akm = 00-0f-ac:02, cifrado = 00-0f-ac:04 ]\r\n    Tipo de red            : Infraestructura\r\n    Tipo de radio          : 802.11ac\r\n    Autenticación          : WPA2-Personal\r\n    Cifrado                : CCMP\r\n    Modo de conexión       : Conexión automática\r\n    Velocidad de recepción (Mbps)   : 866.7\r\n    Velocidad de transmisión (Mbps) : 866.7\r\n    Señal                           : 100% \r\n    Rssi           : -34\r\n    Perfil                 : RedEjemplo-5G \r\n    MSCS de QoS configurado: 0\r\n    Asignación de QoS configurada: 0\r\n    Asignación de QoS permitida por la directiva : 0\r\n\r\n",
+  "errors": []
+}

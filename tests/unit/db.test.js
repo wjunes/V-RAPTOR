@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { openDatabase, currentSchemaVersion } from '../../src/persistence/db.js';
+import { MIGRATIONS, openDatabase, currentSchemaVersion } from '../../src/persistence/db.js';
 
 const M1 = { version: 1, name: 'crear t', sql: 'CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT NOT NULL) STRICT;' };
 const M2 = { version: 2, name: 'columna x', sql: 'ALTER TABLE t ADD COLUMN x INTEGER;' };
 
 test('sin migraciones queda en versión 0', () => {
-  const db = openDatabase(':memory:');
+  const db = openDatabase(':memory:', { migrations: [] });
   assert.equal(currentSchemaVersion(db), 0);
   db.close();
 });
@@ -48,6 +48,14 @@ test('rechaza una base más nueva que la aplicación', (t) => {
   const file = path.join(dir, 'test.db');
   openDatabase(file, { migrations: [M1, M2] }).close();
   assert.throws(() => openDatabase(file, { migrations: [M1] }), (e) => e.code === 'E_DB_UNAVAILABLE' && /más nueva/.test(e.detail));
+});
+
+test('el esquema de la aplicación se aplica completo', () => {
+  const db = openDatabase(':memory:');
+  assert.equal(currentSchemaVersion(db), MIGRATIONS.at(-1).version);
+  const cols = db.prepare("SELECT name FROM pragma_table_info('internet_tests')").all().map((r) => r.name);
+  assert.ok(cols.includes('download_mbps') && cols.includes('packet_loss_pct'));
+  db.close();
 });
 
 test('ruta inaccesible produce E_DB_UNAVAILABLE', () => {

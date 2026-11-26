@@ -17,7 +17,8 @@ import path from 'node:path';
 import { ErrorCode, VRaptorError } from '../core/errors.js';
 
 const MAX_ARGS = 64;
-const MAX_ARG_LENGTH = 1024;
+const MAX_ARG_LENGTH = 16384; // el script de PowerShell codificado ocupa ~10 KB
+const MAX_COMMAND_LINE = 30000; // Windows admite 32 767 caracteres en total
 const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
 const MAX_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -49,10 +50,15 @@ function validateArgs(args) {
   if (!Array.isArray(args) || args.length > MAX_ARGS) {
     throw new VRaptorError(ErrorCode.INVALID_ARG, { detail: 'argumentos de proceso inválidos' });
   }
+  let total = 0;
   for (const arg of args) {
     if (typeof arg !== 'string' || arg.length > MAX_ARG_LENGTH || arg.includes('\0')) {
       throw new VRaptorError(ErrorCode.INVALID_ARG, { detail: 'argumento de proceso inválido' });
     }
+    total += arg.length + 3;
+  }
+  if (total > MAX_COMMAND_LINE) {
+    throw new VRaptorError(ErrorCode.INVALID_ARG, { detail: 'línea de comandos demasiado larga' });
   }
 }
 

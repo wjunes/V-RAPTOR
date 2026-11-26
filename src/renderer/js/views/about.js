@@ -30,7 +30,7 @@ export async function render() {
       'section',
       { class: 'panel', 'aria-labelledby': 'license-title' },
       el('div', { class: 'panel-header' }, el('h2', { id: 'license-title', text: 'Licencia' })),
-      el('p', { text: 'V-RAPTOR se distribuye bajo la licencia MIT. Electron y Chromium se incluyen bajo sus propias licencias (MIT y BSD, respectivamente).' }),
+      el('p', { text: 'V-RAPTOR se distribuye bajo la licencia MIT. Incluye Electron (MIT), Chromium (BSD), Chart.js (MIT) y ws (MIT), cada uno bajo su propia licencia. Las pruebas de Internet usan la plataforma M-Lab, sujeta a sus propias condiciones de uso.' }),
     ),
   );
 }

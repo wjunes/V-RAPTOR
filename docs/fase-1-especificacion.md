@@ -6,6 +6,8 @@
 > - **D5:** se usa `node:sqlite`, verificado en Electron 45.5.0 / Node 24.22.3 / SQLite 3.54.1. No se incorpora `better-sqlite3`.
 > - **D9:** se eliminó `.dist/` (estaba vacía); el empaquetado irá a `out/`.
 > - **D8 (licencia):** MIT (decidido al iniciar la Fase 3).
+> - **D2 / D3 (Fase 5):** se implementó M-Lab NDT7. El jitter se mide con 10 conexiones TCP en reposo, con la fórmula de la §4.4. La pérdida de paquetes no se mide.
+> - **Dependencia nueva (Fase 5, aprobada):** `ws` reemplaza al WebSocket nativo por un defecto de undici 7.30.2 en Electron 45 (ver docs/dependencias.md).
 
 ---
 
@@ -14,7 +16,7 @@
 ### 1.1 Dentro del alcance de la versión 1.0
 
 | Módulo | Incluye | Origen del dato |
-|---|---|---|
+| --- | --- | --- |
 | Dashboard | Estado de conectividad, interfaz activa, tipo, velocidad de enlace, IP, gateway, DNS, estado de Internet, última medición | SO + V-RAPTOR (etiquetado) |
 | Información de red | Adaptadores, IPv4/IPv6, máscara, MAC, gateway, DNS, estado, velocidad de enlace, SSID/señal Wi-Fi si es posible | SO |
 | Medición de Internet | Download, upload, latencia, jitter y pérdida **solo si el proveedor los da de forma confiable**; servidor, ubicación, duración, estado | Medido |
@@ -37,7 +39,7 @@
 ### 1.3 Distinción de velocidades (regla transversal de UI y datos)
 
 | Concepto | Fuente | Etiqueta en UI |
-|---|---|---|
+| --- | --- | --- |
 | Velocidad de enlace | Adaptador (`Get-NetAdapter.LinkSpeed`) | "Enlace reportado por el SO" |
 | Throughput medido | iperf3 / proveedor de Internet | "Medido por V-RAPTOR" + motor |
 | Velocidad contratada | Ingresada por el usuario en Configuración | "Declarada por el usuario" |
@@ -168,7 +170,7 @@ Notas:
 ### 4.1 Medición de Internet
 
 | Opción | Licencia / condiciones | Métricas | Servidores | Costo | Observaciones |
-|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- |
 | **M-Lab NDT7** | Protocolo abierto, clientes oficiales Apache-2.0. Locate API v2 con tokens; existe registro de integraciones con mayor límite de uso. **Todos los resultados se publican como datos abiertos (incluida la IP del cliente).** | Download, upload, latencia (MinRTT de TCP_INFO del servidor), retransmisiones | Red global de M-Lab; Locate devuelve los cercanos con ubicación | 0 | Uso previsto para clientes de terceros. Requiere consentimiento explícito del usuario por la publicación de datos. Jitter y pérdida de paquetes no se entregan de forma directa. |
 | Cloudflare (speed.cloudflare.com, `@cloudflare/speedtest` MIT) | La biblioteca es MIT, pero **no hay condiciones claras** para usar sus endpoints desde una app de terceros. Hay que verificarlo. | Down, up, latencia, jitter; pérdida solo con servidor TURN propio | Anycast; sin selección manual | 0 | Descartado hasta tener autorización explícita. |
 | Ookla Speedtest CLI | EULA propietaria: redistribuirla o usarla comercialmente exige un acuerdo | Completo | Muy amplia | Licencia | Descartado sin acuerdo comercial. |
@@ -199,7 +201,7 @@ LibreSpeed/servidor propio queda como segundo proveedor futuro, con la interfaz 
 ### 4.4 Diagnóstico
 
 | Herramienta | Implementación | Limitación documentada |
-|---|---|---|
+| --- | --- | --- |
 | Ping | `ping.exe` del sistema (ICMP crudo requiere privilegios en Node). Parser tolerante al idioma (`TTL=`, `[=<]\d+ms`) | Resolución de 1 ms en Windows. Sin respuesta ICMP ≠ host caído |
 | Traceroute | `tracert.exe -d -h N -w ms` | Saltos con `*` = sin respuesta ICMP, no necesariamente una falla |
 | DNS | `node:dns` (`Resolver` con servidor elegido; `lookup` = resolución del SO) | Distingue NXDOMAIN, SERVFAIL, timeout y servidor inalcanzable |
@@ -214,7 +216,7 @@ Límites para evitar abuso: un destino por prueba, ping ≤ 100 paquetes, interv
 ### 4.5 Persistencia: SQLite
 
 | Opción | Pros | Contras |
-|---|---|---|
+| --- | --- | --- |
 | **`node:sqlite`** (integrado en Node 22.5+; Electron 45 trae Node 24) | Cero dependencias, sin módulos nativos ni rebuild | API marcada como experimental/RC en Node; hay que verificar que esté habilitada en el binario de Electron |
 | `better-sqlite3` | Madura y muy usada, MIT | Módulo nativo: hay que recompilarlo para cada versión de Electron (`@electron/rebuild`) |
 | `sql.js` (WASM) | Sin nativos | Base en memoria, persistencia manual, peor para historial |
@@ -228,7 +230,7 @@ Esquema inicial (borrador): `schema_version`, `tests` (id, type `internet|lan|di
 ## 5. Dependencias propuestas
 
 | Paquete | Tipo | Motivo | Licencia | Alternativa nativa |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | `electron` (45.x) | dev | Runtime | MIT | — |
 | `chart.js` (4.x) | runtime (vendorizado) | Gráficos de historial y throughput | MIT | Canvas/SVG a mano: más código y más errores |
 | Empaquetador: `electron-builder` **o** Electron Forge | dev | Instalador Windows | MIT | — (**D6**) |
@@ -244,7 +246,7 @@ Pruebas unitarias e integración con **`node:test`** (integrado). PDF con **`pri
 ## 6. Riesgos técnicos
 
 | # | Riesgo | Impacto | Mitigación |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | R1 | `node:sqlite` no disponible o inestable en Electron | Medio | Prueba de concepto en la Fase 2; plan B con `better-sqlite3` |
 | R2 | Salidas localizadas de `ping`/`tracert`/`netsh` | Alto | JSON vía PowerShell donde sea posible; parsers con fixtures multi-idioma; "no disponible" antes que un dato erróneo |
 | R3 | Cambios en las políticas o límites de M-Lab (tokens, cuotas) | Medio | Interfaz de proveedor; registrar la integración; manejo explícito de `E_SERVER_UNREACHABLE` y 429 |
@@ -261,7 +263,7 @@ Pruebas unitarias e integración con **`node:test`** (integrado). PDF con **`pri
 ## 7. Decisiones pendientes (requieren su aprobación)
 
 | ID | Decisión | Recomendación |
-|---|---|---|
+| --- | --- | --- |
 | **D1** | ¿Se aprueban el alcance (§1) y lo que queda fuera? | Sí, tal como está |
 | **D2** | Proveedor de Internet para la 1.0 | M-Lab NDT7 con cliente propio y consentimiento; servidor propio como opción futura |
 | **D3** | Jitter: ¿medirlo con sondas TCP propias antes de NDT7 o mostrarlo como "no disponible"? ¿Se aprueba la fórmula de §4.4? | Sondas TCP propias, con el método documentado |
