@@ -1,0 +1,52 @@
+# Política de privacidad de V-RAPTOR
+
+> **BORRADOR PARA REVISIÓN LEGAL.** Describe con exactitud qué hace la versión 1.0.0-rc.1 con los datos, pero no fue revisado por un profesional del derecho. La Política de uso aceptable de M-Lab exige que los clientes de terceros mantengan una política de privacidad **publicada**, coherente con la de M-Lab y que informe cómo ejercer los derechos del RGPD/GDPR. Antes de distribuir V-RAPTOR hay que completar los datos marcados con [COMPLETAR], revisarla y publicarla en una dirección web.
+
+**Responsable:** [COMPLETAR: razón social, domicilio y correo de contacto]
+**Vigencia:** [COMPLETAR: fecha de publicación]
+
+## 1. Qué es V-RAPTOR
+
+V-RAPTOR es una aplicación de escritorio para Windows que mide y diagnostica redes e Internet. Funciona en su equipo. **No tiene servidores propios, no tiene cuentas de usuario y no envía estadísticas de uso ni telemetría.**
+
+## 2. Datos que se guardan en su equipo
+
+| Dato | Para qué | Dónde |
+| --- | --- | --- |
+| Resultados de pruebas de Internet, LAN y diagnósticos (fecha, valores medidos, servidor, destino indicado, nombre y tipo del adaptador de red usado) | Historial, comparación y exportación | Base de datos local `%APPDATA%\V-RAPTOR\v-raptor.db` |
+| Configuración (tema, velocidad contratada que usted declara, fecha de aceptación de las condiciones de M-Lab, ubicación de iperf3) | Funcionamiento de la app | `%APPDATA%\V-RAPTOR\settings.json` |
+| Registro técnico de errores | Diagnóstico de fallas de la aplicación | `%APPDATA%\V-RAPTOR\logs\` |
+
+**Qué no se guarda:** su dirección IP pública, el nombre de la red Wi-Fi (SSID), el identificador del punto de acceso (BSSID) ni la dirección MAC del equipo. Estos datos se muestran en pantalla cuando Windows los informa, pero no se almacenan.
+
+Usted puede eliminar resultados desde la sección Historial. También puede borrar todos los datos eliminando la carpeta `%APPDATA%\V-RAPTOR`. Desinstalar la aplicación **no** borra esa carpeta, para no perder su historial sin aviso.
+
+## 3. Datos que salen de su equipo
+
+| Cuándo | Destino | Qué se transmite |
+| --- | --- | --- |
+| Prueba de Internet (solo si usted la inicia y aceptó las condiciones) | M-Lab (Measurement Lab), servicio de localización `locate.measurementlab.net` y sus servidores de medición | Lo necesario para la prueba: datos de prueba aleatorios, el nombre y la versión de V-RAPTOR (`client_name`, `client_version`, `User-Agent`) y, como en cualquier conexión a Internet, su dirección IP pública. **M-Lab publica los resultados como datos abiertos, junto con su dirección IP pública y la fecha y hora, y los conserva por tiempo indefinido.** Ver la [Política de privacidad de M-Lab](https://www.measurementlab.net/privacy/). |
+| Panel y diagnóstico guiado | `1.1.1.1` (Cloudflare), `8.8.8.8` (Google): apertura de una conexión al puerto 443 sin enviar datos. `www.msftconnecttest.com` (Microsoft): resolución DNS y descarga de la página de prueba de conectividad de Windows. | Su IP pública (inherente a la conexión) |
+| Herramientas de diagnóstico (ping, traceroute, DNS, TCP, HTTP) y pruebas LAN | Solo el destino que usted indica | Tráfico de la prueba |
+
+V-RAPTOR no envía a M-Lab ni a ningún tercero datos sobre su equipo más allá de lo indicado. Tampoco envía sus resultados guardados, su configuración ni el registro técnico.
+
+## 4. Consentimiento para la prueba de Internet
+
+Antes de la primera prueba de Internet, V-RAPTOR informa que M-Lab publica los resultados con la IP pública y pide su aceptación. Puede retirar el consentimiento en cualquier momento desde la sección Internet; a partir de ahí no se realizan más pruebas hasta que vuelva a aceptar. Retirarlo no elimina los datos que M-Lab ya publicó. Para eso, M-Lab ofrece procedimientos de anonimización a pedido: ver su política.
+
+V-RAPTOR limita las pruebas a 40 cada 24 horas, como establece la Política de uso aceptable de M-Lab, y no realiza pruebas automáticas.
+
+## 5. Sus derechos
+
+- **Sobre los datos guardados en su equipo:** usted tiene el control total y puede consultarlos, exportarlos y eliminarlos desde la aplicación o borrando la carpeta indicada. El responsable de V-RAPTOR no tiene acceso a ellos.
+- **Sobre los datos publicados por M-Lab:** el responsable de esos datos es M-Lab. El acceso, la rectificación, la oposición y la anonimización se gestionan ante M-Lab según su política (privacy@measurementlab.net).
+- **Personas en la Unión Europea (RGPD/GDPR):** [COMPLETAR: base legal (consentimiento para la prueba de Internet), datos de contacto del responsable y, si corresponde, de su representante en la UE, y derecho a presentar una reclamación ante la autoridad de control].
+
+## 6. Menores
+
+Los servicios de M-Lab no están dirigidos a menores de 16 años. La prueba de Internet no debe ser realizada por menores de esa edad.
+
+## 7. Cambios
+
+Cualquier cambio en el tratamiento de datos se reflejará en esta política y en el registro de cambios (`CHANGELOG.md`) de la versión correspondiente.

@@ -1,0 +1,54 @@
+# Procedimiento de pruebas
+
+## Pruebas automáticas
+
+| Comando | Duración aprox. | Cubre |
+| --- | --- | --- |
+| `npm run test:unit` | 10 s | Lógica pura: validación, errores, intérpretes (red, netsh, ping, tracert, iperf3, ndt7), cálculos, base de datos, reportes, contraste de colores, sintaxis |
+| `npm test` | 2–3 min | Lo anterior, más integración con procesos reales (PowerShell, ping, tracert, iperf3 simulado), servidores locales (ndt7, TCP, HTTP) y rendimiento con 20 000 pruebas. Después, sola (para no medir la fluidez con otras pruebas compitiendo por CPU), la **autoverificación** de la app real (`tests/e2e/`) |
+| `npm run test:package` | 1 min | App empaquetada: fuses, contenido del ASAR, prueba de humo, `RunAsNode`, metadatos |
+| `npm run test:installer` | 2 min | Instalación desatendida, archivos y accesos directos, prueba de humo de la app instalada, desinstalación limpia |
+
+**Principios de las pruebas:**
+
+- **Datos reales:** los intérpretes se prueban con **salidas reales** guardadas en `tests/fixtures/`: Windows en español (CP850), iperf 3.20 y red de esta máquina anonimizada. También con casos sintéticos para situaciones que no se pudieron reproducir, señalados en los README de cada carpeta.
+- **Sin tráfico a Internet:** ninguna prueba automática lo genera. Se usan servidores locales y un iperf3 simulado.
+- **Sin procesos colgados:** la autoverificación corre en un perfil temporal y tiene límite de tiempo; los errores de carga se informan como fallas.
+
+## Pruebas de aceptación manuales
+
+Registrar en cada una: fecha, equipo, versión de Windows, tipo de conexión y resultado.
+
+### A1. Prueba de Internet frente al cliente oficial de M-Lab
+
+1. Conectar el equipo por cable, si es posible, y cerrar otras aplicaciones que usen la red.
+2. Alternar 3 pruebas en V-RAPTOR (sección Internet) con 3 en <https://speed.measurementlab.net/>, usando el mismo servidor si es posible.
+3. **Criterio:** la mediana de download y upload de V-RAPTOR está dentro de ±10 % de la del cliente oficial; la latencia, dentro de ±5 ms.
+
+### A2. Medición LAN con iperf3 real
+
+1. En el equipo B, ejecutar `iperf3 -s`. En el equipo A, configurar `iperf3.exe` en V-RAPTOR.
+2. Desde A, probar TCP envía, TCP recibe (-R), TCP con 4 flujos y UDP a 100 Mbps.
+3. Repetir cada prueba con `iperf3 -c <B> [opciones]` en la línea de comandos de A.
+4. Invertir los roles: V-RAPTOR en modo **Servidor** en A y `iperf3 -c <A>` en B. Verificar el aviso del Firewall de Windows.
+5. **Criterio:** los resultados de V-RAPTOR coinciden con los de la línea de comandos dentro de la variación normal entre corridas (±5 %).
+
+### A3. Información de red
+
+1. En un equipo con **Ethernet física** y en uno con **Windows en inglés**, abrir Adaptadores.
+2. Comparar con `ipconfig /all` y `Get-NetAdapter`.
+3. **Criterio:** coinciden IP, máscara, gateway, DNS, MAC y velocidad de enlace.
+
+### A4. Instalación en equipos limpios
+
+1. En Windows 10 y Windows 11 recién instalados, con un usuario **estándar**: instalar, abrir, hacer una prueba de cada tipo, actualizar con un instalador de versión superior y desinstalar.
+2. **Criterio:**
+   - No se piden permisos de administrador.
+   - Los datos se conservan al actualizar.
+   - La desinstalación no deja el programa ni los accesos directos.
+
+### A5. Accesibilidad
+
+1. Recorrer todas las secciones solo con teclado.
+2. Verificar el modo oscuro y el claro.
+3. **Criterio:** todas las acciones son alcanzables y el foco siempre es visible.

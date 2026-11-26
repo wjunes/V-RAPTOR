@@ -4,3 +4,4 @@ out/
 .env
 .env.*
 src/renderer/vendor/
+build/

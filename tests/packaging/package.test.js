@@ -41,6 +41,8 @@ function run(exe, args, { env = {}, timeoutMs = 90000 } = {}) {
 
 test('empaquetado de Windows', { skip: !isWindows, timeout: 15 * 60 * 1000 }, async (t) => {
   await t.test('genera la app con electron-builder', () => {
+    const notices = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'notices.js')], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(notices.status, 0, notices.stderr);
     const r = spawnSync(process.execPath, [path.join(ROOT, 'node_modules', 'electron-builder', 'cli.js'), '--win', '--x64', '--dir'], { cwd: ROOT, encoding: 'utf8', timeout: 10 * 60 * 1000 });
     assert.equal(r.status, 0, r.stderr || r.stdout);
     assert.ok(existsSync(EXE));
@@ -64,7 +66,7 @@ test('empaquetado de Windows', { skip: !isWindows, timeout: 15 * 60 * 1000 }, as
     const { listPackage } = require('@electron/asar');
     const files = listPackage(path.join(OUT, 'resources', 'app.asar'), { isPack: false }).map((f) => f.replace(/\\/g, '/'));
     const has = (p) => files.includes(p);
-    for (const p of ['/package.json', '/LICENSE', '/src/main/main.js', '/src/preload/preload.cjs', '/src/renderer/index.html', '/src/renderer/vendor/chart/chart.umd.min.js', '/src/platform/win32/network-info.ps1', '/src/img/V-RAPTOR.png', '/src/icons/V-RAPTOR.ico', '/node_modules/ws/package.json']) {
+    for (const p of ['/package.json', '/LICENSE', '/src/main/main.js', '/src/preload/preload.cjs', '/src/renderer/index.html', '/src/renderer/vendor/chart/chart.umd.min.js', '/src/renderer/vendor/chart/LICENSE.md', '/src/platform/win32/network-info.ps1', '/src/img/V-RAPTOR.png', '/src/icons/V-RAPTOR.ico', '/node_modules/ws/package.json', '/node_modules/ws/LICENSE']) {
       assert.ok(has(p), `falta ${p}`);
     }
     assert.ok(!files.some((f) => f.startsWith('/tests/')), 'no incluye las pruebas');
@@ -98,10 +100,14 @@ test('empaquetado de Windows', { skip: !isWindows, timeout: 15 * 60 * 1000 }, as
   await t.test('metadatos del ejecutable', () => {
     const ps = path.win32.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const info = JSON.parse(
-      execFileSync(ps, ['-NoProfile', '-NonInteractive', '-Command', `(Get-Item -LiteralPath '${EXE.replace(/'/g, "''")}').VersionInfo | Select-Object ProductName, ProductVersion, FileDescription, LegalCopyright | ConvertTo-Json`], { encoding: 'utf8' }),
+      execFileSync(ps, ['-NoProfile', '-NonInteractive', '-Command', `(Get-Item -LiteralPath '${EXE.replace(/'/g, "''")}').VersionInfo | Select-Object ProductName, ProductVersion, FileVersion, FileDescription, LegalCopyright | ConvertTo-Json`], { encoding: 'utf8' }),
     );
     assert.equal(info.ProductName, 'V-RAPTOR');
-    assert.match(info.ProductVersion, new RegExp(`^${PKG.version.replace(/\./g, '\\.')}`));
+    // Windows exige 4 números en la versión numérica: en versiones preliminares (1.0.0-rc.1)
+    // ProductVersion queda en 1.0.0.0 y la versión completa va en FileVersion.
+    const base = PKG.version.split('-')[0];
+    assert.ok(info.ProductVersion.startsWith(base), `ProductVersion ${info.ProductVersion}`);
+    assert.ok([info.FileVersion, info.ProductVersion].some((v) => v.startsWith(PKG.version)), `versión completa ${PKG.version} en ${info.FileVersion} / ${info.ProductVersion}`);
     assert.match(info.LegalCopyright ?? '', /Algoritmos-uy/);
   });
 });

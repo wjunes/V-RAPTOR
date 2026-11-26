@@ -1,52 +1,61 @@
 # V-RAPTOR
 
-Aplicación de escritorio para medición y diagnóstico de redes e Internet (Windows 10/11).
+Aplicación de escritorio para **medir y diagnosticar redes e Internet** en Windows 10 y 11, pensada para técnicos, administradores de red y soporte IT.
 
-> **Estado: Fase 9 (auditoría y validación).** Funcionalidad completa: medición de Internet (M-Lab NDT7), medición LAN (iperf3 provisto por el usuario), diagnóstico, información de red, e historial con exportación a CSV, JSON y PDF.
-> Pendiente: instalador, firma y manual de usuario (Fase 10), y las pruebas de aceptación manuales de [docs/validacion.md](docs/validacion.md).
+**Versión 1.0.0-rc.1** (candidata a versión). Ver el [registro de cambios](CHANGELOG.md).
 
-## Requisitos
+## Qué hace
 
-- Windows 10 u 11 (x64).
-- Node.js ≥ 22.5 (solo para desarrollo; la app usa el Node integrado en Electron).
-
-## Instalación para desarrollo
-
-```sh
-npm install
-```
-
-`postinstall` descarga el binario de Electron y verifica su checksum. Hace falta porque npm 12
-no ejecuta los scripts de instalación de las dependencias.
-
-## Uso
-
-| Comando | Qué hace |
+| Sección | Función |
 | --- | --- |
-| `npm start` | Abre la aplicación |
-| `npm test` | Pruebas unitarias e integración (incluye la autoverificación de seguridad en Electron) |
-| `npm run test:unit` | Solo pruebas unitarias (no requiere entorno gráfico) |
-| `npm run test:electron` | Solo la autoverificación de la app real |
-| `npm run package:dir` | Genera la app empaquetada sin instalador en `out/win-unpacked/` |
-| `npm run test:package` | Empaqueta y verifica el resultado: fuses, contenido, prueba de humo (~1 min) |
+| **Panel** | Estado de la conexión, interfaz activa, velocidad de enlace, IP, gateway, DNS y última medición |
+| **Internet** | Velocidad efectiva de descarga y subida, latencia y jitter con la plataforma abierta M-Lab (NDT7) |
+| **Red local** | Throughput real entre dos equipos con iperf3 (cliente o servidor, TCP o UDP) |
+| **Diagnóstico** | Diagnóstico guiado, ping, traceroute, DNS, conexión TCP y HTTP(S) |
+| **Adaptadores** | Información completa de los adaptadores de red según Windows |
+| **Historial** | Filtros, comparación, eliminación y exportación a CSV, JSON y PDF |
 
-`npm start` usa [scripts/electron.js](scripts/electron.js), que quita `ELECTRON_RUN_AS_NODE` del
-entorno. Algunos hosts (p. ej. extensiones de VS Code) definen esa variable y con ella la app no arranca.
+Cada dato indica su origen: lo que **informa Windows**, lo que **mide V-RAPTOR** y lo que **declara el usuario**. La velocidad de enlace, la contratada y la medida nunca se mezclan.
 
-## Registro técnico
+## Instalación
 
-Los errores internos se registran en `%APPDATA%\V-RAPTOR\logs\v-raptor.log`. Rota al superar 1 MiB y no incluye resultados de mediciones ni datos de la red del usuario.
+Descargue y ejecute `V-RAPTOR-Setup-<versión>.exe`. No requiere permisos de administrador. Detalles, instalación desatendida y ubicación de los datos en [docs/instalacion.md](docs/instalacion.md).
 
 ## Documentación
 
-- [Especificación (Fase 1)](docs/fase-1-especificacion.md)
-- [Arquitectura implementada](docs/arquitectura.md)
-- [Metodología y origen de los datos](docs/metodologia-medicion.md)
+### Para usuarios
+
+- [Manual de usuario](docs/manual-usuario.md)
+- [Instalación y configuración](docs/instalacion.md)
+- [Limitaciones conocidas](docs/limitaciones.md)
+- [Política de privacidad (borrador)](docs/privacidad.md)
+
+### Técnica
+
+- [Metodología de medición y origen de los datos](docs/metodologia-medicion.md)
+- [Arquitectura](docs/arquitectura.md)
 - [Base de datos](docs/base-de-datos.md)
-- [Dependencias](docs/dependencias.md)
+- [Dependencias y licencias](docs/dependencias.md)
 - [Auditoría de seguridad](docs/auditoria-seguridad.md)
 - [Validación y criterios de aceptación](docs/validacion.md)
+- [Especificación original (Fase 1)](docs/fase-1-especificacion.md)
+
+### Desarrollo
+
+- [Compilación y publicación](docs/compilacion.md)
+- [Procedimiento de pruebas](docs/pruebas.md)
+
+## Desarrollo rápido
+
+Requiere Windows 10/11 x64 y Node.js ≥ 22.5.
+
+```sh
+npm install     # descarga Electron (verificando el checksum) y prepara las bibliotecas de la interfaz
+npm start       # ejecuta la app
+npm test        # pruebas unitarias, de integración y autoverificación de la app real
+npm run dist    # genera el instalador en out/
+```
 
 ## Licencia
 
-[MIT](LICENSE)
+[MIT](LICENSE) © 2026 Algoritmos-uy. Los componentes de terceros y sus licencias se listan en `THIRD-PARTY-NOTICES.txt`, en la carpeta de instalación.

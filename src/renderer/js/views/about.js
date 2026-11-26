@@ -35,7 +35,21 @@ export async function render() {
       'section',
       { class: 'panel', 'aria-labelledby': 'license-title' },
       el('div', { class: 'panel-header' }, el('h2', { id: 'license-title', text: 'Licencia' })),
-      el('p', { text: 'V-RAPTOR se distribuye bajo la licencia MIT. Incluye Electron (MIT), Chromium (BSD), Chart.js (MIT) y ws (MIT), cada uno bajo su propia licencia. Las pruebas de Internet usan la plataforma M-Lab, sujeta a sus propias condiciones de uso.' }),
+      el('p', { text: 'V-RAPTOR se distribuye bajo la licencia MIT. Incluye Electron (MIT), Chromium (BSD), Chart.js (MIT) y ws (MIT), cada uno bajo su propia licencia: ver LICENSE.txt y THIRD-PARTY-NOTICES.txt en la carpeta de instalación. Las pruebas de Internet usan la plataforma M-Lab, sujeta a sus propias condiciones de uso.' }),
+    ),
+    el(
+      'section',
+      { class: 'panel', 'aria-labelledby': 'privacy-title' },
+      el('div', { class: 'panel-header' }, el('h2', { id: 'privacy-title', text: 'Privacidad' })),
+      el(
+        'ul',
+        { class: 'scope-list' },
+        el('li', { text: 'Los resultados, la configuración y el registro técnico se guardan solo en este equipo. V-RAPTOR no tiene servidores propios ni envía datos de uso.' }),
+        el('li', { text: 'La prueba de Internet usa M-Lab, que publica cada resultado como dato abierto junto con su dirección IP pública y la fecha y hora. Se pide su consentimiento antes de la primera prueba y puede retirarlo en la sección Internet.' }),
+        el('li', { text: 'La comprobación de conectividad y el diagnóstico guiado contactan a 1.1.1.1 (Cloudflare), 8.8.8.8 (Google) y www.msftconnecttest.com (Microsoft), solo para comprobar la conexión.' }),
+        el('li', { text: 'Las pruebas LAN y los diagnósticos se dirigen únicamente a los destinos que usted indica.' }),
+      ),
+      el('div', { class: 'form-actions' }, el('button', { type: 'button', class: 'btn btn-link', text: 'Política de privacidad de M-Lab', onClick: () => api.app.openExternal('https://www.measurementlab.net/privacy/') })),
     ),
   );
 }

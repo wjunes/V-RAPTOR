@@ -1,0 +1,115 @@
+# Manual de usuario de V-RAPTOR
+
+Versión 1.0.0-rc.1 · Windows 10 y 11
+
+V-RAPTOR mide y diagnostica redes e Internet. Cada dato indica su origen, para no confundir lo que informa Windows con lo que se midió:
+
+| Etiqueta | Significado |
+| --- | --- |
+| **SO** | Informado por el sistema operativo (por ejemplo, la velocidad de enlace del adaptador) |
+| **Medido** | Medido por V-RAPTOR en una prueba |
+| **Usuario** | Declarado por usted (por ejemplo, la velocidad contratada) |
+
+## 1. Primeros pasos
+
+1. Instale V-RAPTOR (ver [instalacion.md](instalacion.md)) y ábralo desde el menú Inicio.
+2. En **Configuración**, elija el tema y, si la conoce, declare la **velocidad contratada** de bajada y subida. Así el Panel muestra qué porcentaje de lo contratado obtiene en cada prueba.
+3. Consulte el **Panel** para ver el estado de la conexión.
+
+Toda la aplicación se puede usar con teclado: `Tab` para avanzar, `Mayús+Tab` para retroceder y `Enter` o la barra espaciadora para activar. El botón "Saltar al contenido" aparece con el primer `Tab`.
+
+## 2. Panel
+
+- **Estado general:** combina lo que informa Windows con una comprobación de V-RAPTOR (resolución DNS y conexión al puerto 443 de Cloudflare y Google).
+- **Conexión:** interfaz activa, tipo (Wi-Fi o Ethernet), velocidad de enlace, IP, gateway y DNS.
+- **Rendimiento:** la última prueba de Internet y la velocidad contratada.
+- **Actualizar:** vuelve a consultar.
+
+> **Velocidad de enlace ≠ velocidad de Internet.** La velocidad de enlace es la que el adaptador negoció con el router o el punto de acceso: es un máximo teórico de la conexión local. La velocidad de Internet se mide con una prueba.
+
+## 3. Internet
+
+Mide la velocidad efectiva de **descarga** y **subida**, la **latencia** y el **jitter** contra un servidor de la plataforma abierta M-Lab.
+
+1. **Antes de la primera prueba**, lea y acepte las condiciones. M-Lab publica cada resultado con su IP pública. Una prueba transfiere datos durante unos 20 segundos y puede consumir cientos de megabytes en conexiones rápidas.
+2. **Servidor:** *Automático* usa el más cercano según M-Lab. *Elegir servidor* → *Buscar servidores* permite elegir otro de la lista.
+3. **Iniciar prueba:** las fases son localizar servidor, latencia, descarga y subida, con la velocidad y el gráfico en vivo. Se puede **cancelar** en cualquier momento.
+4. **Resultado:** download, upload, latencia, jitter, retransmisiones TCP y servidor e interfaz utilizados.
+
+**Cómo leer el resultado:**
+
+- **M-Lab no tiene servidores en todos los países:** desde Uruguay suelen asignarse Buenos Aires o el sur de Brasil. El resultado incluye ese tramo, también el enlace internacional, y puede diferir de pruebas contra servidores dentro de la red de su proveedor.
+- **Pérdida de paquetes:** aparece como **"No medida"**, porque la prueba usa TCP y no permite medirla de forma confiable. Las retransmisiones TCP **no** equivalen a pérdida de paquetes.
+- **Wi-Fi:** para una medición de referencia, use cable. En Wi-Fi los resultados varían más entre pruebas.
+- **Límite:** se pueden hacer hasta 40 pruebas cada 24 horas (límite de M-Lab).
+
+## 4. Red local (LAN)
+
+Mide el **throughput real entre este equipo y otro de la red local** con iperf3. **Necesita dos equipos.** Una prueba contra el router no mide la capacidad de la LAN.
+
+**Preparación (una vez):** V-RAPTOR no incluye iperf3. Consiga un build de iperf3 3.x para Windows de una fuente de confianza (ESnet, su autor, no publica binarios para Windows) y pulse **Seleccionar iperf3.exe…**. V-RAPTOR verifica que sea iperf3 antes de usarlo.
+
+**En el otro equipo:** ejecute iperf3 en modo servidor (`iperf3 -s`) o use V-RAPTOR en modo **Servidor**.
+
+**Modo Cliente**
+
+1. Indique la IP o el nombre del otro equipo. Solo se admiten destinos de la red local.
+2. Elija el protocolo:
+   - **TCP:** capacidad máxima. Se pueden usar flujos paralelos.
+   - **UDP:** indique la tasa objetivo; informa jitter y pérdida de datagramas a esa tasa.
+3. Elija el sentido: *Este equipo envía* o *Este equipo recibe (-R)*.
+4. Pulse **Iniciar**.
+
+**Modo Servidor:** pulse **Iniciar** y, en el otro equipo, apunte iperf3 a una de las direcciones que muestra la pantalla. La primera vez, Windows puede pedir permiso en el Firewall: hay que permitirlo. El servidor atiende una sola prueba y se cierra; también se cierra a los 10 minutos si nadie se conecta.
+
+**Resultado:** throughput recibido, enviado, retransmisiones (TCP) o jitter y pérdida (UDP), y velocidad de enlace del adaptador de este equipo en esa subred, con una interpretación orientativa.
+
+## 5. Diagnóstico
+
+| Herramienta | Para qué |
+| --- | --- |
+| **Diagnóstico guiado** | Revisa paso a paso adaptador, gateway, DNS, salida a Internet y acceso web, y dice en qué nivel está el problema. Detecta portales cautivos (hoteles, redes de invitados). |
+| **Ping** | Comprueba si un equipo responde y con qué demora. Que **no responda no significa que esté caído**: muchos equipos bloquean el ping. |
+| **Traceroute** | Muestra los equipos intermedios (saltos) hasta un destino. Los saltos con `*` que no responden son habituales. |
+| **DNS** | Resuelve un nombre como lo hacen las aplicaciones (*Resolución del sistema*), o consulta un tipo de registro (A, AAAA, MX, TXT…) a un servidor DNS concreto. |
+| **Conexión TCP** | Comprueba si un servicio acepta conexiones en un puerto: abierto, cerrado (rechazado), filtrado por firewall o inaccesible. |
+| **HTTP(S)** | Pide una página web y mide cada fase. Informa el certificado y las redirecciones. |
+
+Cada prueba trabaja sobre un solo destino y se puede cancelar. Los resultados se guardan en el historial.
+
+## 6. Adaptadores
+
+Muestra todos los adaptadores de red que informa Windows: IPv4 e IPv6, MAC, gateway, DNS, DHCP, velocidad de enlace y, en Wi-Fi, red, señal, estándar y banda. Si Windows no entrega los datos Wi-Fi (en Windows 11 puede requerir los servicios de ubicación), la vista lo indica.
+
+## 7. Historial
+
+1. Elija el tipo (**Internet**, **Red local** o **Diagnóstico**) y, si quiere, filtre por fechas y estado.
+2. **Comparar:** marque entre 2 y 5 pruebas de Internet o LAN. Se muestran lado a lado, con la diferencia respecto de la primera (verde mejor, rojo peor).
+3. **Eliminar:** marque las pruebas y confirme. No se puede deshacer.
+4. **Exportar** la selección o todo lo filtrado:
+   - **CSV (Excel en español):** se abre directamente en columnas.
+   - **CSV estándar:** separador `,` y punto decimal, para otros programas.
+   - **JSON:** datos completos, para integraciones.
+   - **PDF:** informe con tabla, observaciones, método y limitaciones.
+
+## 8. Configuración
+
+| Opción | Efecto |
+| --- | --- |
+| Tema | Según el sistema, claro u oscuro |
+| Velocidad contratada | Referencia para comparar las mediciones. Vacío = no declarada. |
+
+## 9. Problemas frecuentes
+
+| Situación | Qué hacer |
+| --- | --- |
+| Windows muestra "Windows protegió su PC" al instalar | La versión no está firmada digitalmente. Elija *Más información → Ejecutar de todas formas*, solo si descargó el instalador de una fuente oficial. |
+| La prueba de Internet dice que M-Lab no está disponible | Reintente en unos minutos. Si persiste, ejecute el **diagnóstico guiado**. |
+| No aparecen los datos Wi-Fi | Active los servicios de ubicación de Windows (Configuración → Privacidad y seguridad → Ubicación). |
+| La prueba LAN dice "No hay un servidor iperf3 escuchando" | Inicie el servidor en el otro equipo y verifique la IP y el puerto (5201 por defecto). |
+| El otro equipo no se conecta al servidor de V-RAPTOR | Permita iperf3 en el Firewall de Windows de este equipo. |
+| Algo no funciona como se espera | Envíe a soporte el archivo `%APPDATA%\V-RAPTOR\logs\v-raptor.log`. Contiene solo información técnica. |
+
+## 10. Privacidad
+
+Ver la sección **Acerca de** en la aplicación y la [política de privacidad](privacidad.md).
