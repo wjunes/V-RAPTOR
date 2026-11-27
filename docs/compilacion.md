@@ -54,9 +54,16 @@ Está en `package.json`, campo `build` (electron-builder 26):
 8. Publicar el instalador junto con su SHA-256: `certutil -hashfile out\V-RAPTOR-Setup-<versión>.exe SHA256`.
 9. Etiquetar la versión en git (`v<versión>`).
 
-## Requisitos previos a distribuir (pendientes en 1.0.0-rc.1)
+## Ámbito de uso y requisitos (decisión del 2026-11-26)
 
-- **Certificado de firma de código:** sin él, SmartScreen advierte al instalar.
-- **Política de privacidad publicada:** [privacidad.md](privacidad.md) es un borrador que debe revisarse y publicarse en una URL. Lo exige M-Lab.
-- **Uso comercial:** si V-RAPTOR se comercializa, M-Lab pide un aporte a la plataforma (hello@measurementlab.net).
-- **Pruebas de aceptación manuales:** ver [validacion.md](validacion.md).
+V-RAPTOR es una herramienta de **uso exclusivamente personal** de su autor, para sus trabajos profesionales de TI. No se vende ni se distribuye a terceros. En consecuencia:
+
+| Requisito | Situación |
+| --- | --- |
+| Certificado de firma de código | **No necesario.** SmartScreen advierte la primera vez y se permite manualmente. |
+| Política de privacidad publicada (exigida por M-Lab a clientes que se distribuyen) | **No aplica** mientras no se distribuya. [privacidad.md](privacidad.md) queda como documentación interna. |
+| Aporte a M-Lab | La política de uso aceptable lo pide a integraciones en aplicaciones comerciales. Una herramienta personal, no vendida ni distribuida, no encaja en ese caso. Ante cualquier duda: hello@measurementlab.net. |
+| Límite de 40 pruebas cada 24 h | **Aplica**; la app lo impone. |
+| Pruebas de aceptación manuales | **Pendientes** para pasar a 1.0.0: ver [pruebas.md](pruebas.md#pruebas-de-aceptación-manuales). |
+
+**Si en el futuro se distribuye a terceros** o se comercializa, hay que firmar el instalador, publicar la política de privacidad (completando el borrador) y consultar a M-Lab por el uso comercial.

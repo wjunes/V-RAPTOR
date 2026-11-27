@@ -57,7 +57,7 @@ Incluidas en Windows 10/11. Se ejecutan solo mediante `safe-exec`, por ruta abso
 
 | Servicio | Uso | Condiciones |
 | --- | --- | --- |
-| M-Lab Locate API v2 y servidores ndt7 | Prueba de Internet | [Política de uso aceptable](https://www.measurementlab.net/aup/) y [privacidad](https://www.measurementlab.net/privacy/). Los resultados son públicos e incluyen la IP. Máximo 40 pruebas por usuario por día. Las integraciones comerciales deben contribuir a la plataforma. |
+| M-Lab Locate API v2 y servidores ndt7 | Prueba de Internet | [Política de uso aceptable](https://www.measurementlab.net/aup/) y [privacidad](https://www.measurementlab.net/privacy/). Los resultados son públicos e incluyen la IP. Máximo 40 pruebas por usuario por día. Las integraciones comerciales deben contribuir a la plataforma; V-RAPTOR es de uso personal y no se distribuye (ver [compilacion.md](compilacion.md#ámbito-de-uso-y-requisitos-decisión-del-2026-11-26)). |
 
 ## Auditoría de dependencias
 

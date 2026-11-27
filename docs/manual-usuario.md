@@ -42,6 +42,7 @@ Mide la velocidad efectiva de **descarga** y **subida**, la **latencia** y el **
 - **Pérdida de paquetes:** aparece como **"No medida"**, porque la prueba usa TCP y no permite medirla de forma confiable. Las retransmisiones TCP **no** equivalen a pérdida de paquetes.
 - **Wi-Fi:** para una medición de referencia, use cable. En Wi-Fi los resultados varían más entre pruebas.
 - **Límite:** se pueden hacer hasta 40 pruebas cada 24 horas (límite de M-Lab).
+- **Redes de clientes:** M-Lab publica la IP pública de la red desde la que se hace la prueba. Si mide la red de un cliente, la IP publicada es la suya: infórmele antes.
 
 ## 4. Red local (LAN)
 

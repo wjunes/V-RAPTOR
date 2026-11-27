@@ -1,5 +1,7 @@
 # Política de privacidad de V-RAPTOR
 
+> **Uso actual: personal (2026-11-26).** V-RAPTOR no se distribuye a terceros, por lo que no es necesario publicar esta política; se conserva como documentación interna de qué datos maneja la app. Si se distribuye, aplica la nota siguiente.
+>
 > **BORRADOR PARA REVISIÓN LEGAL.** Describe con exactitud qué hace la versión 1.0.0-rc.1 con los datos, pero no fue revisado por un profesional del derecho. La Política de uso aceptable de M-Lab exige que los clientes de terceros mantengan una política de privacidad **publicada**, coherente con la de M-Lab y que informe cómo ejercer los derechos del RGPD/GDPR. Antes de distribuir V-RAPTOR hay que completar los datos marcados con [COMPLETAR], revisarla y publicarla en una dirección web.
 
 **Responsable:** [COMPLETAR: razón social, domicilio y correo de contacto]

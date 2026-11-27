@@ -41,6 +41,7 @@ function consentPanel(onAccept) {
       el('li', { text: 'M-Lab publica los resultados de cada prueba como datos abiertos, incluidas su dirección IP pública y la fecha y hora. Los conserva por tiempo indefinido.' }),
       el('li', { text: 'Cada prueba transfiere datos durante unos 20 segundos (descarga y subida). En conexiones rápidas puede consumir cientos de megabytes: téngalo en cuenta si su conexión tiene límite de datos.' }),
       el('li', { text: 'V-RAPTOR solo envía a M-Lab lo necesario para la prueba y su propio nombre y versión. No envía otros datos de su equipo.' }),
+      el('li', { text: 'Si mide la red de un cliente o de un tercero, la IP publicada es la de esa red: infórmele antes de hacer la prueba.' }),
       el('li', { text: 'M-Lab admite hasta 40 pruebas cada 24 horas por usuario. V-RAPTOR aplica ese límite.' }),
     ),
     el('div', { class: 'form-actions' }, link('https://www.measurementlab.net/privacy/', 'Política de privacidad de M-Lab'), link('https://www.measurementlab.net/aup/', 'Política de uso aceptable')),
