@@ -1,6 +1,6 @@
 # Fase 11: adaptación a Linux (especificación)
 
-> Estado: **APROBADO** (2026-11-27) con las decisiones de la §8; L-D3 modificada: se trabaja directamente en un Linux real · Versión objetivo: **1.1.0** · Ámbito: uso personal (ver [compilacion.md](compilacion.md#ámbito-de-uso-y-requisitos-decisión-del-2026-11-26))
+> Estado: **APROBADO** (2026-11-27) · **1.1.0 publicada para Linux** (2026-11-27) con las decisiones de la §8; L-D3 modificada: se trabaja directamente en un Linux real · Versión objetivo: **1.1.0** · Ámbito: uso personal (ver [compilacion.md](compilacion.md#ámbito-de-uso-y-requisitos-decisión-del-2026-11-26))
 
 ## 1. Objetivo
 
@@ -166,7 +166,7 @@ Equipo de trabajo: Ubuntu 24.04.5 LTS, x64, Node 24.13.0, con Wi-Fi (`wlp2s0`) y
 | 5 | Hecho (2026-11-27) | iperf3 del sistema o elegido por el usuario; prueba real con `/usr/bin/iperf3` (3.16) contra loopback. Falta la prueba entre dos equipos (L2). |
 | 6 | Hecho (2026-11-27) | `npm run dist:linux` genera `out/v-raptor_<versión>_amd64.deb` (~100 MB). Ícono: `src/img/V-RAPTOR.png` (ya es de 512×512). `Depends` agrega `iproute2`, `iputils-ping` y `traceroute`; `iperf3` y `network-manager` van en `Suggests` (no en `Recommends`, para que apt no instale NetworkManager en equipos que gestionan la red de otra forma). electron-builder instala `chrome-sandbox` con 0755 si el kernel permite espacios de nombres de usuario (4755 si no) y un perfil de AppArmor cuya única regla es `userns` (Ubuntu 24.04): el sandbox sigue activo. `npm run test:package` verifica la app desempaquetada (fuses, ASAR, prueba de humo, `ELECTRON_RUN_AS_NODE`) y el `.deb` (metadatos, contenido, permisos, postinst, perfil y fuses). L4 parcial (2026-11-27, Ubuntu 24.04.5): instalación y desinstalación con apt correctas; con la app abierta desde el menú, el renderer corre con seccomp (2) y en su propio espacio de nombres de usuario, sin `--no-sandbox`; `chrome-sandbox` queda en 0755 y el perfil `/etc/apparmor.d/v-raptor` se aplica al proceso. Falta la actualización: se probará instalando 1.1.0 sobre 1.0.0 (paso 8). |
 | 7 | Hecho (2026-11-27) | Actualizados README, instalación (sección Linux), compilación, manual, limitaciones, privacidad, arquitectura, metodología, dependencias, base de datos, auditoría de seguridad (§6 Linux), pruebas (L1–L5), validación (§6 Linux) y registro de cambios (sección sin publicar). CLAUDE.md: comandos de Linux. |
-| 8 | Pendiente | Validación L1–L5 y publicación de 1.1.0. |
+| 8 | Hecho para Linux (2026-11-27) | L1, L3 (Wi-Fi) y L5 aprobadas por el usuario; L4 aprobada, incluida la actualización de 1.0.0 a 1.1.0 con el historial conservado; L2 no realizada (sin segundo equipo en red). El usuario decidió publicar con L2 y Ethernet pendientes. El instalador de Windows 1.1.0 queda pendiente de las pruebas en Windows. Detalle en [validacion.md](validacion.md#6-linux-fase-11). |
 
 ## 10. Preparación del equipo Linux
 

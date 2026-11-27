@@ -1,6 +1,6 @@
 # Arquitectura implementada
 
-> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 10 (2026-11-26) · versión 1.0.0 (2026-11-27). Fase 11 (Linux, en desarrollo): ver [Linux (Fase 11)](#linux-fase-11).
+> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 10 (2026-11-26) · versión 1.0.0 (2026-11-27) · versión 1.1.0 (2026-11-27), fase 11 (Linux): ver [Linux (Fase 11)](#linux-fase-11).
 > La metodología de cada dato está en [metodologia-medicion.md](metodologia-medicion.md).
 
 ## Runtime verificado

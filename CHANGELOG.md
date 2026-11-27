@@ -2,7 +2,9 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado [semántico](https://semver.org/lang/es/).
 
-## [Sin publicar] - 1.1.0 (en desarrollo)
+## [1.1.0] - 2026-11-27
+
+Publicada para Linux (`.deb`). El instalador de Windows 1.1.0 queda pendiente de las pruebas automáticas e instalación en Windows: la versión validada para Windows sigue siendo 1.0.0.
 
 ### Agregado
 
@@ -21,6 +23,10 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 ### Seguridad
 
 - El protocolo interno `app://` rechaza la barra invertida en todas las plataformas.
+
+### Validación
+
+- Ubuntu 24.04.5: `npm test` y `npm run test:package` en verde. Pruebas de aceptación L1, L3 (Wi-Fi), L4 y L5 aprobadas. **Sin realizar:** L2 (LAN entre dos equipos) y L3 con Ethernet física. Ver [docs/validacion.md](docs/validacion.md#6-linux-fase-11).
 
 ## [1.0.0] - 2026-11-27
 

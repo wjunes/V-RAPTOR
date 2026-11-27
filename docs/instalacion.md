@@ -1,7 +1,7 @@
 # Instalación y configuración
 
 - [Windows](#requisitos)
-- [Linux](#linux) (desde 1.1.0, en desarrollo)
+- [Linux](#linux) (desde 1.1.0)
 
 ## Requisitos
 
@@ -72,7 +72,7 @@ En redes con proxy obligatorio, la prueba de Internet puede no funcionar: el cli
 
 ## Linux
 
-Desde la versión 1.1.0 (en desarrollo, fase 11). Paquete `.deb` para x64.
+Desde la versión 1.1.0 (fase 11). Paquete `.deb` para x64.
 
 ### Requisitos
 

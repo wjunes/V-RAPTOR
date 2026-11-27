@@ -21,7 +21,8 @@ Aplicación Electron para medir y diagnosticar redes e Internet. Autor: Algoritm
 ## Estado
 
 - **1.0.0** publicada para Windows (2026-11-27).
-- **Fase 11 en curso: adaptación a Linux**, aprobada. Especificación y plan: `docs/fase-11-linux-especificacion.md`. Se trabaja directamente en un equipo Linux real.
+- **1.1.0** (2026-11-27): Linux (fase 11), paquete `.deb` validado en Ubuntu 24.04. El instalador de Windows 1.1.0 está pendiente: hay que correr `npm test`, `test:package` y `test:installer` en Windows, porque la fase 11 tocó código compartido. Pendientes de Linux: L2 (LAN entre dos equipos) y Ethernet en L3. Ver `docs/fase-11-linux-especificacion.md` y `docs/validacion.md`.
+- **Pendiente pedido por el usuario:** en "Acerca de" y en el encabezado (del lado opuesto al logo de V-RAPTOR), el logo del autor con el texto "Desarrollado por". El usuario va a dejar el archivo en `src/img/`.
 
 ## Comandos
 

@@ -1,6 +1,6 @@
 # Limitaciones conocidas
 
-> Versión 1.0.0, con lo agregado para Linux en 1.1.0 (en desarrollo). El detalle técnico de cada medición está en [metodologia-medicion.md](metodologia-medicion.md).
+> Versión 1.1.0 (Linux) y 1.0.0 (Windows). El detalle técnico de cada medición está en [metodologia-medicion.md](metodologia-medicion.md).
 
 ## Mediciones
 
@@ -15,13 +15,13 @@
 | Diagnóstico | Windows: ping y traceroute tienen resolución de 1 ms ("<1 ms" se registra como 1 ms). Linux: la espera por eco o sonda se redondea a segundos enteros. Que un destino no responda a ICMP no significa que esté fuera de servicio. |
 | Información de red | Windows: los datos Wi-Fi pueden requerir los servicios de ubicación (Windows 11); no se informa el canal Wi-Fi. |
 | Información de red | Linux: sin NetworkManager no hay datos Wi-Fi, nombre de red, velocidad Wi-Fi ni conectividad según el sistema. No se informan la señal en dBm, el estándar 802.11 en uso ni la categoría de red. |
-| Plataformas | Windows 10/11 x64 y Linux x64 (`.deb`). Verificado en Ubuntu 24.04; Ubuntu 22.04 y Debian 12 sin probar todavía. Sin versión para macOS, ARM64, RPM, Flatpak ni Snap. |
+| Plataformas | Windows 10/11 x64 y Linux x64 (`.deb`). Verificado en Ubuntu 24.04; Ubuntu 22.04 y Debian 12 sin probar todavía. En Linux, la medición LAN entre dos equipos y la información de una Ethernet física no se probaron en un equipo real (sí con pruebas automáticas). Sin versión para macOS, ARM64, RPM, Flatpak ni Snap. |
 
 ## Aplicación
 
 | Área | Limitación |
 | --- | --- |
-| Distribución | 1.0.0 no está firmada digitalmente (uso personal, ver [compilacion.md](compilacion.md#ámbito-de-uso-y-requisitos-decisión-del-2026-11-26)): SmartScreen advierte al instalar. El `.deb` tampoco está firmado ni en un repositorio apt: las versiones nuevas se instalan a mano. |
+| Distribución | Las versiones no están firmadas digitalmente (uso personal, ver [compilacion.md](compilacion.md#ámbito-de-uso-y-requisitos-decisión-del-2026-11-26)): SmartScreen advierte al instalar. El `.deb` tampoco está firmado ni en un repositorio apt: las versiones nuevas se instalan a mano. |
 | Actualizaciones | No hay actualizaciones automáticas; se instala la nueva versión encima. |
 | Procesos | Si V-RAPTOR se cierra de forma abrupta (por ejemplo, desde el Administrador de tareas o con `kill -9`) durante un ping, traceroute o prueba LAN, el sistema puede dejar ese proceso hijo en ejecución. |
 | Idioma | La interfaz está en español. |

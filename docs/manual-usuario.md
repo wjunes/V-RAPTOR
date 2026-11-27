@@ -1,6 +1,6 @@
 # Manual de usuario de V-RAPTOR
 
-Versión 1.0.0 · Windows 10 y 11. Linux desde 1.1.0 (en desarrollo): las diferencias se indican con **En Linux**.
+Versión 1.1.0 · Windows 10 y 11 y Linux (desde 1.1.0): las diferencias se indican con **En Linux**.
 
 V-RAPTOR mide y diagnostica redes e Internet. Cada dato indica su origen, para no confundir lo que informa el sistema operativo con lo que se midió:
 

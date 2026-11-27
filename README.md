@@ -2,9 +2,9 @@
 
 Aplicación de escritorio para **medir y diagnosticar redes e Internet** en Windows 10 y 11 y en Linux, pensada para técnicos, administradores de red y soporte IT.
 
-Linux se agrega en la versión 1.1.0, **en desarrollo** (fase 11): verificado en Ubuntu 24.04; Ubuntu 22.04 y Debian 12 son objetivo pero todavía no se probaron.
+Linux se agrega en la versión 1.1.0 (fase 11): verificado en Ubuntu 24.04; Ubuntu 22.04 y Debian 12 son objetivo pero todavía no se probaron.
 
-**Versión 1.0.0**. Ver el [registro de cambios](CHANGELOG.md).
+**Versión 1.1.0** (Linux). En Windows, la versión validada es 1.0.0; el instalador 1.1.0 se publicará cuando pase las pruebas en Windows. Ver el [registro de cambios](CHANGELOG.md).
 
 ## Qué hace
 

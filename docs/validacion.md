@@ -76,7 +76,7 @@ El procedimiento detallado de cada prueba está en [pruebas.md](pruebas.md#prueb
 
 En A2 a A5 el usuario informó el resultado ("pruebas realizadas satisfactoriamente"), sin el detalle de equipos ni valores medidos. Respecto de 1.0.0-rc.1, la versión 1.0.0 solo cambia el número de versión, el aviso del consentimiento de la prueba de Internet y la documentación.
 
-## 6. Linux (Fase 11, en desarrollo)
+## 6. Linux (Fase 11)
 
 Estado al 2026-11-27, en el equipo de trabajo: Ubuntu 24.04.5 LTS x64, Wi-Fi 5 GHz, sin Ethernet.
 
@@ -88,10 +88,10 @@ Estado al 2026-11-27, en el equipo de trabajo: Ubuntu 24.04.5 LTS x64, Wi-Fi 5 G
 
 | Prueba de aceptación ([pruebas.md](pruebas.md#pruebas-de-aceptación-en-linux-fase-11)) | Fecha | Resultado |
 | --- | --- | --- |
-| L1. Internet frente al cliente oficial de M-Lab | — | Pendiente |
-| L2. LAN con iperf3 real entre dos equipos | — | Pendiente (probado solo en loopback con `/usr/bin/iperf3` 3.16) |
-| L3. Información de red | — | Pendiente. Wi-Fi verificado de forma automática y manual; falta Ethernet física. |
-| L4. Instalar, actualizar y desinstalar | 2026-11-27 | **Parcial.** Instalación y desinstalación correctas; sandbox activo en la app instalada (renderer con `Seccomp: 2`, `chrome-sandbox` 0755, perfil de AppArmor aplicado). Falta la actualización: se probará instalando 1.1.0 sobre 1.0.0. |
-| L5. Accesibilidad | — | Pendiente |
+| L1. Internet frente al cliente oficial de M-Lab | 2026-11-27 | **Aprobada por el usuario** ("perfecto"). No se registraron los valores individuales: el criterio numérico se evaluó de forma visual, como en A1. |
+| L2. LAN con iperf3 real entre dos equipos | — | **No realizada:** no había un segundo equipo en red disponible. Solo se probó en loopback con `/usr/bin/iperf3` 3.16 (prueba de integración). |
+| L3. Información de red | 2026-11-27 | **Aprobada por el usuario con Wi-Fi.** También verificada de forma automática. Falta Ethernet física: el equipo no tiene. |
+| L4. Instalar, actualizar y desinstalar | 2026-11-27 | **Aprobada.** Instalación y desinstalación de 1.0.0 correctas; sandbox activo en la app instalada (renderer con `Seccomp: 2`, `chrome-sandbox` 0755, perfil de AppArmor aplicado). Actualización de 1.0.0 a 1.1.0 con apt (registro de dpkg): la app muestra la versión 1.1.0 y el historial se conserva (verificado en la base de datos). En 1.1.0, `chrome-sandbox` y el perfil de AppArmor quedan igual que en 1.0.0; el sandbox en ejecución se verificó en 1.0.0. |
+| L5. Accesibilidad | 2026-11-27 | **Aprobada por el usuario:** teclado y temas claro y oscuro. |
 
 **Sin probar:** Ubuntu 22.04 y Debian 12, que la especificación incluye como objetivo (L-D1).
