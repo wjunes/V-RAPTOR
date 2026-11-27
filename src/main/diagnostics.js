@@ -2,41 +2,70 @@
  * Servicio de diagnóstico: ping, traceroute, DNS, TCP, HTTP y diagnóstico guiado.
  *
  * - Un solo destino por prueba; sin rangos ni barridos de puertos.
- * - Los nombres los resuelve V-RAPTOR: ping y tracert reciben siempre una IP.
+ * - Los nombres los resuelve V-RAPTOR: ping y tracert/traceroute reciben siempre una IP.
+ * - Windows usa PING.EXE y TRACERT.EXE; Linux, ping (iputils) y traceroute (fase 11).
  * - Comparte el JobManager con las mediciones: no corre en paralelo con una prueba de
  *   Internet o LAN (alteraría sus resultados). Toda prueba es cancelable y se guarda.
  * - Eventos a la interfaz por 'diag:event' (progress / finished).
  */
 import { ErrorCode, VRaptorError, serializeError } from '../core/errors.js';
-import { buildPingArgs, createPingReader, interpretPing, summarizePing } from '../services/diagnostics/ping.js';
-import { buildTracerouteArgs, createTracerouteReader, interpretTraceroute } from '../services/diagnostics/traceroute.js';
+import * as winPing from '../services/diagnostics/ping.js';
+import * as linuxPing from '../services/diagnostics/ping-linux.js';
+import * as winTraceroute from '../services/diagnostics/traceroute.js';
+import * as linuxTraceroute from '../services/diagnostics/traceroute-linux.js';
 import { interpretDns, runDnsQuery } from '../services/diagnostics/dns.js';
 import { interpretHttp, interpretTcp, resolveTarget, runHttpTest, runTcpTest } from '../services/diagnostics/tcp-http.js';
 import { runGuided } from '../services/diagnostics/guided.js';
 import { toDiagnosticRow } from '../persistence/diagnostics.js';
 
-export function createDiagnosticsService({ exec, jobs, repo, networkInfo, connectivity, broadcast, lookup, now = () => new Date() }) {
+const { summarizePing, interpretPing } = winPing;
+const { interpretTraceroute } = winTraceroute;
+
+export function createDiagnosticsService({ exec, jobs, repo, networkInfo, connectivity, broadcast, lookup, now = () => new Date(), platform = process.platform }) {
   let running = null;
+  const linux = platform === 'linux';
+  // En Linux la espera por sonda va en segundos enteros: los límites usan el valor redondeado.
+  const probeWaitMs = (ms) => (linux ? Math.ceil(ms / 1000) * 1000 : ms);
+  // En Linux las herramientas pueden no estar instaladas: se indica el paquete (fase 11, §3.1).
+  const LINUX_PACKAGES = { ping: 'iputils-ping', traceroute: 'traceroute' };
+  const requireTool = (name) => {
+    if (linux && !exec.hasTool(name)) {
+      throw new VRaptorError(ErrorCode.PROCESS_FAILED, { message: `${name} no está instalado. Instale el paquete «${LINUX_PACKAGES[name]}» (por ejemplo: sudo apt install ${LINUX_PACKAGES[name]}).`, detail: `falta ${name}` });
+    }
+  };
 
   async function ping({ host, count, timeoutMs }, { signal, progress }) {
     const ip = await resolveTarget(host, lookup);
-    const reader = createPingReader(ip, (p) => progress({ kind: 'ping', probe: p }));
-    await exec.run('ping', buildPingArgs({ ip, count, timeoutMs }), { timeoutMs: count * (timeoutMs + 1200) + 5000, signal, onStdout: (c) => reader.push(c) });
+    const onProbe = (p) => progress({ kind: 'ping', probe: p });
+    const reader = linux ? linuxPing.createPingReader(ip, count, onProbe) : winPing.createPingReader(ip, onProbe);
+    const args = (linux ? linuxPing : winPing).buildPingArgs({ ip, count, timeoutMs });
+    requireTool('ping');
+    const result = await exec.run('ping', args, { timeoutMs: count * (probeWaitMs(timeoutMs) + 1200) + 5000, signal, onStdout: (c) => reader.push(c) });
+    if (linux) {
+      const failure = linuxPing.pingFailure(result, reader.parsedCount());
+      if (failure) throw failure;
+    }
     const probes = reader.end();
     const summary = summarizePing(probes, count);
     return { target: host === ip ? ip : `${host} (${ip})`, ip, probes, summary, ...interpretPing(summary, { target: host === ip ? ip : `${host} (${ip})` }) };
   }
 
   const TOOLS = {
-    ping: { timeoutMs: (p) => p.count * (p.timeoutMs + 1200) + 15000, target: (p) => p.host, run: ping },
+    ping: { timeoutMs: (p) => p.count * (probeWaitMs(p.timeoutMs) + 1200) + 15000, target: (p) => p.host, run: ping },
     traceroute: {
-      timeoutMs: (p) => Math.min(p.maxHops * 3 * (p.timeoutMs + 300) + 15000, 9 * 60 * 1000),
+      timeoutMs: (p) => Math.min(p.maxHops * 3 * (probeWaitMs(p.timeoutMs) + 300) + 15000, 9 * 60 * 1000),
       target: (p) => p.host,
       async run({ host, maxHops, timeoutMs }, { signal, progress }) {
         const ip = await resolveTarget(host, lookup);
-        const reader = createTracerouteReader((h) => progress({ kind: 'hop', hop: h }));
-        await exec.run('tracert', buildTracerouteArgs({ ip, maxHops, timeoutMs }), { timeoutMs: Math.min(maxHops * 3 * (timeoutMs + 300) + 10000, 9 * 60 * 1000), signal, onStdout: (c) => reader.push(c) });
+        const impl = linux ? linuxTraceroute : winTraceroute;
+        const reader = impl.createTracerouteReader((h) => progress({ kind: 'hop', hop: h }));
+        requireTool(linux ? 'traceroute' : 'tracert');
+        const result = await exec.run(linux ? 'traceroute' : 'tracert', impl.buildTracerouteArgs({ ip, maxHops, timeoutMs }), { timeoutMs: Math.min(maxHops * 3 * (probeWaitMs(timeoutMs) + 300) + 10000, 9 * 60 * 1000), signal, onStdout: (c) => reader.push(c) });
         const hops = reader.end();
+        if (linux) {
+          const failure = linuxTraceroute.tracerouteFailure(result, hops.length);
+          if (failure) throw failure;
+        }
         return { ip, hops, ...interpretTraceroute(hops, { ip, maxHops }) };
       },
     },

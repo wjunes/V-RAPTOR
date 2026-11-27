@@ -75,3 +75,23 @@ El procedimiento detallado de cada prueba está en [pruebas.md](pruebas.md#prueb
 | A5. Accesibilidad | 2026-11-27 | Versión 1.0.0-rc.1 | **Aprobada por el usuario.** |
 
 En A2 a A5 el usuario informó el resultado ("pruebas realizadas satisfactoriamente"), sin el detalle de equipos ni valores medidos. Respecto de 1.0.0-rc.1, la versión 1.0.0 solo cambia el número de versión, el aviso del consentimiento de la prueba de Internet y la documentación.
+
+## 6. Linux (Fase 11, en desarrollo)
+
+Estado al 2026-11-27, en el equipo de trabajo: Ubuntu 24.04.5 LTS x64, Wi-Fi 5 GHz, sin Ethernet.
+
+| Verificación | Resultado |
+| --- | --- |
+| `npm test` (unitarias, integración y autoverificación de Electron) | 240 pasan, 0 fallan, 2 omitidas (exclusivas de Windows) |
+| `npm run test:package` (app desempaquetada y `.deb`) | En verde |
+| Información de red frente a fuentes independientes | Coinciden (ver [metodologia-medicion.md](metodologia-medicion.md#6-validación)) |
+
+| Prueba de aceptación ([pruebas.md](pruebas.md#pruebas-de-aceptación-en-linux-fase-11)) | Fecha | Resultado |
+| --- | --- | --- |
+| L1. Internet frente al cliente oficial de M-Lab | — | Pendiente |
+| L2. LAN con iperf3 real entre dos equipos | — | Pendiente (probado solo en loopback con `/usr/bin/iperf3` 3.16) |
+| L3. Información de red | — | Pendiente. Wi-Fi verificado de forma automática y manual; falta Ethernet física. |
+| L4. Instalar, actualizar y desinstalar | 2026-11-27 | **Parcial.** Instalación y desinstalación correctas; sandbox activo en la app instalada (renderer con `Seccomp: 2`, `chrome-sandbox` 0755, perfil de AppArmor aplicado). Falta la actualización: se probará instalando 1.1.0 sobre 1.0.0. |
+| L5. Accesibilidad | — | Pendiente |
+
+**Sin probar:** Ubuntu 22.04 y Debian 12, que la especificación incluye como objetivo (L-D1).

@@ -2,6 +2,26 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado [semántico](https://semver.org/lang/es/).
 
+## [Sin publicar] - 1.1.0 (en desarrollo)
+
+### Agregado
+
+- **Linux** (fase 11): misma funcionalidad que en Windows, con paquete `.deb` para x64. Verificado en Ubuntu 24.04; Ubuntu 22.04 y Debian 12 todavía sin probar.
+  - Información de red con `ip`, `/sys`, `resolvectl` y NetworkManager (`nmcli`), incluido el canal Wi-Fi.
+  - Ping y traceroute con las herramientas del sistema, con tiempos en fracciones de milisegundo y varias IPs por salto.
+  - iperf3 del paquete de la distribución, detectado sin configuración.
+  - Sandbox de Chromium activo, con el perfil de AppArmor que exige Ubuntu 24.04.
+- **Diagnóstico:** si falta ping o traceroute, o no pueden ejecutarse (sin ruta, sin permisos), se informa el motivo en lugar de "sin respuesta".
+
+### Cambiado
+
+- Los textos dicen "el sistema" en lugar de "Windows" en Linux. En Windows no cambian.
+- Los tiempos menores a 1 ms se muestran con dos cifras significativas en lugar de "0".
+
+### Seguridad
+
+- El protocolo interno `app://` rechaza la barra invertida en todas las plataformas.
+
 ## [1.0.0] - 2026-11-27
 
 Primera versión estable. Mismas funciones que 1.0.0-rc.1, con estos cambios:

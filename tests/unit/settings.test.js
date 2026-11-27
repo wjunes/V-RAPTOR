@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createSettingsStore, DEFAULT_SETTINGS, validateSettingsPatch } from '../../src/main/settings.js';
+import { createSettingsStore, DEFAULT_SETTINGS, validateSettingsPatch, iperfPathPattern } from '../../src/main/settings.js';
 
 function tempFile(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'vraptor-settings-'));
@@ -55,6 +55,15 @@ test('el consentimiento se conserva en disco pero no se puede cambiar con settin
   createSettingsStore({ filePath: file }).update({ mlabConsentAt: '2026-11-26T16:00:00.000Z' });
   assert.equal(createSettingsStore({ filePath: file }).get().mlabConsentAt, '2026-11-26T16:00:00.000Z');
   assert.throws(() => validateSettingsPatch({ mlabConsentAt: '2026-11-26T16:00:00.000Z' }), (e) => e.code === 'E_INVALID_ARG');
+});
+
+test('ruta de iperf3 en disco: Windows exige C:\\...\\.exe; Linux, ruta absoluta POSIX', () => {
+  const win = iperfPathPattern('win32');
+  assert.ok(win.test('C:\\iperf\\iperf3.exe'));
+  assert.ok(!win.test('/usr/bin/iperf3'));
+  const linux = iperfPathPattern('linux');
+  for (const ok of ['/usr/bin/iperf3', '/home/u/bin/iperf-3.18/iperf3', '/opt/x y/iperf3']) assert.ok(linux.test(ok), ok);
+  for (const bad of ['usr/bin/iperf3', '/usr/bin/../bin/iperf3', '/usr/./bin/iperf3', '/usr/bin/', '/', 'C:\\iperf3.exe', '//usr/bin/iperf3']) assert.ok(!linux.test(bad), bad);
 });
 
 test('validateSettingsPatch acepta parciales y null, rechaza lo demás', () => {

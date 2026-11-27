@@ -1,5 +1,5 @@
 /**
- * Adaptadores de red: todo lo que Windows informa de cada interfaz.
+ * Adaptadores de red: todo lo que el sistema (Windows o Linux) informa de cada interfaz.
  * Datos de origen SO; V-RAPTOR no mide nada en esta vista.
  */
 import { api } from '../api.js';
@@ -7,6 +7,7 @@ import { el } from '../dom.js';
 import { errorState, infoAlert, loadingState } from '../components/states.js';
 import { sourceBadge, toneBadge } from '../components/metric-card.js';
 import { formatLinkSpeed, formatTime } from '../lib/format.js';
+import { os } from '../lib/platform.js';
 import { ADAPTER_STATUS, ADDRESS_ORIGIN, CONNECTION_TYPE, NETWORK_CATEGORY, OS_CONNECTIVITY, labelOf, toneOf } from '../lib/labels.js';
 
 const IPV6_SCOPE = { global: 'global', 'unique-local': 'local única', 'link-local': 'vínculo local', loopback: 'loopback', other: 'otra' };
@@ -35,8 +36,10 @@ function rowsFor(a) {
     ['Métrica de interfaz (IPv4)', a.interfaceMetricV4 === null ? null : String(a.interfaceMetricV4)],
   ];
   if (a.profile) {
-    rows.push(['Red', `${a.profile.name} · ${NETWORK_CATEGORY[a.profile.category] ?? a.profile.category}`]);
-    rows.push(['Conectividad según Windows', `IPv4: ${labelOf(OS_CONNECTIVITY, a.profile.ipv4Connectivity)} · IPv6: ${labelOf(OS_CONNECTIVITY, a.profile.ipv6Connectivity)}`]);
+    // En Linux la red no tiene categoría y la conectividad puede ser desconocida.
+    rows.push(['Red', a.profile.category ? `${a.profile.name} · ${NETWORK_CATEGORY[a.profile.category] ?? a.profile.category}` : a.profile.name]);
+    const conn = [['IPv4', a.profile.ipv4Connectivity], ['IPv6', a.profile.ipv6Connectivity]].filter(([, v]) => v).map(([f, v]) => `${f}: ${labelOf(OS_CONNECTIVITY, v)}`);
+    rows.push([`Conectividad según ${os().name}`, conn.join(' · ') || null]);
   }
   if (a.wifi) {
     const w = a.wifi;
@@ -46,6 +49,7 @@ function rowsFor(a) {
     rows.push(['Señal', signal || null]);
     rows.push(['Estándar', w.radioType]);
     rows.push(['Banda', w.bandGHz !== null ? `${String(w.bandGHz).replace('.', ',')} GHz` : null]);
+    rows.push(['Canal', Number.isInteger(w.channel) ? String(w.channel) : null]);
   }
   return rows.filter(([, v]) => (Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && v !== ''));
 }
@@ -84,19 +88,23 @@ function content(snapshot) {
   if (snapshot.notes.wifiUnavailable) {
     notes.push(
       infoAlert(
-        'Windows no entregó los datos Wi-Fi (SSID, señal, banda)',
+        `${os().Name} no entregó los datos Wi-Fi (SSID, señal, banda)`,
         el('p', { text: `Mensaje del sistema: «${snapshot.notes.wifiUnavailable}»` }),
-        el('p', { text: 'En Windows 11 puede requerir que los servicios de ubicación estén habilitados. El resto de la información no se ve afectada.' }),
+        el('p', {
+          text: os().isWindows
+            ? 'En Windows 11 puede requerir que los servicios de ubicación estén habilitados. El resto de la información no se ve afectada.'
+            : 'El resto de la información no se ve afectada.',
+        }),
       ),
     );
   }
   if (snapshot.notes.collectionErrors.length > 0) {
     notes.push(infoAlert('Parte de la información no pudo obtenerse', el('ul', { class: 'scope-list' }, snapshot.notes.collectionErrors.map((e) => el('li', { text: e })))));
   }
-  const adapters = snapshot.adapters.length > 0 ? snapshot.adapters.map((a) => adapterPanel(a, a.index === snapshot.primaryIndex)) : [infoAlert('No se encontraron adaptadores de red', el('p', { text: 'Windows no informa ningún adaptador visible.' }))];
+  const adapters = snapshot.adapters.length > 0 ? snapshot.adapters.map((a) => adapterPanel(a, a.index === snapshot.primaryIndex)) : [infoAlert('No se encontraron adaptadores de red', el('p', { text: `${os().Name} no informa ningún adaptador visible.` }))];
 
   return [
-    el('p', { class: 'collected-at', text: `Datos reportados por Windows a las ${formatTime(snapshot.collectedAt)}. ${snapshot.adapters.length} adaptador(es).` }),
+    el('p', { class: 'collected-at', text: `Datos reportados por ${os().name} a las ${formatTime(snapshot.collectedAt)}. ${snapshot.adapters.length} adaptador(es).` }),
     ...notes,
     ...adapters,
   ];
@@ -109,7 +117,7 @@ export async function render({ signal }) {
   async function load() {
     refresh.disabled = true;
     body.setAttribute('aria-busy', 'true');
-    body.replaceChildren(loadingState('Consultando a Windows…'));
+    body.replaceChildren(loadingState(`Consultando ${os().toName}…`));
     try {
       const snapshot = await api.network.getSnapshot();
       if (!signal.aborted) body.replaceChildren(...content(snapshot));

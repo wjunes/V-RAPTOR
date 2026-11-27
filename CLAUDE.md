@@ -26,4 +26,6 @@ Aplicación Electron para medir y diagnosticar redes e Internet. Autor: Algoritm
 ## Comandos
 
 - `npm test`: unitarias, integración y autoverificación de Electron.
-- `npm run test:package`, `npm run dist`, `npm run test:installer`: empaquetado (hoy solo Windows).
+- Windows: `npm run dist` (instalador NSIS), `npm run test:installer`.
+- Linux: `npm run package:linux` (app sin instalador), `npm run dist:linux` (`.deb` en `out/`).
+- `npm run test:package`: app empaquetada en la plataforma actual; en Linux, también el `.deb` si existe.

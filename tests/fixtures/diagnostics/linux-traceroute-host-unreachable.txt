@@ -1,0 +1,2 @@
+traceroute to 192.168.0.250 (192.168.0.250), 4 hops max, 60 byte packets
+ 1  192.168.0.6  13.468 ms !H  13.444 ms !H  13.427 ms !H

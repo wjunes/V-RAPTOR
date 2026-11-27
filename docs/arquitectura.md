@@ -1,6 +1,6 @@
 # Arquitectura implementada
 
-> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 10 (2026-11-26) · versión 1.0.0 (2026-11-27).
+> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 10 (2026-11-26) · versión 1.0.0 (2026-11-27). Fase 11 (Linux, en desarrollo): ver [Linux (Fase 11)](#linux-fase-11).
 > La metodología de cada dato está en [metodologia-medicion.md](metodologia-medicion.md).
 
 ## Runtime verificado
@@ -38,10 +38,11 @@ src/
 │   ├── errors.js         VRaptorError, códigos, serialización para IPC
 │   └── validation.js     validadores componibles para IPC
 ├── platform/
-│   ├── safe-exec.js      único punto que ejecuta procesos externos
+│   ├── safe-exec.js      único punto que ejecuta procesos externos; allowlist de Windows y de Linux
 │   └── win32/network-info.ps1   script fijo de solo lectura (CIM + netsh)
 ├── services/
-│   ├── network-info/     index.js (ejecución, deduplicación) · parse.js (interpretación pura)
+│   ├── network-info/     index.js (ejecución, deduplicación) · parse.js (Windows, puro) · linux.js (Linux)
+│   ├── diagnostics/      ping.js y traceroute.js (Windows) · ping-linux.js y traceroute-linux.js · dns · tcp-http · guided
 │   ├── connectivity.js   comprobación DNS + TCP 443 e interpretación
 │   └── internet/         worker.js (entrada del utilityProcess) · run.js (fases)
 │                         ndt7/ locate.js · client.js (ws) · metrics.js (cálculos puros)
@@ -58,6 +59,7 @@ src/
         ├── lib/format.js formateo de Mbps/fechas y lectura de valores del usuario
         ├── components/   icons · states (carga/error/info) · metric-card (con origen del dato)
         ├── lib/labels.js textos y tonos de estados de red y de pruebas
+        ├── lib/platform.js textos según el sistema operativo (también los usa el main)
         ├── components/   … · throughput-chart (Chart.js) · internet-result
         ├── views/        dashboard · internet · adapters · settings · about · pending (módulos no implementados)
         └── vendor/       chart.js copiado por scripts/vendor.js (no versionado)
@@ -73,6 +75,19 @@ Los módulos `router`, `app-protocol`, `security`, `settings`, `jobs`, `safe-exe
 - **Pedidos simultáneos:** comparten una sola ejecución. No hay caché; cada "Actualizar" vuelve a consultar.
 - **Conectividad:** `network:checkConnectivity` → `services/connectivity.js` usa `node:dns` y `node:net` en el proceso principal (son operaciones asíncronas y no bloquean). En autoverificación apunta a un servidor TCP local, así que no genera tráfico externo.
 - **Cierre de la app:** `safe-exec` se crea en `main.js`, y `before-quit` termina cualquier proceso en curso.
+
+## Linux (Fase 11)
+
+Especificación y avance: [fase-11-linux-especificacion.md](fase-11-linux-especificacion.md).
+
+- **Herramientas:** `linuxSystemTools()` en `safe-exec` registra, para cada herramienta, el primer candidato de una lista de rutas fijas que exista (`ip`, `ping`, `traceroute`, `nmcli`, `resolvectl`), sin buscar en `PATH`, y las ejecuta con `LC_ALL=C`. `systemTools()` elige la lista según la plataforma. Las que faltan no se registran; quien las usa indica el paquete a instalar.
+- **Procesos:** en POSIX `safe-exec` lanza cada herramienta en su propio grupo (`detached`) y termina el grupo completo con `SIGKILL` al cancelar o vencer el tiempo.
+- **Información de red:** `services/network-info/linux.js` corre `ip -j` (link, addr, rutas por defecto IPv4/IPv6), `resolvectl dns` y dos consultas a `nmcli` en paralelo, y lee `/sys/class/net/<if>` con Node. `buildLinuxSnapshot()` (puro) produce el mismo snapshot que `parse.js`, así que la interfaz, el panel, el guiado y la LAN no cambian.
+- **Ping y traceroute:** `main/diagnostics.js` elige el intérprete por plataforma. En Linux: `ping -n -O` (un eco perdido escribe "no answer yet") y `traceroute -n -q 3` (varias IPs por salto, anotaciones `!H`/`!N`). Si la herramienta termina con error y sin resultados, se informa el motivo y no "sin respuesta".
+- **iperf3:** `createLanService({ systemIperfPath })` usa `/usr/bin/iperf3` si el usuario no eligió otro. La ruta guardada se valida con `iperfPathPattern(platform)`.
+- **Textos:** `renderer/js/lib/platform.js` da "Windows" o "el sistema". El renderer conoce la plataforma por `app:getInfo` antes de mostrar la primera sección; el main usa `process.platform`.
+- **Empaquetado:** `.deb` con electron-builder (`linux` y `deb` en `build`). Ver [compilacion.md](compilacion.md).
+- **Mismas protecciones que en Windows:** sandbox, aislamiento de contexto, CSP, IPC validado y fuses, verificados por la autoverificación y por `test:package` en Linux.
 
 ## Prueba de Internet (Fase 5)
 
@@ -201,7 +216,7 @@ usarán la pila de red de Node (`node:net`, `node:dns`, `fetch` de Node), que no
 
 ## Limitaciones conocidas
 
-- **Procesos huérfanos ante cierre abrupto:** `safe-exec` termina el árbol de procesos al cancelar, por timeout y con `killAll()`. Pero si V-RAPTOR muere de forma abrupta (p. ej. desde el Administrador de tareas), Windows no termina a los hijos. Resolverlo requiere Job Objects (API nativa); se evaluará si aparece en la práctica.
+- **Procesos huérfanos ante cierre abrupto:** `safe-exec` termina el árbol de procesos al cancelar, por timeout y con `killAll()`. Pero si V-RAPTOR muere de forma abrupta (p. ej. desde el Administrador de tareas), Windows no termina a los hijos. Resolverlo requiere Job Objects (API nativa); se evaluará si aparece en la práctica. En Linux pasa lo mismo ante `kill -9`: el grupo de procesos de la herramienta queda huérfano (evitarlo requiere `PR_SET_PDEATHSIG`, que Node no expone).
 - **Procesos huérfanos de medición:** si el proceso principal muere de forma abrupta, Electron termina sus `utilityProcess`. Los procesos de `safe-exec` siguen teniendo la limitación ya descrita.
 - **Requisitos de M-Lab pendientes para distribuir:** política de privacidad publicada y, si el uso es comercial, contacto con M-Lab. Ver la sección Prueba de Internet.
 - **Logging:** los errores internos van a la consola del main. El log rotativo en `userData/logs` queda pendiente.

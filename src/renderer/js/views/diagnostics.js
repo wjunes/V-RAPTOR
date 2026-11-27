@@ -7,10 +7,12 @@ import { el } from '../dom.js';
 import { errorState, infoAlert } from '../components/states.js';
 import { metricCard, toneBadge } from '../components/metric-card.js';
 import { formatDateTime, formatMs } from '../lib/format.js';
+import { os } from '../lib/platform.js';
 import { TEST_STATUS, labelOf, toneOf } from '../lib/labels.js';
 
 const OUTCOME = Object.freeze({ ok: ['Correcto', 'ok'], warn: ['Advertencia', 'warn'], fail: ['Falla', 'danger'] });
 const TOOL_LABEL = Object.freeze({ guided: 'Diagnóstico guiado', ping: 'Ping', traceroute: 'Traceroute', dns: 'DNS', tcp: 'Conexión TCP', http: 'HTTP(S)' });
+const waitHint = () => `Entre 200 y 5000.${os().isWindows ? '' : ' El sistema usa segundos enteros: se redondea hacia arriba.'}`;
 const ms = (v) => (v === null || v === undefined ? '—' : `${formatMs(v)} ms`);
 
 /* ---------- Campos ---------- */
@@ -58,7 +60,7 @@ const TOOLS = {
     form() {
       const host = input('d-ping-host', 'Destino (IP o nombre)', '', { placeholder: 'p. ej. 192.168.0.1 o www.ejemplo.com' });
       const count = input('d-ping-count', 'Cantidad de ecos', '4', { inputmode: 'numeric', hint: 'Entre 1 y 100 (uno por segundo).' });
-      const wait = input('d-ping-wait', 'Espera por eco (ms)', '1000', { inputmode: 'numeric', hint: 'Entre 200 y 5000.' });
+      const wait = input('d-ping-wait', 'Espera por eco (ms)', '1000', { inputmode: 'numeric', hint: waitHint() });
       return {
         nodes: [el('div', { class: 'form-row' }, host.node, count.node, wait.node)],
         read: () => {
@@ -69,7 +71,7 @@ const TOOLS = {
         },
       };
     },
-    live: (list, d) => d.kind === 'ping' && list.append(el('li', { text: d.probe.reply ? `Eco ${d.probe.seq}: ${d.probe.lessThan ? '<1' : d.probe.timeMs} ms${d.probe.ttl ? ` · TTL ${d.probe.ttl}` : ''}` : `Eco ${d.probe.seq}: sin respuesta${d.probe.from ? ` (informado por ${d.probe.from})` : ''}` })),
+    live: (list, d) => d.kind === 'ping' && list.append(el('li', { text: d.probe.reply ? `Eco ${d.probe.seq}: ${d.probe.lessThan ? '<1' : formatMs(d.probe.timeMs)} ms${d.probe.ttl ? ` · TTL ${d.probe.ttl}` : ''}` : `Eco ${d.probe.seq}: sin respuesta${d.probe.from ? ` (informado por ${d.probe.from})` : ''}` })),
     result: (r) => [
       el(
         'div',
@@ -86,7 +88,7 @@ const TOOLS = {
     form() {
       const host = input('d-tr-host', 'Destino (IP o nombre)', '', { placeholder: 'p. ej. 8.8.8.8' });
       const hops = input('d-tr-hops', 'Saltos máximos', '20', { inputmode: 'numeric', hint: 'Entre 1 y 30.' });
-      const wait = input('d-tr-wait', 'Espera por sonda (ms)', '1000', { inputmode: 'numeric', hint: 'Entre 200 y 5000.' });
+      const wait = input('d-tr-wait', 'Espera por sonda (ms)', '1000', { inputmode: 'numeric', hint: waitHint() });
       return {
         nodes: [el('div', { class: 'form-row' }, host.node, hops.node, wait.node)],
         read: () => {
@@ -105,7 +107,7 @@ const TOOLS = {
     form() {
       const name = input('d-dns-name', 'Nombre', '', { placeholder: 'p. ej. www.ejemplo.com' });
       const type = select('d-dns-type', 'Consulta', [['system', 'Resolución del sistema (como las aplicaciones)'], ['A', 'Registro A (IPv4)'], ['AAAA', 'Registro AAAA (IPv6)'], ['CNAME', 'CNAME'], ['MX', 'MX (correo)'], ['TXT', 'TXT'], ['NS', 'NS']], 'system');
-      const server = input('d-dns-server', 'Servidor DNS (opcional)', '', { placeholder: 'p. ej. 1.1.1.1', hint: 'Vacío: los configurados en Windows. No aplica a la resolución del sistema.' });
+      const server = input('d-dns-server', 'Servidor DNS (opcional)', '', { placeholder: 'p. ej. 1.1.1.1', hint: `Vacío: los configurados en ${os().name}. No aplica a la resolución del sistema.` });
       return {
         nodes: [el('div', { class: 'form-row' }, name.node, type.node, server.node)],
         read: () => {
@@ -197,9 +199,13 @@ function stepItem(s) {
   return el('li', { class: 'step', dataset: { status: s.status } }, el('div', { class: 'adapter-head' }, el('strong', { text: s.label }), toneBadge(labelOf(OUTCOME, s.status), toneOf(OUTCOME, s.status))), el('p', { text: s.detail }));
 }
 
+const rttText = (r) => (r === null ? '*' : `${formatMs(r)} ms`);
+// En Linux cada sonda de un salto puede responder desde una IP distinta.
+const hopIps = (h) => (h.ips?.length > 1 ? h.ips.join(', ') : h.ip);
+
 function hopText(h) {
-  const t = h.rtts.map((r) => (r === null ? '*' : `${r} ms`)).join('  ');
-  return `${h.hop}.  ${t}  ${h.ip ?? ''} ${h.note ?? ''}`.trim();
+  const t = h.rtts.map(rttText).join('  ');
+  return `${h.hop}.  ${t}  ${hopIps(h) ?? ''} ${h.note ?? ''}`.trim();
 }
 
 function hopTable(hops) {
@@ -210,7 +216,7 @@ function hopTable(hops) {
       'table',
       { class: 'data-table' },
       el('thead', {}, el('tr', {}, ['Salto', 'Sonda 1', 'Sonda 2', 'Sonda 3', 'Equipo', 'Nota'].map((h) => el('th', { scope: 'col', text: h })))),
-      el('tbody', {}, hops.map((h) => el('tr', {}, el('td', { class: 'num', text: String(h.hop) }), ...h.rtts.map((r) => el('td', { class: 'num', text: r === null ? '*' : `${r} ms` })), el('td', { class: 'mono', text: h.ip ?? '—' }), el('td', { text: h.note ?? '' })))),
+      el('tbody', {}, hops.map((h) => el('tr', {}, el('td', { class: 'num', text: String(h.hop) }), ...h.rtts.map((r) => el('td', { class: 'num', text: rttText(r) })), el('td', { class: 'mono', text: hopIps(h) ?? '—' }), el('td', { text: h.note ?? '' })))),
     ),
   );
 }

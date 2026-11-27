@@ -5,7 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { createSafeExec } from '../../src/platform/safe-exec.js';
+import net from 'node:net';
+import { createSafeExec, linuxIperfPath } from '../../src/platform/safe-exec.js';
 import { JobManager } from '../../src/main/jobs.js';
 import { createLanService, interfaceFor, resolveLocalTarget } from '../../src/main/lan-test.js';
 import { openDatabase } from '../../src/persistence/db.js';
@@ -20,7 +21,7 @@ const SNAPSHOT = {
   ],
 };
 
-function setup({ version = '3.18', iperf = true, consent } = {}) {
+function setup({ version = '3.18', iperf = true, consent, platform = 'win32', systemIperfPath = null, chooseExecutable = async () => null } = {}) {
   const exec = createSafeExec({ tools: {} });
   const db = openDatabase(':memory:');
   const repo = createLanTestsRepository(db);
@@ -33,7 +34,9 @@ function setup({ version = '3.18', iperf = true, consent } = {}) {
     repo,
     networkInfo: { getSnapshot: async () => SNAPSHOT },
     broadcast: (channel, payload) => events.push({ channel, ...payload }),
-    chooseExecutable: async () => null,
+    chooseExecutable,
+    platform,
+    systemIperfPath,
     iperfSpecOverride: iperf ? { path: process.execPath, prefixArgs: [FAKE], env: { FAKE_IPERF_VERSION: version, FAKE_IPERF_SECOND_MS: '20' } } : null,
     lookup: async (name) => (name === 'nas.local' ? [{ address: '127.0.0.1', family: 4 }] : name === 'publico.example' ? [{ address: '8.8.8.8', family: 4 }] : Promise.reject(Object.assign(new Error('x'), { code: 'ENOTFOUND' }))),
   });
@@ -65,6 +68,25 @@ test('sin iperf3 configurado no se puede medir', async () => {
   const { service } = setup({ iperf: false });
   assert.equal((await service.getState()).iperf, null);
   await assert.rejects(service.startClient(CLIENT), /iperf3\.exe/);
+  const linux = setup({ iperf: false, platform: 'linux' }).service;
+  await assert.rejects(linux.startClient(CLIENT), /sudo apt install iperf3/);
+});
+
+test('Linux: sin elección del usuario se usa el iperf3 del sistema; el elegido tiene prioridad y "Quitar" vuelve al del sistema', async () => {
+  const spec = (v) => ({ path: process.execPath, prefixArgs: [FAKE], env: { FAKE_IPERF_VERSION: v, FAKE_IPERF_SECOND_MS: '20' } });
+  let picked = null;
+  const { service } = setup({ iperf: false, platform: 'linux', systemIperfPath: spec('3.16'), chooseExecutable: async () => picked });
+  let st = await service.getState();
+  assert.equal(st.iperf.version, 'iperf 3.16');
+  assert.equal(st.iperf.source, 'system');
+  assert.equal(st.iperf.jsonStream, false, 'Ubuntu 24.04 trae 3.16: sin --json-stream');
+  picked = spec('3.18');
+  st = await service.chooseIperf();
+  assert.equal(st.iperf.source, 'user');
+  assert.equal(st.iperf.version, 'iperf 3.18');
+  st = await service.clearIperf();
+  assert.equal(st.iperf.source, 'system');
+  assert.equal(st.iperf.version, 'iperf 3.16');
 });
 
 test('cliente TCP con --json-stream: progreso en vivo, resultado guardado e interfaz por subred', async () => {
@@ -188,4 +210,23 @@ test('un ejecutable que no es iperf3 se rechaza', async () => {
   assert.equal(st.iperf, null);
   assert.equal(st.iperfError.code, 'E_INVALID_ARG');
   assert.equal(exec.hasTool('iperf3'), false);
+});
+
+test('Linux real: cliente TCP con el iperf3 del sistema contra un servidor en loopback', { skip: process.platform !== 'linux' || !linuxIperfPath(), timeout: 60000 }, async () => {
+  const port = await new Promise((resolve) => {
+    const srv = net.createServer().listen(0, '127.0.0.1', () => {
+      const p = srv.address().port;
+      srv.close(() => resolve(p));
+    });
+  });
+  const serverExec = createSafeExec({ tools: { iperf3: linuxIperfPath() } });
+  const server = serverExec.run('iperf3', ['-s', '-1', '-B', '127.0.0.1', '-p', String(port)], { timeoutMs: 30000 });
+  await new Promise((r) => setTimeout(r, 500));
+  const { service, finished } = setup({ iperf: false, platform: 'linux', systemIperfPath: linuxIperfPath() });
+  assert.equal((await service.getState()).iperf.source, 'system');
+  await service.startClient({ ...CLIENT, port, durationS: 2 });
+  const f = await finished();
+  assert.equal(f.status, 'completed', JSON.stringify(f.error));
+  assert.ok(f.record.receivedMbps > 0, 'throughput medido mayor que 0');
+  assert.equal((await server).exitCode, 0);
 });

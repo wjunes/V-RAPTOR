@@ -9,6 +9,7 @@ import { toneBadge } from '../components/metric-card.js';
 import { createThroughputChart } from '../components/throughput-chart.js';
 import { resultCards, serverLabel } from '../components/internet-result.js';
 import { formatDateTime, formatMbps, formatMs } from '../lib/format.js';
+import { os } from '../lib/platform.js';
 import { TEST_PHASES, TEST_STATUS, labelOf, toneOf } from '../lib/labels.js';
 
 const PHASE_SECONDS = { download: 10, upload: 10 };
@@ -135,7 +136,7 @@ function resultPanel(r, settings) {
     ['Fecha', formatDateTime(r.startedAt)],
     ['Estado', labelOf(TEST_STATUS, r.status)],
     ['Servidor', r.serverMachine ? `${serverLabel(r)} · ${r.serverMachine}` : null],
-    ['Interfaz utilizada', r.interfaceName ? `${r.interfaceName} (según la ruta por defecto de Windows)` : null],
+    ['Interfaz utilizada', r.interfaceName ? `${r.interfaceName} (según la ruta por defecto ${os().ofName})` : null],
     ['Latencia mínima (servidor)', r.minRttMs != null ? `${formatMs(r.minRttMs)} ms (MinRTT de TCP durante la descarga)` : null],
     ['Duración', `${formatMs(r.durationMs / 1000)} s`],
     ['Motor', 'M-Lab NDT7'],

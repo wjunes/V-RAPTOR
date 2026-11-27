@@ -2,6 +2,9 @@
  * Definición de los informes: columnas por tipo de prueba y limitaciones de cada medición.
  * Las limitaciones se incluyen en los informes JSON y PDF (especificación §5.8).
  */
+import { osTexts } from '../renderer/js/lib/platform.js';
+
+const OS = osTexts(process.platform);
 
 export const KIND_TITLE = Object.freeze({
   internet: 'Pruebas de Internet',
@@ -90,13 +93,15 @@ export const LIMITATIONS = Object.freeze({
   lan: [
     'Throughput medido con iperf3 entre este equipo y el otro extremo indicado; refleja el camino completo entre ambos (cables, switches, Wi-Fi y capacidad de los equipos).',
     'Throughput: lo recibido en el extremo receptor. Jitter y pérdida UDP: calculados por iperf3 en el receptor.',
-    'La velocidad de enlace es la que Windows informa para el adaptador de este equipo en la subred del otro extremo; no se compara cuando no hay adaptador en esa subred o el destino es este mismo equipo.',
+    `La velocidad de enlace es la que ${OS.name} informa para el adaptador de este equipo en la subred del otro extremo; no se compara cuando no hay adaptador en esa subred o el destino es este mismo equipo.`,
     'La interpretación es orientativa.',
   ],
   diag: [
     'Que un destino no responda al ping no significa que esté fuera de servicio: muchos equipos y firewalls bloquean ICMP.',
     'Los saltos de traceroute que no responden (*) son habituales y no indican necesariamente un problema.',
-    'Ping y traceroute usan las herramientas de Windows, con resolución de 1 ms ("<1 ms" se registra como 1 ms).',
+    OS.isWindows
+      ? 'Ping y traceroute usan las herramientas de Windows, con resolución de 1 ms ("<1 ms" se registra como 1 ms).'
+      : 'Ping y traceroute usan las herramientas del sistema (ping de iputils y traceroute con sondas UDP), con tiempos en fracciones de milisegundo. La espera por eco o sonda se redondea a segundos enteros.',
     'Cada diagnóstico refleja el estado de la red en el momento de la prueba, desde este equipo.',
   ],
 });

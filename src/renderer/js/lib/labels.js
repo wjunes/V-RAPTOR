@@ -19,9 +19,10 @@ export const ADAPTER_STATUS = Object.freeze({
   down: ['Inactivo', 'warn'],
 });
 
-/** Conectividad según Windows (NCSI). [texto, tono] */
+/** Conectividad según el sistema (Windows: NCSI; Linux: NetworkManager). [texto, tono] */
 export const OS_CONNECTIVITY = Object.freeze({
   internet: ['Internet', 'ok'],
+  portal: ['Portal cautivo', 'warn'], // solo NetworkManager
   'local-network': ['Solo red local', 'warn'],
   subnet: ['Solo subred', 'warn'],
   'no-traffic': ['Sin tráfico', 'danger'],

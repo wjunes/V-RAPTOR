@@ -1,12 +1,15 @@
 /**
  * Consultas DNS.
  *  - 'system': resolución del sistema operativo (getaddrinfo), igual que las aplicaciones:
- *    incluye el archivo hosts y la caché de Windows.
+ *    incluye el archivo hosts y la caché del sistema.
  *  - Tipos A, AAAA, CNAME, MX, TXT, NS: consulta DNS directa (c-ares) a los servidores
- *    configurados en Windows o a uno indicado.
+ *    configurados en el sistema o a uno indicado.
  */
 import dns from 'node:dns';
 import { ErrorCode, VRaptorError } from '../../core/errors.js';
+import { osTexts } from '../../renderer/js/lib/platform.js';
+
+const OS = osTexts(process.platform);
 
 export const RECORD_TYPES = Object.freeze(['system', 'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS']);
 
@@ -43,13 +46,13 @@ export function formatRecords(type, records) {
  * @param {object} o
  * @param {string} o.name
  * @param {string} o.type      uno de RECORD_TYPES
- * @param {string|null} o.server  IP del servidor DNS; null = los de Windows
+ * @param {string|null} o.server  IP del servidor DNS; null = los del sistema
  * @param {object} [deps]      lookup / Resolver inyectables
  */
 export async function runDnsQuery({ name, type, server }, { lookup = dns.promises.lookup, Resolver = dns.promises.Resolver } = {}) {
   const t0 = process.hrtime.bigint();
   if (type === 'system') {
-    if (server) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La resolución del sistema usa los servidores de Windows; no admite un servidor específico.' });
+    if (server) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: `La resolución del sistema usa los servidores ${OS.ofName}; no admite un servidor específico.` });
     try {
       const r = await lookup(name, { all: true });
       return { name, type, method: 'getaddrinfo', servers: dns.getServers(), timeMs: elapsed(t0), outcome: 'resolved', records: r.map((a) => a.address), error: null };

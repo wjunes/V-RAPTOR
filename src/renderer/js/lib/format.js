@@ -27,6 +27,9 @@ export function formatLinkSpeed(bps) {
 
 export function formatMs(ms) {
   if (!Number.isFinite(ms)) return null;
+  // Menos de 1 ms (ping y traceroute de Linux en la red local): dos cifras significativas,
+  // para no mostrar "0". Windows nunca entrega tiempos menores a 1 ms.
+  if (ms > 0 && ms < 1) return new Intl.NumberFormat(LOCALE, { maximumSignificantDigits: 2 }).format(ms);
   return new Intl.NumberFormat(LOCALE, { maximumFractionDigits: ms < 10 ? 1 : 0 }).format(ms);
 }
 

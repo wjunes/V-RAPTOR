@@ -1,0 +1,147 @@
+{
+  "links": [
+    {
+      "ifindex": 1,
+      "ifname": "lo",
+      "flags": [
+        "LOOPBACK",
+        "UP",
+        "LOWER_UP"
+      ],
+      "mtu": 65536,
+      "qdisc": "noqueue",
+      "operstate": "UNKNOWN",
+      "linkmode": "DEFAULT",
+      "group": "default",
+      "txqlen": 1000,
+      "link_type": "loopback",
+      "address": "00:00:00:00:00:00",
+      "broadcast": "00:00:00:00:00:00"
+    },
+    {
+      "ifindex": 2,
+      "ifname": "wlp2s0",
+      "flags": [
+        "BROADCAST",
+        "MULTICAST",
+        "UP",
+        "LOWER_UP"
+      ],
+      "mtu": 1500,
+      "qdisc": "noqueue",
+      "operstate": "UP",
+      "linkmode": "DORMANT",
+      "group": "default",
+      "txqlen": 1000,
+      "link_type": "ether",
+      "address": "02:00:00:00:00:01",
+      "broadcast": "ff:ff:ff:ff:ff:ff"
+    }
+  ],
+  "addrs": [
+    {
+      "ifindex": 1,
+      "ifname": "lo",
+      "flags": [
+        "LOOPBACK",
+        "UP",
+        "LOWER_UP"
+      ],
+      "mtu": 65536,
+      "qdisc": "noqueue",
+      "operstate": "UNKNOWN",
+      "group": "default",
+      "txqlen": 1000,
+      "link_type": "loopback",
+      "address": "00:00:00:00:00:00",
+      "broadcast": "00:00:00:00:00:00",
+      "addr_info": [
+        {
+          "family": "inet",
+          "local": "127.0.0.1",
+          "prefixlen": 8,
+          "scope": "host",
+          "label": "lo",
+          "valid_life_time": 4294967295,
+          "preferred_life_time": 4294967295
+        },
+        {
+          "family": "inet6",
+          "local": "::1",
+          "prefixlen": 128,
+          "scope": "host",
+          "noprefixroute": true,
+          "valid_life_time": 4294967295,
+          "preferred_life_time": 4294967295
+        }
+      ]
+    },
+    {
+      "ifindex": 2,
+      "ifname": "wlp2s0",
+      "flags": [
+        "BROADCAST",
+        "MULTICAST",
+        "UP",
+        "LOWER_UP"
+      ],
+      "mtu": 1500,
+      "qdisc": "noqueue",
+      "operstate": "UP",
+      "group": "default",
+      "txqlen": 1000,
+      "link_type": "ether",
+      "address": "02:00:00:00:00:01",
+      "broadcast": "ff:ff:ff:ff:ff:ff",
+      "addr_info": [
+        {
+          "family": "inet",
+          "local": "192.168.0.6",
+          "prefixlen": 24,
+          "broadcast": "192.168.0.255",
+          "scope": "global",
+          "dynamic": true,
+          "noprefixroute": true,
+          "label": "wlp2s0",
+          "valid_life_time": 82985,
+          "preferred_life_time": 82985
+        },
+        {
+          "family": "inet6",
+          "local": "fe80::1234:5678:9abc:def0",
+          "prefixlen": 64,
+          "scope": "link",
+          "noprefixroute": true,
+          "valid_life_time": 4294967295,
+          "preferred_life_time": 4294967295
+        }
+      ]
+    }
+  ],
+  "routes4": [
+    {
+      "dst": "default",
+      "gateway": "192.168.0.1",
+      "dev": "wlp2s0",
+      "protocol": "dhcp",
+      "prefsrc": "192.168.0.6",
+      "metric": 600,
+      "flags": []
+    }
+  ],
+  "routes6": [],
+  "sys": {
+    "wlp2s0": {
+      "wireless": true,
+      "devtype": "wlan",
+      "virtual": false,
+      "speedMbps": null
+    }
+  },
+  "resolvectl": "Global:\nLink 2 (wlp2s0): 192.168.0.1\n",
+  "resolvConf": null,
+  "nmDevices": "GENERAL.DEVICE:wlp2s0\nGENERAL.TYPE:wifi\nGENERAL.NM-TYPE:NMDeviceWifi\nGENERAL.DBUS-PATH:/org/freedesktop/NetworkManager/Devices/2\nGENERAL.VENDOR:Realtek Semiconductor Co., Ltd.\nGENERAL.PRODUCT:RTL8822CE 802.11ac PCIe Wireless Network Adapter\nGENERAL.DRIVER:rtw_8822ce\nGENERAL.DRIVER-VERSION:6.8.0-149-generic\nGENERAL.FIRMWARE-VERSION:N/A\nGENERAL.HWADDR:02:00:00:00:00:01\nGENERAL.MTU:1500\nGENERAL.STATE:100 (connected)\nGENERAL.REASON:0 (No reason given)\nGENERAL.IP4-CONNECTIVITY:4 (full)\nGENERAL.IP6-CONNECTIVITY:3 (limited)\nGENERAL.UDI:/sys/devices/pci0000:00/0000:00:01.2/0000:02:00.0/net/wlp2s0\nGENERAL.PATH:pci-0000:02:00.0\nGENERAL.IP-IFACE:wlp2s0\nGENERAL.IS-SOFTWARE:no\nGENERAL.NM-MANAGED:yes\nGENERAL.AUTOCONNECT:yes\nGENERAL.FIRMWARE-MISSING:no\nGENERAL.NM-PLUGIN-MISSING:no\nGENERAL.PHYS-PORT-ID:\nGENERAL.CONNECTION:red-ejemplo-5G\nGENERAL.CON-UUID:00000000-0000-4000-8000-000000000002\nGENERAL.CON-PATH:/org/freedesktop/NetworkManager/ActiveConnection/2\nGENERAL.METERED:no (guessed)\nCAPABILITIES.CARRIER-DETECT:no\nCAPABILITIES.SPEED:866 Mb/s\nCAPABILITIES.IS-SOFTWARE:no\nCAPABILITIES.SRIOV:no\nIP4.ADDRESS[1]:192.168.0.6/24\nIP4.GATEWAY:192.168.0.1\nIP4.ROUTE[1]:dst = 192.168.0.0/24, nh = 0.0.0.0, mt = 600\nIP4.ROUTE[2]:dst = 0.0.0.0/0, nh = 192.168.0.1, mt = 600\nIP4.DNS[1]:192.168.0.1\nIP6.ADDRESS[1]:fe80::1234:5678:9abc:def0/64\nIP6.GATEWAY:\nIP6.ROUTE[1]:dst = fe80::/64, nh = ::, mt = 1024\n\nGENERAL.DEVICE:lo\nGENERAL.TYPE:loopback\nGENERAL.NM-TYPE:NMDeviceLoopback\nGENERAL.DBUS-PATH:/org/freedesktop/NetworkManager/Devices/1\nGENERAL.VENDOR:\nGENERAL.PRODUCT:\nGENERAL.DRIVER:unknown\nGENERAL.DRIVER-VERSION:\nGENERAL.FIRMWARE-VERSION:\nGENERAL.HWADDR:00:00:00:00:00:00\nGENERAL.MTU:65536\nGENERAL.STATE:100 (connected (externally))\nGENERAL.REASON:0 (No reason given)\nGENERAL.IP4-CONNECTIVITY:0 (unknown)\nGENERAL.IP6-CONNECTIVITY:0 (unknown)\nGENERAL.UDI:/sys/devices/virtual/net/lo\nGENERAL.PATH:\nGENERAL.IP-IFACE:lo\nGENERAL.IS-SOFTWARE:yes\nGENERAL.NM-MANAGED:yes\nGENERAL.AUTOCONNECT:yes\nGENERAL.FIRMWARE-MISSING:no\nGENERAL.NM-PLUGIN-MISSING:no\nGENERAL.PHYS-PORT-ID:\nGENERAL.CONNECTION:lo\nGENERAL.CON-UUID:00000000-0000-4000-8000-000000000001\nGENERAL.CON-PATH:/org/freedesktop/NetworkManager/ActiveConnection/1\nGENERAL.METERED:no (guessed)\nCAPABILITIES.CARRIER-DETECT:no\nCAPABILITIES.SPEED:unknown\nCAPABILITIES.IS-SOFTWARE:yes\nCAPABILITIES.SRIOV:no\nIP4.ADDRESS[1]:127.0.0.1/8\nIP4.GATEWAY:\nIP6.ADDRESS[1]:::1/128\nIP6.GATEWAY:\n",
+  "nmWifi": "*:02\\:00\\:00\\:00\\:AA\\:01:red-ejemplo-5G:153:5765 MHz:90:wlp2s0\n",
+  "nmWifiError": null,
+  "errors": []
+}

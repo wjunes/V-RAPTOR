@@ -15,7 +15,7 @@ import { registerNetworkHandlers } from './ipc/handlers/network.js';
 import { createSettingsStore } from './settings.js';
 import { createMainWindow } from './window.js';
 import { createSelfTestTargets, runSelfTest } from './self-test.js';
-import { createSafeExec, windowsSystemTools } from '../platform/safe-exec.js';
+import { createSafeExec, linuxIperfPath, systemTools } from '../platform/safe-exec.js';
 import { createNetworkInfoService } from '../services/network-info/index.js';
 import { createConnectivityService } from '../services/connectivity.js';
 import { locateServers } from '../services/internet/ndt7/locate.js';
@@ -96,7 +96,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     if (d.reason !== 'clean-exit') log.warn('proceso', `${d.type}${d.name ? ` (${d.name})` : ''} terminó: ${d.reason}, código ${d.exitCode}`);
   });
 
-  const exec = createSafeExec({ tools: process.platform === 'win32' ? windowsSystemTools() : {} });
+  const exec = createSafeExec({ tools: systemTools() });
   app.on('before-quit', () => exec.killAll());
 
   app.whenReady().then(async () => {
@@ -179,14 +179,17 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
         networkInfo,
         broadcast,
         chooseExecutable: async () => {
+          const isWindows = process.platform === 'win32';
           const r = await dialog.showOpenDialog(mainWindow, {
-            title: 'Seleccionar iperf3.exe',
+            title: isWindows ? 'Seleccionar iperf3.exe' : 'Seleccionar iperf3',
             properties: ['openFile', 'dontAddToRecent'],
-            filters: [{ name: 'iperf3', extensions: ['exe'] }],
+            // En Linux los ejecutables no tienen extensión: no se filtra (fase 11, §3.4).
+            ...(isWindows ? { filters: [{ name: 'iperf3', extensions: ['exe'] }] } : {}),
           });
           return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
         },
         iperfSpecOverride: selfTestTargets?.iperf3 ?? null,
+        systemIperfPath: process.platform === 'linux' ? linuxIperfPath() : null,
       }),
     );
 

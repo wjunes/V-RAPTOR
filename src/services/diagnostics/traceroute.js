@@ -68,15 +68,21 @@ export function createTracerouteReader(onHop = () => {}) {
   };
 }
 
+/** IPs que respondieron en un salto (en Linux puede haber varias por salto). */
+const ipsOf = (h) => h.ips ?? (h.ip ? [h.ip] : []);
+
+/** Común a Windows y Linux. */
 export function interpretTraceroute(hops, { ip, maxHops }) {
   const notes = [];
-  const reached = hops.some((h) => h.ip === ip);
+  const reachedAt = hops.findIndex((h) => ipsOf(h).includes(ip));
+  const reached = reachedAt >= 0;
   const silent = hops.filter((h) => h.rtts.every((r) => r === null) && !h.ip).length;
-  const reported = hops.find((h) => h.ip && h.rtts.every((r) => r === null) && h.note);
+  // Windows: salto con IP y mensaje, sin mediciones. Linux: anotación !H, !N...
+  const reported = hops.find((h) => h.ip && h.note && (h.unreachable || h.rtts.every((r) => r === null)));
   let status;
   if (reached) {
     status = 'ok';
-    notes.push(`Se llegó al destino en ${hops.findIndex((h) => h.ip === ip) + 1} saltos.`);
+    notes.push(`Se llegó al destino en ${reachedAt + 1} saltos.`);
   } else if (reported) {
     status = 'fail';
     notes.push(`El salto ${reported.hop} (${reported.ip}) informó que no puede llegar al destino.`);

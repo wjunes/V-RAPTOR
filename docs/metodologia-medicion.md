@@ -36,8 +36,27 @@ Un script fijo de solo lectura ([network-info.ps1](../src/platform/win32/network
 
 - **Wi-Fi en Windows 11:** desde 24H2, `netsh wlan` puede exigir que los servicios de ubicación estén activos. Si Windows no entrega los datos, la vista Adaptadores lo indica con el mensaje del sistema y no muestra SSID ni señal. El resto de la información no se ve afectada.
 - **Canal Wi-Fi:** no se informa, porque su etiqueta se traduce y su valor (un número) no se puede distinguir de forma confiable de otros campos.
-- **Solo Windows:** en otras plataformas el servicio devuelve un error explícito.
+- **Plataformas:** Windows y Linux (abajo). En otras plataformas el servicio devuelve un error explícito.
 - **Momento de la lectura:** los datos reflejan el momento de la consulta (se indica la hora). No se actualizan solos; hay un botón "Actualizar".
+
+### Linux (Fase 11)
+
+Todas las herramientas se ejecutan por `safe-exec` con `LC_ALL=C`; los archivos de `/sys` y `/etc/resolv.conf` se leen con Node. El código está en [linux.js](../src/services/network-info/linux.js).
+
+| Dato | Fuente en Linux |
+| --- | --- |
+| Adaptadores, estado, MAC | `ip -j link show` (sin loopback). Estado: sin la marca `UP` → deshabilitado; `operstate` `UP` (o `UNKNOWN` con `LOWER_UP`) → conectado; `DOWN`/`DORMANT` o sin portadora → desconectado. |
+| Tipo | `/sys/class/net/<if>/wireless` o `DEVTYPE=wlan` → Wi-Fi; `DEVTYPE=wwan` → banda ancha móvil; dispositivo en `/sys/devices/virtual` → virtual; `link_type` `ether` → Ethernet |
+| Direcciones IPv4/IPv6 y origen | `ip -j addr show`. IPv4 `dynamic` → DHCP; IPv6 de vínculo local → automática; IPv6 `dynamic` /128 → DHCPv6; otra `dynamic` → autoconfiguración (RA); sin `dynamic` → manual |
+| Gateway e interfaz activa | `ip -j route show default` y `ip -j -6 route show default`. Interfaz activa: la ruta por defecto de menor métrica entre las interfaces conectadas; se prefiere IPv4. |
+| DNS | `resolvectl dns`: servidores de la interfaz y, en las conectadas, los globales (sin el sufijo `#nombre` de DNS sobre TLS). Sin `resolvectl`: los de NetworkManager por interfaz. Sin ninguno: `/etc/resolv.conf` en la interfaz activa; si solo indica `127.0.0.53`, se avisa que es el resolvedor local de systemd. |
+| Velocidad de enlace | Ethernet: `/sys/class/net/<if>/speed` (Mb/s). Wi-Fi: `CAPABILITIES.SPEED` de `nmcli device show`, la tasa que usa la placa en ese momento (propiedad `Bitrate` de NetworkManager). No se usa la columna `RATE` de la lista de redes, que es el máximo que anuncia el punto de acceso: en este equipo daba 405 Mbit/s contra 866 Mb/s reales de la placa. |
+| Descripción, red y conectividad según el sistema | `nmcli -t -f GENERAL,CAPABILITIES,IP4,IP6 device show`: fabricante y producto, nombre de la conexión, `IP4-CONNECTIVITY` e `IP6-CONNECTIVITY` (completa → Internet, limitada → solo red local, portal → portal cautivo, ninguna → desconectado, desconocida → sin dato). El estado general es el mejor nivel de cualquier interfaz, como en Windows. |
+| Wi-Fi: SSID, BSSID, señal, canal, banda | `nmcli -t -f IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,DEVICE device wifi list --rescan no`: solo la fila del punto de acceso en uso (`*`). Banda según la frecuencia: 2400–2500 MHz → 2,4 GHz; 4900–5925 → 5 GHz; 5925–7125 → 6 GHz. |
+
+- **Sin escaneo forzado:** `--rescan no` usa la lista que ya tiene NetworkManager; las redes vecinas no se procesan.
+- **Herramientas opcionales:** sin `nmcli` no hay datos Wi-Fi, descripción, nombre de red, velocidad Wi-Fi ni conectividad según el sistema; sin `resolvectl` se usan las fuentes alternativas de DNS. Lo que falta se informa en la vista Adaptadores. Sin `ip`, el servicio falla e indica el paquete (`iproute2`).
+- **No disponible en Linux:** RSSI en dBm, estándar 802.11 en uso, categoría de red y métrica de interfaz de Windows. Se omiten; no se estiman.
 
 ## 2. Comprobación de conectividad a Internet (origen: Medido)
 
@@ -91,7 +110,7 @@ Otros datos que se registran:
 - **Latencia mínima (servidor):** `TCPInfo.MinRTT` durante la descarga. El kernel del servidor la mide bajo carga.
 - **Retransmisiones TCP:** `BytesRetrans / BytesSent` durante la descarga. **No equivale a pérdida de paquetes** y no se presenta como tal.
 - **Pérdida de paquetes:** **no se mide**. NDT7 funciona sobre TCP, que retransmite lo perdido, así que no permite medirla de forma confiable. Se guarda como `NULL` y la interfaz muestra "No medida".
-- **Interfaz utilizada:** la interfaz activa según la ruta por defecto de Windows al momento de la prueba.
+- **Interfaz utilizada:** la interfaz activa según la ruta por defecto del sistema al momento de la prueba.
 
 ### Progreso en vivo
 
@@ -118,7 +137,7 @@ Otros datos que se registran:
 
 ### Herramienta
 
-- **Origen de iperf3:** lo provee el usuario (decisión D4). Se elige con el diálogo nativo de Windows; la interfaz nunca envía rutas.
+- **Origen de iperf3:** lo provee el usuario (decisión D4). Se elige con el diálogo nativo del sistema; la interfaz nunca envía rutas. En Linux, si el usuario no eligió ninguno, se usa el del paquete de la distribución (`/usr/bin/iperf3`); Ubuntu 24.04 trae 3.16, que usa `-J`.
 - **Verificación:** antes de usarlo se ejecuta `--version`, que debe identificarse como `iperf 3.x`. Si falla, no se registra.
 - **Formato de salida:** con iperf3 3.17 o posterior se usa `--json-stream --forceflush`, que da progreso por segundo. Con versiones anteriores se usa `-J` y el resultado llega al final.
 - **Ejecución:** por `safe-exec`, sin shell, con timeout (duración + 20 s en el cliente, 10 min en el servidor) y terminación del árbol de procesos al cancelar.
@@ -148,21 +167,21 @@ Otros datos que se registran:
   - En Wi-Fi se aclara que lo habitual es entre 50 y 70 % del enlace negociado.
   - También se señalan las retransmisiones TCP y una pérdida UDP mayor al 1 %.
   - Siempre se aclara que el otro extremo o los equipos intermedios pueden tener un enlace menor.
-- **Firewall:** el modo servidor puede disparar el aviso del Firewall de Windows. La interfaz lo advierte antes.
+- **Firewall:** el modo servidor puede disparar el aviso del Firewall de Windows. La interfaz lo advierte antes. En Linux no hay aviso del sistema: si hay un firewall activo (p. ej. ufw), se debe permitir el puerto; V-RAPTOR no lo modifica.
 
 ## 5. Diagnóstico (origen: Medido)
 
 Todas las herramientas trabajan sobre un único destino, sin rangos ni barridos de puertos.
 
-- **Resolución de nombres:** la hace V-RAPTOR antes de la prueba, así que `ping` y `tracert` reciben siempre una IP. Si el nombre no resuelve, la prueba falla con `E_DNS` sin ejecutar nada.
+- **Resolución de nombres:** la hace V-RAPTOR antes de la prueba, así que `ping` y `tracert` (o `traceroute`) reciben siempre una IP. Si el nombre no resuelve, la prueba falla con `E_DNS` sin ejecutar nada.
 - **Una prueba a la vez:** se comparte el turno con las mediciones de Internet y LAN, porque un diagnóstico simultáneo alteraría sus resultados.
 - **Cancelación y registro:** toda prueba es cancelable y se guarda en la tabla `diagnostics`.
 
 | Herramienta | Implementación | Qué se informa | Límites |
 | --- | --- | --- | --- |
-| Ping | `PING.EXE -n N -w ms -4/-6 <ip>` | Respuestas y pérdida; tiempo mínimo, medio y máximo; jitter (misma fórmula que la prueba de Internet); TTL; equipo que informa "inaccesible" | 1–100 ecos; espera de 200–5000 ms |
-| Traceroute | `TRACERT.EXE -d -h N -w ms -4/-6 <ip>` | Saltos con tres mediciones, IP y notas; si se llegó al destino | 1–30 saltos |
-| DNS | `getaddrinfo` (resolución del sistema: archivo hosts y caché) o consulta DNS directa A/AAAA/CNAME/MX/TXT/NS a los servidores de Windows o a uno indicado | Registros, servidores usados, tiempo y error traducido (NXDOMAIN, SERVFAIL, timeout…) | Un nombre |
+| Ping | Windows: `PING.EXE -n N -w ms -4/-6 <ip>`. Linux: `ping -n -O -c N -W s -4/-6 <ip>` | Respuestas y pérdida; tiempo mínimo, medio y máximo; jitter (misma fórmula que la prueba de Internet); TTL; equipo que informa "inaccesible" | 1–100 ecos; espera de 200–5000 ms |
+| Traceroute | Windows: `TRACERT.EXE -d -h N -w ms -4/-6 <ip>`. Linux: `traceroute -n -q 3 -w s -m N -4/-6 <ip>` (sondas UDP) | Saltos con tres mediciones, IP (en Linux, todas las que respondieron) y notas; si se llegó al destino | 1–30 saltos |
+| DNS | `getaddrinfo` (resolución del sistema: archivo hosts y caché) o consulta DNS directa A/AAAA/CNAME/MX/TXT/NS a los servidores del sistema o a uno indicado | Registros, servidores usados, tiempo y error traducido (NXDOMAIN, SERVFAIL, timeout…) | Un nombre |
 | Conexión TCP | `node:net` | Por intento: conectado, rechazado, sin respuesta o inaccesible, y tiempo de conexión | 1 puerto; 1–10 intentos |
 | HTTP(S) | `node:http`/`node:https`, GET | Código, tiempos (DNS, TCP, TLS, primer byte, total), certificado (emisor, vencimiento, validez), redirección (no se sigue) | Solo http/https y sin credenciales; se leen como máximo 64 KiB |
 | Diagnóstico guiado | Adaptador → gateway (ping) → DNS → TCP 443 → página de prueba de Windows (`msftconnecttest.com/connecttest.txt`) | Estado de cada nivel y conclusión: el primer nivel que falla | — |
@@ -176,6 +195,23 @@ Todas las herramientas trabajan sobre un único destino, sin rangos ni barridos 
   - Las estadísticas traducidas de Windows no se leen; V-RAPTOR calcula las suyas.
 - **Traceroute:** una línea de salto empieza con su número y tiene tres mediciones (`N ms`, `<1 ms` o `*`) seguidas de la IP o de un mensaje.
 - **Codificación:** la salida llega en CP850. Las palabras con acentos se alteran al leerla, pero el intérprete no depende de ellas.
+
+### Lectura de `ping` y `traceroute` en Linux
+
+Se ejecutan con `LC_ALL=C`, así que la salida está siempre en inglés. Código: [ping-linux.js](../src/services/diagnostics/ping-linux.js) y [traceroute-linux.js](../src/services/diagnostics/traceroute-linux.js).
+
+- **Espera:** `-W` y `-w` van en segundos enteros; los milisegundos indicados se redondean hacia arriba (200 ms → 1 s).
+- **Ping:**
+  - Respuesta: `N bytes from <ip>: icmp_seq=N ttl=N time=N ms`. Se usa la primera respuesta de cada eco; los duplicados (`DUP!`) se ignoran.
+  - Eco perdido: con `-O`, ping escribe `no answer yet for icmp_seq=N`. Sin esa opción los ecos perdidos no dejan ninguna línea y no se podrían mostrar en vivo. El último eco perdido no deja línea: se completa al terminar.
+  - `From <ip> icmp_seq=N <mensaje>` (p. ej. `Destination Host Unreachable`) agrega quién informó que el destino es inaccesible. Si lo informa el propio equipo, es que nadie respondió en la red local (sin respuesta ARP).
+  - Cada eco se informa una sola vez en vivo; si después llega más información de ese eco, se corrige en el resultado final.
+  - Código de salida 2 sin ecos (sin ruta, sin permisos): se informa el error de ping, no "sin respuesta".
+  - Las estadísticas de ping no se leen; V-RAPTOR calcula las suyas, igual que en Windows.
+- **Traceroute:**
+  - La IP va antes de las mediciones y cada sonda puede responder desde una IP distinta: `3  198.51.100.2  6.667 ms 198.51.100.3  6.645 ms`. Una medición sin IP propia viene de la última IP escrita. El salto guarda todas las IPs; el destino se considera alcanzado si cualquier sonda respondió desde él.
+  - Las anotaciones de traceroute(8) (`!H` host, `!N` red, `!P` protocolo, `!X` prohibido por el administrador, `!<n>` código ICMP…) marcan el salto como "no puede llegar al destino".
+  - Código de salida distinto de 0 sin saltos (p. ej. sin ruta IPv6): se informa el error.
 
 ### Interpretación de los diagnósticos
 
@@ -209,7 +245,19 @@ Todas las herramientas trabajan sobre un único destino, sin rangos ni barridos 
 | Diagnóstico con herramientas reales | `PING.EXE` y `TRACERT.EXE` contra 127.0.0.1; TCP y HTTP contra servidores locales; cancelación de un ping largo | Pruebas de integración en verde |
 | Diagnóstico guiado y traceroute en red real | Ejecutados desde la app: los 5 niveles correctos; traceroute a 8.8.8.8 en 10 saltos, igual que `tracert` en la línea de comandos | Verificado manualmente |
 
-La prueba [tests/integration/network-info.test.js](../tests/integration/network-info.test.js) repite las comparaciones automáticas en cada `npm test`.
+**Linux (Ubuntu 24.04.5, Wi-Fi, 2026-11-27):**
+
+| Verificación | Método | Resultado |
+| --- | --- | --- |
+| Adaptadores, IPv4, IPv6, MAC y gateway IPv4 | Comparación automática con `/sys/class/net`, `os.networkInterfaces()` de Node (getifaddrs) y `/proc/net/route` | Coinciden |
+| Snapshot completo | Comparación manual con `ip addr`, `ip route`, `resolvectl dns` y `nmcli device show` | Coinciden |
+| Interpretación sin `nmcli`/`resolvectl`, con Ethernet, bridge virtual e interfaz deshabilitada | Variantes derivadas de la salida real y un caso **sintético** (este equipo no tiene Ethernet) | Pruebas unitarias en verde |
+| Intérpretes de ping y traceroute | Salidas **reales** (loopback IPv4/IPv6, gateway, sin respuesta, `Destination Host Unreachable`, `!H`, rutas a 1.1.1.1 y 8.8.8.8 con varias IPs por salto, sin ruta IPv6); `!N` sintético ([fixtures](../tests/fixtures/diagnostics/README.md)) | Pruebas unitarias en verde |
+| Diagnóstico con herramientas reales | `ping` y `traceroute` contra 127.0.0.1, cancelación de un ping largo | Pruebas de integración en verde |
+| iperf3 del sistema | `/usr/bin/iperf3` 3.16, cliente y servidor en loopback | Prueba de integración en verde |
+| App completa | Autoverificación de Electron en Linux | En verde |
+
+La prueba [tests/integration/network-info.test.js](../tests/integration/network-info.test.js) repite las comparaciones automáticas en cada `npm test`, en Windows y en Linux.
 
 ### Problema detectado y corregido durante la validación
 
@@ -219,6 +267,6 @@ Para detectar una regresión, la autoverificación (que corre con el runtime rea
 
 **Pendiente de aceptación manual:**
 
-- **Información de red:** verificar en un equipo con Ethernet física y en uno con Windows en inglés.
+- **Información de red:** verificar en un equipo con Ethernet física y en uno con Windows en inglés. En Linux, con Ethernet física (L3).
 - **LAN en Windows:** probar con un `iperf3.exe` real entre dos equipos (cliente, servidor con el aviso del firewall, TCP, UDP y sentido inverso) y contrastar con la misma prueba hecha desde la línea de comandos.
 - **Prueba de Internet:** contrastar con el cliente oficial de M-Lab en <https://speed.measurementlab.net/>, alternando pruebas en las mismas condiciones (de preferencia por cable), y anotar la dispersión.

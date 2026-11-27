@@ -1,8 +1,8 @@
 # Manual de usuario de V-RAPTOR
 
-Versión 1.0.0 · Windows 10 y 11
+Versión 1.0.0 · Windows 10 y 11. Linux desde 1.1.0 (en desarrollo): las diferencias se indican con **En Linux**.
 
-V-RAPTOR mide y diagnostica redes e Internet. Cada dato indica su origen, para no confundir lo que informa Windows con lo que se midió:
+V-RAPTOR mide y diagnostica redes e Internet. Cada dato indica su origen, para no confundir lo que informa el sistema operativo con lo que se midió:
 
 | Etiqueta | Significado |
 | --- | --- |
@@ -12,7 +12,7 @@ V-RAPTOR mide y diagnostica redes e Internet. Cada dato indica su origen, para n
 
 ## 1. Primeros pasos
 
-1. Instale V-RAPTOR (ver [instalacion.md](instalacion.md)) y ábralo desde el menú Inicio.
+1. Instale V-RAPTOR (ver [instalacion.md](instalacion.md)) y ábralo desde el menú Inicio (en Linux, desde el menú de aplicaciones o con el comando `v-raptor`).
 2. En **Configuración**, elija el tema y, si la conoce, declare la **velocidad contratada** de bajada y subida. Así el Panel muestra qué porcentaje de lo contratado obtiene en cada prueba.
 3. Consulte el **Panel** para ver el estado de la conexión.
 
@@ -20,7 +20,7 @@ Toda la aplicación se puede usar con teclado: `Tab` para avanzar, `Mayús+Tab` 
 
 ## 2. Panel
 
-- **Estado general:** combina lo que informa Windows con una comprobación de V-RAPTOR (resolución DNS y conexión al puerto 443 de Cloudflare y Google).
+- **Estado general:** combina lo que informa el sistema (Windows; en Linux, NetworkManager) con una comprobación de V-RAPTOR (resolución DNS y conexión al puerto 443 de Cloudflare y Google).
 - **Conexión:** interfaz activa, tipo (Wi-Fi o Ethernet), velocidad de enlace, IP, gateway y DNS.
 - **Rendimiento:** la última prueba de Internet y la velocidad contratada.
 - **Actualizar:** vuelve a consultar.
@@ -50,6 +50,8 @@ Mide el **throughput real entre este equipo y otro de la red local** con iperf3.
 
 **Preparación (una vez):** V-RAPTOR no incluye iperf3. Consiga un build de iperf3 3.x para Windows de una fuente de confianza (ESnet, su autor, no publica binarios para Windows) y pulse **Seleccionar iperf3.exe…**. V-RAPTOR verifica que sea iperf3 antes de usarlo.
 
+**En Linux:** instale el paquete (`sudo apt install iperf3`); V-RAPTOR usa `/usr/bin/iperf3` sin más pasos y lo muestra como "paquete del sistema". Con **Seleccionar iperf3…** puede usar otro ejecutable; **Quitar** vuelve al del sistema. iperf3 3.16 (el de Ubuntu 24.04) entrega el resultado al final, sin progreso en vivo.
+
 **En el otro equipo:** ejecute iperf3 en modo servidor (`iperf3 -s`) o use V-RAPTOR en modo **Servidor**.
 
 **Modo Cliente**
@@ -61,7 +63,7 @@ Mide el **throughput real entre este equipo y otro de la red local** con iperf3.
 3. Elija el sentido: *Este equipo envía* o *Este equipo recibe (-R)*.
 4. Pulse **Iniciar**.
 
-**Modo Servidor:** pulse **Iniciar** y, en el otro equipo, apunte iperf3 a una de las direcciones que muestra la pantalla. La primera vez, Windows puede pedir permiso en el Firewall: hay que permitirlo. El servidor atiende una sola prueba y se cierra; también se cierra a los 10 minutos si nadie se conecta.
+**Modo Servidor:** pulse **Iniciar** y, en el otro equipo, apunte iperf3 a una de las direcciones que muestra la pantalla. La primera vez, Windows puede pedir permiso en el Firewall: hay que permitirlo. En Linux, si hay un firewall activo (por ejemplo ufw), permita el puerto elegido por TCP y UDP; V-RAPTOR no modifica el firewall. El servidor atiende una sola prueba y se cierra; también se cierra a los 10 minutos si nadie se conecta.
 
 **Resultado:** throughput recibido, enviado, retransmisiones (TCP) o jitter y pérdida (UDP), y velocidad de enlace del adaptador de este equipo en esa subred, con una interpretación orientativa.
 
@@ -78,9 +80,13 @@ Mide el **throughput real entre este equipo y otro de la red local** con iperf3.
 
 Cada prueba trabaja sobre un solo destino y se puede cancelar. Los resultados se guardan en el historial.
 
+**En Linux:** ping y traceroute usan las herramientas del sistema, con tiempos en fracciones de milisegundo. La espera por eco o sonda se redondea a segundos enteros. En un salto de traceroute, cada sonda puede responder desde un equipo distinto: se muestran todos.
+
 ## 6. Adaptadores
 
-Muestra todos los adaptadores de red que informa Windows: IPv4 e IPv6, MAC, gateway, DNS, DHCP, velocidad de enlace y, en Wi-Fi, red, señal, estándar y banda. Si Windows no entrega los datos Wi-Fi (en Windows 11 puede requerir los servicios de ubicación), la vista lo indica.
+Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, gateway, DNS, DHCP, velocidad de enlace y, en Wi-Fi, red, señal, estándar y banda. Si Windows no entrega los datos Wi-Fi (en Windows 11 puede requerir los servicios de ubicación), la vista lo indica.
+
+**En Linux:** los datos vienen de `ip`, `/sys`, `resolvectl` y NetworkManager (`nmcli`). Se agrega el canal Wi-Fi; no se muestran la señal en dBm, el estándar 802.11 ni la categoría de red, que Linux no informa sin herramientas adicionales. Sin NetworkManager no hay datos Wi-Fi, nombre de red ni conectividad según el sistema, y la vista lo indica.
 
 ## 7. Historial
 
@@ -106,10 +112,12 @@ Muestra todos los adaptadores de red que informa Windows: IPv4 e IPv6, MAC, gate
 | --- | --- |
 | Windows muestra "Windows protegió su PC" al instalar | La versión no está firmada digitalmente. Elija *Más información → Ejecutar de todas formas*, solo si descargó el instalador de una fuente oficial. |
 | La prueba de Internet dice que M-Lab no está disponible | Reintente en unos minutos. Si persiste, ejecute el **diagnóstico guiado**. |
-| No aparecen los datos Wi-Fi | Active los servicios de ubicación de Windows (Configuración → Privacidad y seguridad → Ubicación). |
+| No aparecen los datos Wi-Fi | Windows: active los servicios de ubicación (Configuración → Privacidad y seguridad → Ubicación). Linux: verifique que NetworkManager esté instalado y en ejecución (`nmcli general status`). |
 | La prueba LAN dice "No hay un servidor iperf3 escuchando" | Inicie el servidor en el otro equipo y verifique la IP y el puerto (5201 por defecto). |
-| El otro equipo no se conecta al servidor de V-RAPTOR | Permita iperf3 en el Firewall de Windows de este equipo. |
-| Algo no funciona como se espera | Envíe a soporte el archivo `%APPDATA%\V-RAPTOR\logs\v-raptor.log`. Contiene solo información técnica. |
+| El otro equipo no se conecta al servidor de V-RAPTOR | Permita iperf3 en el Firewall de Windows de este equipo. En Linux, permita el puerto en el firewall (por ejemplo `sudo ufw allow 5201`). |
+| Linux: "El puerto 5201 ya está en uso" | Probablemente está activo el servicio iperf3 del sistema (`systemctl status iperf3`). Elija otro puerto o detenga ese servicio. |
+| Linux: "ping/traceroute no está instalado" | Instale el paquete indicado en el mensaje (`sudo apt install iputils-ping traceroute`). |
+| Algo no funciona como se espera | Envíe a soporte el archivo `%APPDATA%\V-RAPTOR\logs\v-raptor.log` (en Linux, `~/.config/V-RAPTOR/logs/v-raptor.log`). Contiene solo información técnica. |
 
 ## 10. Privacidad
 

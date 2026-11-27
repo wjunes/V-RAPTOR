@@ -1,7 +1,7 @@
 /**
  * Canales de la medición LAN (iperf3).
  *  lan:getState      iperf3 configurado, prueba en curso, últimos resultados
- *  lan:chooseIperf   abre el diálogo nativo para elegir iperf3.exe (la interfaz no envía rutas)
+ *  lan:chooseIperf   abre el diálogo nativo para elegir iperf3 (la interfaz no envía rutas)
  *  lan:clearIperf    olvida la ruta configurada
  *  lan:startClient   { host, port, protocol, direction, durationS, streams, udpMbps } → { jobId }
  *  lan:startServer   { port } → { jobId }

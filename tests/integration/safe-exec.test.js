@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createSafeExec, windowsSystemTools } from '../../src/platform/safe-exec.js';
+import { createSafeExec, windowsSystemTools, linuxSystemTools, LINUX_TOOL_CANDIDATES } from '../../src/platform/safe-exec.js';
 
 const exec = createSafeExec({ tools: { node: process.execPath } });
 
@@ -62,7 +62,8 @@ test('exige rutas absolutas en la allowlist', () => {
 test('timeout termina el proceso', async () => {
   let pid;
   const p = exec.run('node', ['-e', 'console.log(process.pid); setInterval(() => {}, 1000)'], {
-    timeoutMs: 1500,
+    // Margen amplio: con las demás pruebas en paralelo, Node puede tardar más de 1 s en arrancar.
+    timeoutMs: 4000,
     onStdout: (s) => (pid ??= Number.parseInt(s, 10)),
   });
   await assert.rejects(p, (e) => e.code === 'E_TIMEOUT');
@@ -129,4 +130,28 @@ test('las herramientas de Windows se resuelven en System32', { skip: process.pla
   const tools = windowsSystemTools('C:\\Windows');
   assert.equal(tools.ping, 'C:\\Windows\\System32\\PING.EXE');
   assert.equal(tools.powershell, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+});
+
+test('Linux: se usa el primer candidato existente, con LC_ALL=C, y se omiten las herramientas ausentes', () => {
+  const present = new Set(['/usr/bin/ip', '/bin/ping', '/usr/bin/nmcli']);
+  const tools = linuxSystemTools({ exists: (p) => present.has(p) });
+  assert.deepEqual(Object.keys(tools).sort(), ['ip', 'nmcli', 'ping']);
+  assert.equal(tools.ip.path, '/usr/bin/ip');
+  assert.equal(tools.ping.path, '/bin/ping');
+  for (const t of Object.values(tools)) assert.deepEqual(t.env, { LC_ALL: 'C' });
+  for (const list of Object.values(LINUX_TOOL_CANDIDATES)) for (const c of list) assert.ok(c.startsWith('/'), c);
+});
+
+test('el entorno de la herramienta llega al proceso sin perder el resto', async () => {
+  const withEnv = createSafeExec({ tools: { node: { path: process.execPath, env: { LC_ALL: 'C' } } } });
+  const r = await withEnv.run('node', ['-e', 'process.stdout.write(process.env.LC_ALL + " " + Boolean(process.env.PATH))'], { timeoutMs: 10000 });
+  assert.equal(r.stdout, 'C true');
+});
+
+test('Linux real: ip se ejecuta desde la allowlist y devuelve JSON con loopback', { skip: process.platform !== 'linux' }, async () => {
+  const tools = linuxSystemTools();
+  assert.ok(tools.ip, 'falta ip (paquete iproute2)');
+  const r = await createSafeExec({ tools }).run('ip', ['-j', 'link', 'show'], { timeoutMs: 10000 });
+  assert.equal(r.exitCode, 0, r.stderr);
+  assert.ok(JSON.parse(r.stdout).some((l) => l.ifname === 'lo'));
 });

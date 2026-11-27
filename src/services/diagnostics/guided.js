@@ -5,9 +5,13 @@
  *   2. Gateway: responde a ping (si no responde, puede estar filtrando ICMP: advertencia).
  *   3. DNS: el resolvedor del sistema resuelve un nombre conocido.
  *   4. Internet (TCP): conexión al puerto 443 de destinos por IP literal.
- *   5. Web (HTTP): la página de prueba de conectividad de Windows devuelve el contenido
+ *   5. Web (HTTP): la página de prueba de conectividad de Windows (NCSI, también desde Linux) devuelve el contenido
  *      esperado; si no, hay un portal cautivo o un proxy que modifica el tráfico.
  */
+import { osTexts } from '../../renderer/js/lib/platform.js';
+
+const OS = osTexts(process.platform);
+
 export const NCSI_URL = 'http://www.msftconnecttest.com/connecttest.txt';
 
 /** Milisegundos con coma decimal, como el resto de la interfaz. */
@@ -47,7 +51,7 @@ export async function runGuided({ getSnapshot, ping, checkConnectivity, httpGet,
     const snap = await getSnapshot();
     primary = snap.adapters.find((a) => a.index === snap.primaryIndex) ?? null;
   } catch {
-    push('adapter', 'fail', 'No se pudo consultar la información de red de Windows.');
+    push('adapter', 'fail', `No se pudo consultar la información de red ${OS.ofName}.`);
     return conclude(steps);
   }
   const ipv4 = primary?.ipv4.find((a) => a.state === 'preferred') ?? primary?.ipv4[0];

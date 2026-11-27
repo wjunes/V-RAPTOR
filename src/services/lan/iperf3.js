@@ -6,6 +6,10 @@
  *   'upload'   → este equipo envía (cliente normal de iperf3)
  *   'download' → este equipo recibe (cliente con -R, sentido inverso)
  */
+import { osTexts } from '../../renderer/js/lib/platform.js';
+
+const OS = osTexts(process.platform);
+
 
 /** "iperf 3.17.1 (cJSON 1.7.15)" → { major: 3, minor: 17, patch: 1, text } | null */
 export function parseVersion(output) {
@@ -143,8 +147,12 @@ export function mapIperfError(raw, { host, port } = {}) {
     return { code: 'E_TCP_UNREACHABLE', message: `No se pudo llegar a ${target}. Verifique la dirección y que el firewall del otro equipo permita iperf3.` };
   }
   if (/server is busy/i.test(text)) return { code: 'E_BUSY', message: 'El servidor iperf3 del otro equipo está atendiendo otra prueba. Intente de nuevo en unos segundos.' };
-  if (/address already in use|unable to start listener|bind/i.test(text)) return { code: 'E_BUSY', message: `El puerto ${port ?? ''} ya está en uso en este equipo. Elija otro puerto.`.replace('  ', ' ') };
-  if (/permission denied|access is denied/i.test(text)) return { code: 'E_PERMISSION', message: 'Windows no permitió la operación (permisos o firewall).' };
+  if (/address already in use|unable to start listener|bind/i.test(text)) {
+    // En Linux, el paquete iperf3 puede dejar activo su propio servicio en el puerto 5201.
+    const hint = OS.isWindows ? '' : ' Si es el 5201, puede estar ocupado por el servicio iperf3 del sistema (systemctl status iperf3).';
+    return { code: 'E_BUSY', message: `El puerto ${port ?? ''} ya está en uso en este equipo. Elija otro puerto.${hint}`.replace('  ', ' ') };
+  }
+  if (/permission denied|access is denied/i.test(text)) return { code: 'E_PERMISSION', message: `${OS.Name} no permitió la operación (permisos o firewall).` };
   return { code: 'E_PROCESS_FAILED', message: `iperf3 informó un error: ${text.slice(0, 200)}` };
 }
 

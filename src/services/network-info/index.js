@@ -1,14 +1,16 @@
 /**
- * Servicio de información de red (Windows).
+ * Servicio de información de red.
  *
- * Ejecuta el script fijo network-info.ps1 con Windows PowerShell vía safe-exec
+ * Windows: ejecuta el script fijo network-info.ps1 con Windows PowerShell vía safe-exec
  * (-EncodedCommand: sin archivo temporal y sin depender de la política de ejecución)
  * y normaliza el resultado con parse.js.
+ * Linux: ip, /sys, resolvectl y nmcli (linux.js), con el mismo snapshot normalizado.
  * Si se piden varios snapshots a la vez, comparten la misma ejecución.
  */
 import { readFileSync } from 'node:fs';
 import { ErrorCode, VRaptorError } from '../../core/errors.js';
 import { buildSnapshot } from './parse.js';
+import { buildLinuxSnapshot, collectLinuxRaw } from './linux.js';
 
 const SCRIPT_URL = new URL('../../platform/win32/network-info.ps1', import.meta.url);
 const TIMEOUT_MS = 20000;
@@ -38,18 +40,29 @@ export function readPowerShellError(stderr) {
 
 /**
  * @param {object} deps
- * @param {{ run: Function }} deps.exec  instancia de safe-exec con la herramienta 'powershell'
+ * @param {{ run: Function, hasTool?: Function }} deps.exec  safe-exec con 'powershell' (Windows) o 'ip', 'nmcli', 'resolvectl' (Linux)
  * @param {string} [deps.platform]
  * @param {() => Date} [deps.now]
+ * @param {object} [deps.linuxDeps]  lectura de /sys y /etc/resolv.conf inyectables (pruebas)
  */
-export function createNetworkInfoService({ exec, platform = process.platform, now = () => new Date() }) {
+export function createNetworkInfoService({ exec, platform = process.platform, now = () => new Date(), linuxDeps = {} }) {
   const encoded = platform === 'win32' ? encodeScript(readFileSync(SCRIPT_URL, 'utf8')) : null;
   let inFlight = null;
 
+  async function collectLinux() {
+    const raw = await collectLinuxRaw({ exec, ...linuxDeps });
+    try {
+      return buildLinuxSnapshot(raw, { collectedAt: now().toISOString() });
+    } catch (err) {
+      throw new VRaptorError(ErrorCode.PROCESS_FAILED, { message: 'La respuesta del sistema no tiene el formato esperado.', detail: err.message, cause: err });
+    }
+  }
+
   async function collect() {
+    if (platform === 'linux') return collectLinux();
     if (platform !== 'win32') {
       throw new VRaptorError(ErrorCode.PROCESS_FAILED, {
-        message: 'La información de red solo está implementada para Windows en esta versión.',
+        message: 'La información de red solo está implementada para Windows y Linux en esta versión.',
         detail: `plataforma: ${platform}`,
       });
     }

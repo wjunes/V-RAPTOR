@@ -49,7 +49,7 @@ Hay 25 canales, todos con validador de esquema cerrado. No se aceptan propiedade
 
 **Decisiones de diseño relevantes:**
 
-- **Rutas de archivo:** la interfaz nunca envía rutas. iperf3 y la exportación usan los diálogos nativos de Windows, abiertos desde el proceso principal.
+- **Rutas de archivo:** la interfaz nunca envía rutas. iperf3 y la exportación usan los diálogos nativos del sistema, abiertos desde el proceso principal.
 - **Procesos externos:** solo los de una lista de herramientas por ruta absoluta, sin shell, con timeout, límite de salida y terminación del árbol de procesos. iperf3, elegido por el usuario, se verifica con `--version` antes de usarlo.
 - **SQL:** los nombres de tabla salen de una lista fija y todos los valores van como parámetros.
 - **Destinos de red:**
@@ -62,7 +62,7 @@ Hay 25 canales, todos con validador de esquema cerrado. No se aceptan propiedade
 | Ámbito | Resultado de `npm audit` | Tratamiento |
 | --- | --- | --- |
 | Producción (`ws`) | 0 vulnerabilidades | — |
-| Desarrollo (herramientas de empaquetado) | 9 de severidad moderada, todas por `minimatch` 7–11 (GHSA-g3hv-75wg-m249, denegación de servicio con patrones maliciosos) dentro de `electron-builder` | **Riesgo aceptado.** No se distribuye con la app y solo procesa los patrones de nuestra propia configuración. `npm audit fix --force` rompería `electron-builder`. Se revisará al actualizarlo. |
+| Desarrollo (herramientas de empaquetado) | 6 de severidad moderada (2026-11-27; 9 en la fase 9), todas por `minimatch` 7–11 (GHSA-g3hv-75wg-m249, denegación de servicio con patrones maliciosos) dentro de `electron-builder` | **Riesgo aceptado.** No se distribuye con la app y solo procesa los patrones de nuestra propia configuración. `npm audit fix --force` rompería `electron-builder`. Se revisará al actualizarlo. |
 
 ## 3. Endurecimiento del ejecutable (fuses)
 
@@ -94,6 +94,24 @@ Se aplican al empaquetar (`electronFuses` en `package.json`) y la prueba `npm ru
 | --- | --- | --- |
 | Ejecutable sin firma digital: Windows SmartScreen advierte al usuario | — | Fase 10: certificado de firma de código |
 | El usuario elige un `iperf3.exe` malicioso | Diálogo nativo; verificación de `--version`; sin shell; argumentos construidos por V-RAPTOR | Opcional: verificar el hash de builds conocidos |
-| Procesos hijos (ping, tracert, iperf3, PowerShell) huérfanos si V-RAPTOR muere de forma abrupta | Terminación del árbol al cancelar, por timeout y al cerrar la app | Job Objects de Windows (requiere código nativo), si hiciera falta |
+| Procesos hijos (ping, tracert/traceroute, iperf3, PowerShell, ip, nmcli) huérfanos si V-RAPTOR muere de forma abrupta | Terminación del árbol al cancelar, por timeout y al cerrar la app (en Linux, del grupo de procesos) | Job Objects de Windows o `PR_SET_PDEATHSIG` en Linux (requieren código nativo), si hiciera falta |
+| Paquete `.deb` sin firma ni repositorio apt | Uso personal; se publica el SHA-256 | Firmar y publicar en un repositorio si se distribuye |
 | Configuración, base de datos y registro sin cifrar | No contienen credenciales ni datos de terceros | — |
 | Servicio externo M-Lab | Consentimiento; límite diario; solo URL `wss://*.measurement-lab.org` | Política de privacidad publicada (requisito de M-Lab) |
+
+## 6. Linux (Fase 11)
+
+Revisión de la adaptación a Linux · 2026-11-27 · Ubuntu 24.04.5 · Electron 45.5.0.
+
+| Aspecto | Resultado | Verificación |
+| --- | --- | --- |
+| Lista de verificación de Electron (§1) | Sin cambios: el código de la ventana, la sesión, el protocolo, la CSP y el IPC es el mismo en ambas plataformas | Autoverificación de Electron en Linux en verde |
+| Sandbox de Chromium en desarrollo | Activo sin `--no-sandbox`: el renderer corre con seccomp en modo filtro y en su propio espacio de nombres de usuario | Inspección de `/proc/<pid>/status` y `/proc/<pid>/ns/user` |
+| Sandbox en la app instalada con el `.deb` | Activo. `chrome-sandbox` queda en 0755 (sandbox por espacios de nombres, sin setuid); si el kernel no los permite, el script de instalación lo deja en 4755 (sandbox setuid). En Ubuntu 24.04 se instala `/etc/apparmor.d/v-raptor`, cuya **única regla es `userns`**: autoriza al ejecutable de `/opt/V-RAPTOR` a crear los espacios de nombres que usa el sandbox, como el perfil de Chrome. No relaja nada más. | Prueba L4 (renderer con `Seccomp: 2`, perfil aplicado al proceso) y `npm run test:package` (contenido del perfil y del script de instalación) |
+| Fuses | Los mismos que en Windows, aplicados al ejecutable `v-raptor` | `npm run test:package`: en la app desempaquetada y en el ejecutable del `.deb`; `ELECTRON_RUN_AS_NODE` no ejecuta código |
+| Procesos externos | Allowlist por rutas absolutas fijas (`linuxSystemTools()`), sin `PATH` ni shell, con `LC_ALL=C`. Ninguna herramienta requiere `sudo` ni capacidades: ping usa sockets ICMP sin privilegios y traceroute, UDP. Si una herramienta falta o no tiene permisos, se informa y no se pide elevar privilegios. | Pruebas unitarias e integración con las herramientas reales |
+| Ruta de iperf3 | En disco solo se acepta una ruta absoluta POSIX sin `.` ni `..` (`iperfPathPattern`); siempre viene del diálogo nativo y se verifica con `--version` | Prueba unitaria |
+| Protocolo `app://` | Ahora se rechaza `\` en la ruta en todas las plataformas. En Linux no permitía salir de la carpeta (es un carácter de nombre), pero la regla ya no depende de la plataforma. | Prueba unitaria |
+| Lectura de `/sys` y `/etc/resolv.conf` | Solo lectura, con Node, de rutas fijas construidas con el nombre de interfaz que informa `ip` | Revisión de código |
+| Permisos de los archivos del `.deb` | Todo pertenece a root; ningún archivo es escribible por cualquier usuario ni llega con setuid desde el paquete | `npm run test:package` |
+| Redes Wi-Fi vecinas | No se fuerza un escaneo (`--rescan no`) y solo se usa el punto de acceso en uso | Prueba unitaria |

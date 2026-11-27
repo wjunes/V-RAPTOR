@@ -41,17 +41,34 @@ Incluidas en Windows 10/11. Se ejecutan solo mediante `safe-exec`, por ruta abso
 | `WindowsPowerShell\v1.0\powershell.exe` (5.1) | Script de solo lectura de información de red (CIM) | Fase 4 |
 | `netsh.exe` (invocado dentro del script) | `wlan show interfaces` para datos Wi-Fi | Fase 4 |
 
+### Linux (Fase 11)
+
+Se ejecutan solo mediante `safe-exec`, por la primera de una lista de rutas absolutas fijas que exista (sin `PATH`), con `LC_ALL=C`. Ninguna requiere privilegios.
+
+| Herramienta | Rutas candidatas | Paquete Debian/Ubuntu | Uso | En el `.deb` |
+| --- | --- | --- | --- | --- |
+| `ip` | `/usr/sbin/ip`, `/usr/bin/ip`, `/sbin/ip` | `iproute2` | Adaptadores, direcciones y rutas (`-j`, JSON) | `Depends` |
+| `ping` | `/usr/bin/ping`, `/bin/ping` | `iputils-ping` | Ping (sockets ICMP sin privilegios) | `Depends` |
+| `traceroute` | `/usr/bin/traceroute`, `/usr/sbin/traceroute` | `traceroute` | Traceroute (sondas UDP) | `Depends` |
+| `nmcli` | `/usr/bin/nmcli` | `network-manager` | Wi-Fi, descripción, nombre de red, velocidad Wi-Fi, conectividad | `Suggests` (opcional) |
+| `resolvectl` | `/usr/bin/resolvectl` | `systemd-resolved` | DNS por interfaz | — (opcional; sin él se usa NetworkManager o `/etc/resolv.conf`) |
+
+Además se leen con Node, sin procesos: `/sys/class/net/<if>/{wireless,uevent,speed}` y `/etc/resolv.conf`.
+
 ## Herramientas provistas por el usuario
 
 | Herramienta | Uso | Notas |
 | --- | --- | --- |
 | `iperf3.exe` (3.x, BSD-3) | Medición LAN | No se incluye con V-RAPTOR (D4). Se elige con el diálogo nativo y se verifica con `--version`. ESnet no publica binarios para Windows. |
+| `iperf3` (Linux) | Medición LAN | Paquete `iperf3` de la distribución (`Suggests` del `.deb`): se usa `/usr/bin/iperf3` si el usuario no eligió otro ejecutable. También se verifica con `--version`. |
 
 ## Herramientas de desarrollo (no se distribuyen)
 
 | Herramienta | Uso |
 | --- | --- |
 | Docker + `alpine:3` con el paquete `iperf3` | Generar las salidas reales de iperf3 usadas como fixtures (`tests/fixtures/iperf3/`) |
+| `fpm` y `7zip` (los descarga electron-builder al generar el `.deb`) | Armar el paquete de Linux. No son dependencias del proyecto ni se distribuyen. |
+| `dpkg-deb` | Verificar el `.deb` en `npm run test:package` |
 
 ## Servicios externos
 
@@ -62,5 +79,5 @@ Incluidas en Windows 10/11. Se ejecutan solo mediante `safe-exec`, por ruta abso
 ## Auditoría de dependencias
 
 - **Producción** (`npm audit --omit=dev`): 0 vulnerabilidades.
-- **Desarrollo:** 9 avisos de severidad moderada por `minimatch` dentro de `electron-builder`. Es un riesgo aceptado, porque no se distribuye y solo procesa nuestra propia configuración (detalle en [auditoria-seguridad.md](auditoria-seguridad.md)).
+- **Desarrollo:** 6 avisos de severidad moderada (2026-11-27; eran 9 en la fase 9, por la misma causa) por `minimatch` dentro de `electron-builder`. Es un riesgo aceptado, porque no se distribuye y solo procesa nuestra propia configuración (detalle en [auditoria-seguridad.md](auditoria-seguridad.md)).
 - **Scripts de instalación:** npm 12 no ejecuta los de las dependencias. El script omitido de `electron-winstaller` corresponde a Squirrel, que no se usa.

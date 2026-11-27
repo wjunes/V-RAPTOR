@@ -70,7 +70,7 @@ test('salida que no es JSON o con formato desconocido → E_PROCESS_FAILED', asy
 
 test('otras plataformas: error explícito, sin ejecutar nada', async () => {
   const exec = fakeExec({});
-  const svc = createNetworkInfoService({ exec, platform: 'linux' });
-  await assert.rejects(svc.getSnapshot(), (e) => e.code === 'E_PROCESS_FAILED' && /solo está implementada para Windows/.test(e.message));
+  const svc = createNetworkInfoService({ exec, platform: 'darwin' });
+  await assert.rejects(svc.getSnapshot(), (e) => e.code === 'E_PROCESS_FAILED' && /solo está implementada para Windows y Linux/.test(e.message));
   assert.equal(exec.calls.length, 0);
 });

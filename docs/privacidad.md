@@ -9,19 +9,19 @@
 
 ## 1. Qué es V-RAPTOR
 
-V-RAPTOR es una aplicación de escritorio para Windows que mide y diagnostica redes e Internet. Funciona en su equipo. **No tiene servidores propios, no tiene cuentas de usuario y no envía estadísticas de uso ni telemetría.**
+V-RAPTOR es una aplicación de escritorio para Windows y Linux que mide y diagnostica redes e Internet. Funciona en su equipo. **No tiene servidores propios, no tiene cuentas de usuario y no envía estadísticas de uso ni telemetría.**
 
 ## 2. Datos que se guardan en su equipo
 
 | Dato | Para qué | Dónde |
 | --- | --- | --- |
-| Resultados de pruebas de Internet, LAN y diagnósticos (fecha, valores medidos, servidor, destino indicado, nombre y tipo del adaptador de red usado) | Historial, comparación y exportación | Base de datos local `%APPDATA%\V-RAPTOR\v-raptor.db` |
-| Configuración (tema, velocidad contratada que usted declara, fecha de aceptación de las condiciones de M-Lab, ubicación de iperf3) | Funcionamiento de la app | `%APPDATA%\V-RAPTOR\settings.json` |
-| Registro técnico de errores | Diagnóstico de fallas de la aplicación | `%APPDATA%\V-RAPTOR\logs\` |
+| Resultados de pruebas de Internet, LAN y diagnósticos (fecha, valores medidos, servidor, destino indicado, nombre y tipo del adaptador de red usado) | Historial, comparación y exportación | Base de datos local `%APPDATA%\V-RAPTOR\v-raptor.db` (Linux: `~/.config/V-RAPTOR/v-raptor.db`) |
+| Configuración (tema, velocidad contratada que usted declara, fecha de aceptación de las condiciones de M-Lab, ubicación de iperf3) | Funcionamiento de la app | `%APPDATA%\V-RAPTOR\settings.json` (Linux: `~/.config/V-RAPTOR/settings.json`) |
+| Registro técnico de errores | Diagnóstico de fallas de la aplicación | `%APPDATA%\V-RAPTOR\logs\` (Linux: `~/.config/V-RAPTOR/logs/`) |
 
-**Qué no se guarda:** su dirección IP pública, el nombre de la red Wi-Fi (SSID), el identificador del punto de acceso (BSSID) ni la dirección MAC del equipo. Estos datos se muestran en pantalla cuando Windows los informa, pero no se almacenan.
+**Qué no se guarda:** su dirección IP pública, el nombre de la red Wi-Fi (SSID), el identificador del punto de acceso (BSSID) ni la dirección MAC del equipo. Estos datos se muestran en pantalla cuando el sistema los informa, pero no se almacenan. En Linux, la lista de redes Wi-Fi se consulta sin forzar un escaneo y solo se usa el punto de acceso en uso: las redes vecinas no se procesan ni se guardan.
 
-Usted puede eliminar resultados desde la sección Historial. También puede borrar todos los datos eliminando la carpeta `%APPDATA%\V-RAPTOR`. Desinstalar la aplicación **no** borra esa carpeta, para no perder su historial sin aviso.
+Usted puede eliminar resultados desde la sección Historial. También puede borrar todos los datos eliminando la carpeta `%APPDATA%\V-RAPTOR` (Linux: `~/.config/V-RAPTOR`). Desinstalar la aplicación **no** borra esa carpeta, para no perder su historial sin aviso.
 
 ## 3. Datos que salen de su equipo
 

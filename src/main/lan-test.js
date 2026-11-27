@@ -1,8 +1,9 @@
 /**
  * Servicio de pruebas LAN con iperf3.
  *
- * - iperf3 lo provee el usuario (decisión D4). Se elige con el diálogo nativo de Windows;
- *   la interfaz nunca envía rutas. Antes de usarlo se verifica que `--version` diga iperf 3.x.
+ * - iperf3 lo provee el usuario (decisión D4). Se elige con el diálogo nativo del sistema;
+ *   la interfaz nunca envía rutas. En Linux, si no se eligió ninguno, se usa el del paquete
+ *   de la distribución (/usr/bin/iperf3). Antes de usarlo se verifica que `--version` diga iperf 3.x.
  * - Solo destinos de red local: IP privada, de enlace local o loopback, o un nombre que resuelva
  *   únicamente a esas direcciones. Se ejecuta contra la IP resuelta, no contra el nombre.
  * - Cliente (TCP/UDP, normal o inverso) y servidor de una sola prueba (-s -1).
@@ -17,6 +18,7 @@ import { ErrorCode, VRaptorError, serializeError } from '../core/errors.js';
 import { classifyIp, isValidHostname } from '../core/net-address.js';
 import { buildClientArgs, buildServerArgs, capabilities, createStreamCollector, interpretLan, mapIperfError, parseResult, parseVersion } from '../services/lan/iperf3.js';
 import { toLanRow } from '../persistence/lan-tests.js';
+import { osTexts } from '../renderer/js/lib/platform.js';
 
 const SERVER_MAX_WAIT_MS = 10 * 60 * 1000;
 
@@ -60,8 +62,9 @@ export function interfaceFor(snapshot, targetIp) {
   return primary ? { ...pick(primary), bySubnet: false } : null;
 }
 
-export function createLanService({ exec, jobs, settings, repo, networkInfo, broadcast, chooseExecutable, iperfSpecOverride = null, lookup, now = () => new Date() }) {
-  let iperf = null; // { path, version, jsonStream }
+export function createLanService({ exec, jobs, settings, repo, networkInfo, broadcast, chooseExecutable, iperfSpecOverride = null, systemIperfPath = null, lookup, now = () => new Date(), platform = process.platform }) {
+  const OS = osTexts(platform);
+  let iperf = null; // { path, version, jsonStream, source: 'user' | 'system' }
   let iperfError = null;
   let verifiedFor = undefined;
   let running = null; // { jobId, role }
@@ -73,7 +76,12 @@ export function createLanService({ exec, jobs, settings, repo, networkInfo, broa
       out = await exec.run('iperf3', ['--version'], { timeoutMs: 8000 });
     } catch (err) {
       exec.setTool('iperf3', null);
-      throw new VRaptorError(ErrorCode.PROCESS_FAILED, { message: 'No se pudo ejecutar el archivo elegido. Si es un build de iperf3 para Windows, verifique que sus DLL (p. ej. cygwin1.dll) estén en la misma carpeta.', detail: err?.detail ?? err?.message });
+      throw new VRaptorError(ErrorCode.PROCESS_FAILED, {
+        message: OS.isWindows
+          ? 'No se pudo ejecutar el archivo elegido. Si es un build de iperf3 para Windows, verifique que sus DLL (p. ej. cygwin1.dll) estén en la misma carpeta.'
+          : 'No se pudo ejecutar el archivo elegido. Verifique que sea un ejecutable y tenga permiso de ejecución.',
+        detail: err?.detail ?? err?.message,
+      });
     }
     const v = parseVersion(`${out.stdout}\n${out.stderr}`);
     if (!v || !capabilities(v).supported) {
@@ -84,7 +92,9 @@ export function createLanService({ exec, jobs, settings, repo, networkInfo, broa
   }
 
   async function ensureVerified() {
-    const target = iperfSpecOverride ?? settings.get().iperf3Path ?? null;
+    const chosen = settings.get().iperf3Path ?? null;
+    const target = iperfSpecOverride ?? chosen ?? systemIperfPath;
+    const source = iperfSpecOverride || chosen ? 'user' : 'system';
     const key = JSON.stringify(target);
     if (verifiedFor === key) return;
     verifiedFor = key;
@@ -95,7 +105,7 @@ export function createLanService({ exec, jobs, settings, repo, networkInfo, broa
       return;
     }
     try {
-      iperf = await verify(target);
+      iperf = { ...(await verify(target)), source };
     } catch (err) {
       iperfError = serializeError(err);
     }
@@ -112,7 +122,7 @@ export function createLanService({ exec, jobs, settings, repo, networkInfo, broa
     const info = await verify(file); // lanza si no es iperf3; la configuración anterior no cambia
     settings.update({ iperf3Path: file });
     verifiedFor = JSON.stringify(file);
-    iperf = info;
+    iperf = { ...info, source: 'user' };
     iperfError = null;
     return getState();
   }
@@ -124,7 +134,7 @@ export function createLanService({ exec, jobs, settings, repo, networkInfo, broa
 
   async function requireIperf() {
     await ensureVerified();
-    if (!iperf) throw new VRaptorError(ErrorCode.PROCESS_FAILED, { message: 'Primero indique dónde está iperf3.exe en este equipo.' });
+    if (!iperf) throw new VRaptorError(ErrorCode.PROCESS_FAILED, { message: OS.isWindows ? 'Primero indique dónde está iperf3.exe en este equipo.' : 'iperf3 no está instalado. Instale el paquete «iperf3» (por ejemplo: sudo apt install iperf3) o indique dónde está.' });
     return iperf;
   }
 

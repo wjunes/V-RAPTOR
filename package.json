@@ -6,6 +6,7 @@
   "private": true,
   "type": "module",
   "main": "src/main/main.js",
+  "desktopName": "v-raptor.desktop",
   "engines": {
     "node": ">=22.5"
   },
@@ -19,6 +20,8 @@
     "package:dir": "node scripts/notices.js && electron-builder --win --x64 --dir",
     "notices": "node scripts/notices.js",
     "dist": "node scripts/notices.js && electron-builder --win --x64",
+    "package:linux": "node scripts/notices.js && electron-builder --linux --x64 --dir",
+    "dist:linux": "node scripts/notices.js && electron-builder --linux deb --x64",
     "test:installer": "node --test tests/packaging/installer.test.js"
   },
   "devDependencies": {
@@ -58,6 +61,55 @@
         }
       ],
       "artifactName": "V-RAPTOR-Setup-${version}.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "src/img/V-RAPTOR.png",
+      "executableName": "v-raptor",
+      "category": "Network",
+      "maintainer": "Algoritmos-uy <wjp@algoritmos.uy>",
+      "synopsis": "Medición y diagnóstico de redes e Internet",
+      "description": "Mide la velocidad de Internet (M-Lab, NDT7) y de la red local (iperf3), muestra la información de los adaptadores y diagnostica la conectividad.",
+      "desktop": {
+        "entry": {
+          "Name": "V-RAPTOR",
+          "Categories": "Network;"
+        }
+      },
+      "artifactName": "${name}_${version}_${arch}.${ext}",
+      "syncDesktopName": true
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "iproute2",
+        "iputils-ping",
+        "traceroute"
+      ],
+      "recommends": [],
+      "fpm": [
+        "--deb-suggests",
+        "iperf3",
+        "--deb-suggests",
+        "network-manager"
+      ],
+      "packageCategory": "net",
+      "priority": "optional"
     },
     "electronFuses": {
       "runAsNode": false,

@@ -9,6 +9,7 @@ import { metricCard, toneBadge } from '../components/metric-card.js';
 import { createThroughputChart } from '../components/throughput-chart.js';
 import { formatDateTime, formatMbps, formatMs } from '../lib/format.js';
 import { CONNECTION_TYPE, LAN_DIRECTION, LAN_ROLE, TEST_STATUS, labelOf, toneOf } from '../lib/labels.js';
+import { os } from '../lib/platform.js';
 
 const pct = (v) => new Intl.NumberFormat('es', { maximumFractionDigits: 2 }).format(v);
 
@@ -45,7 +46,8 @@ function readInt(f, min, max, label) {
 
 function iperfPanel(state, refresh) {
   const status = el('div', { role: 'status' });
-  const choose = el('button', { type: 'button', class: 'btn', text: state.iperf ? 'Cambiar iperf3.exe…' : 'Seleccionar iperf3.exe…' });
+  const exeName = os().isWindows ? 'iperf3.exe' : 'iperf3';
+  const choose = el('button', { type: 'button', class: 'btn', text: state.iperf ? `Cambiar ${exeName}…` : `Seleccionar ${exeName}…` });
   choose.addEventListener('click', async () => {
     choose.disabled = true;
     status.replaceChildren();
@@ -58,7 +60,8 @@ function iperfPanel(state, refresh) {
       choose.disabled = false;
     }
   });
-  const clear = state.iperf || state.iperfError ? el('button', { type: 'button', class: 'btn btn-link', text: 'Quitar', onClick: async () => { await api.lan.clearIperf(); await refresh(); } }) : null;
+  // El iperf3 del sistema (Linux) no se puede quitar: "Quitar" vuelve a él.
+  const clear = (state.iperf && state.iperf.source !== 'system') || state.iperfError ? el('button', { type: 'button', class: 'btn btn-link', text: 'Quitar', onClick: async () => { await api.lan.clearIperf(); await refresh(); } }) : null;
 
   const body = state.iperf
     ? el(
@@ -67,11 +70,15 @@ function iperfPanel(state, refresh) {
         el('dt', { text: 'Versión' }),
         el('dd', { text: state.iperf.version }),
         el('dt', { text: 'Ubicación' }),
-        el('dd', { class: 'mono', text: state.iperf.path }),
+        el('dd', { class: 'mono', text: state.iperf.source === 'system' ? `${state.iperf.path} (paquete del sistema)` : state.iperf.path }),
         el('dt', { text: 'Progreso en vivo' }),
         el('dd', { text: state.iperf.jsonStream ? 'Sí (--json-stream)' : 'No: esta versión entrega el resultado al final (se requiere 3.17 o posterior)' }),
       )
-    : el('p', { text: 'V-RAPTOR no incluye iperf3. Indique dónde está iperf3.exe en este equipo. ESnet, el autor de iperf3, no publica binarios para Windows: use un build de una fuente de confianza.' });
+    : el('p', {
+        text: os().isWindows
+          ? 'V-RAPTOR no incluye iperf3. Indique dónde está iperf3.exe en este equipo. ESnet, el autor de iperf3, no publica binarios para Windows: use un build de una fuente de confianza.'
+          : 'V-RAPTOR no incluye iperf3. Instale el paquete de su distribución (por ejemplo: sudo apt install iperf3) y vuelva a esta sección, o indique dónde está el ejecutable.',
+      });
 
   return el(
     'section',
@@ -197,7 +204,9 @@ export async function render({ signal }) {
     { class: 'stack', hidden: true },
     el('div', { class: 'form-row' }, serverPort.node),
     el('div', {}, el('strong', { text: 'Direcciones de este equipo para indicar en el otro:' }), localAddrs),
-    infoAlert('Firewall de Windows', el('p', { text: 'La primera vez que iperf3 espere conexiones, Windows puede pedir permiso para permitirlo en la red. Sin ese permiso, el otro equipo no podrá conectarse. El servidor atiende una sola prueba y se cierra; también se cierra a los 10 minutos si nadie se conecta.' })),
+    os().isWindows
+      ? infoAlert('Firewall de Windows', el('p', { text: 'La primera vez que iperf3 espere conexiones, Windows puede pedir permiso para permitirlo en la red. Sin ese permiso, el otro equipo no podrá conectarse. El servidor atiende una sola prueba y se cierra; también se cierra a los 10 minutos si nadie se conecta.' }))
+      : infoAlert('Firewall', el('p', { text: 'Si este equipo tiene un firewall activo (por ejemplo ufw), debe permitir conexiones entrantes al puerto elegido, por TCP y UDP; V-RAPTOR no lo modifica. El servidor atiende una sola prueba y se cierra; también se cierra a los 10 minutos si nadie se conecta.' })),
   );
   mode.addEventListener('change', () => {
     const server = chosen(mode) === 'server';

@@ -13,6 +13,7 @@ import { errorState } from '../components/states.js';
 import { metricCard, sourceBadge } from '../components/metric-card.js';
 import { lastMeasurementCard, resultCards } from '../components/internet-result.js';
 import { formatLinkSpeed, formatMbps, formatMs, formatTime } from '../lib/format.js';
+import { os as osText } from '../lib/platform.js';
 import { ADDRESS_ORIGIN, CONNECTION_TYPE, INTERNET_STATUS, OS_CONNECTIVITY, labelOf, primaryAdapter, toneOf } from '../lib/labels.js';
 
 const CONNECTION_LABELS = ['Interfaz activa', 'Tipo de conexión', 'Velocidad de enlace', 'Dirección IP local', 'Gateway', 'Servidores DNS'];
@@ -122,7 +123,7 @@ function bannerContent(snapshot, check) {
 
   const lines = [];
   if (measured) lines.push(`Comprobación de V-RAPTOR: ${measured.summary}`);
-  if (os) lines.push(`Windows informa: ${labelOf(OS_CONNECTIVITY, os)}.`);
+  if (os) lines.push(`${osText().Name} informa: ${labelOf(OS_CONNECTIVITY, os)}.`);
   if (measured) lines.push(`Última comprobación: ${formatTime(measured.checkedAt)}.`);
   return { title, tone, lines };
 }
@@ -218,7 +219,7 @@ export async function render({ signal }) {
       refresh,
     ),
     banner,
-    section('dash-connection', 'Conexión', 'Interfaz activa, según Windows.', el('div', {}, connectionError, connectionGrid)),
+    section('dash-connection', 'Conexión', `Interfaz activa, según ${osText().name}.`, el('div', {}, connectionError, connectionGrid)),
     section('dash-internet', 'Internet', 'Comprobación ligera de V-RAPTOR: resolución DNS y conexión TCP al puerto 443.', internetSlot),
     section(
       'dash-performance',

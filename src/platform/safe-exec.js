@@ -6,13 +6,14 @@
  * - Nunca usa shell: los argumentos se pasan como vector, sin interpretación.
  * - Timeout obligatorio, límite de salida y cancelación mediante AbortSignal.
  * - Al cancelar, por timeout o al cerrar la app, termina el árbol completo de procesos
- *   (en Windows con taskkill /T /F) para no dejar procesos huérfanos.
+ *   (en Windows con taskkill /T /F; en Linux, el grupo de procesos) para no dejar huérfanos.
  *
  * Limitación conocida: si el proceso de V-RAPTOR muere de forma abrupta (p. ej. se mata
  * desde el Administrador de tareas), Windows no termina automáticamente a los hijos.
  * Resolverlo requiere Job Objects (API nativa); se evaluará si aparece en la práctica.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { ErrorCode, VRaptorError } from '../core/errors.js';
 
@@ -30,6 +31,45 @@ export function windowsSystemTools(systemRoot = process.env.SystemRoot || 'C:\\W
     tracert: path.win32.join(sys32, 'TRACERT.EXE'),
     powershell: path.win32.join(sys32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
   };
+}
+
+/**
+ * Candidatos de cada herramienta de Linux, en orden de preferencia (fase 11, §3.1).
+ * Rutas fijas: nunca se busca en PATH.
+ */
+export const LINUX_TOOL_CANDIDATES = Object.freeze({
+  ip: ['/usr/sbin/ip', '/usr/bin/ip', '/sbin/ip'],
+  ping: ['/usr/bin/ping', '/bin/ping'],
+  traceroute: ['/usr/bin/traceroute', '/usr/sbin/traceroute'],
+  nmcli: ['/usr/bin/nmcli'],
+  resolvectl: ['/usr/bin/resolvectl'],
+});
+
+/**
+ * Herramientas del sistema permitidas en Linux: para cada una, el primer candidato que exista.
+ * Las que no están instaladas no se registran (quien las usa informa que faltan).
+ * Se ejecutan con LC_ALL=C para que la salida no dependa del idioma del sistema.
+ * @param {{ exists?: (p: string) => boolean }} [opts]
+ */
+export function linuxSystemTools({ exists = existsSync } = {}) {
+  const tools = {};
+  for (const [name, candidates] of Object.entries(LINUX_TOOL_CANDIDATES)) {
+    const found = candidates.find((c) => exists(c));
+    if (found) tools[name] = { path: found, env: { LC_ALL: 'C' } };
+  }
+  return tools;
+}
+
+/** iperf3 instalado por el paquete de la distribución (fase 11, §3.4); null si no está. */
+export function linuxIperfPath({ exists = existsSync } = {}) {
+  return exists('/usr/bin/iperf3') ? '/usr/bin/iperf3' : null;
+}
+
+/** Herramientas del sistema de la plataforma actual. */
+export function systemTools(platform = process.platform) {
+  if (platform === 'win32') return windowsSystemTools();
+  if (platform === 'linux') return linuxSystemTools();
+  return {};
 }
 
 function killTree(child, platform) {
@@ -64,8 +104,9 @@ function validateArgs(args) {
 
 /**
  * Normaliza la definición de una herramienta.
- * Admite una ruta absoluta o { path, prefixArgs?, env? }. prefixArgs y env existen solo
- * para que las pruebas ejecuten simuladores con Node; la interfaz nunca los define.
+ * Admite una ruta absoluta o { path, prefixArgs?, env? }. prefixArgs existe solo para que
+ * las pruebas ejecuten simuladores con Node. env lo fija el main (p. ej. LC_ALL=C en Linux);
+ * la interfaz nunca define ninguno de los dos.
  */
 function toolSpec(name, spec) {
   const s = typeof spec === "string" ? { path: spec } : spec;

@@ -41,7 +41,7 @@ Una fila por prueba de Internet, sea cual sea su resultado.
 | `min_rtt_ms` | REAL | MinRTT de TCP según el servidor durante la descarga |
 | `download_retrans_pct` | REAL | Retransmisiones TCP durante la descarga (%) |
 | `packet_loss_pct` | REAL | Siempre `NULL` con NDT7 (no se mide) |
-| `interface_name`, `interface_type` | TEXT | Interfaz activa según Windows al momento de la prueba |
+| `interface_name`, `interface_type` | TEXT | Interfaz activa según el sistema al momento de la prueba |
 | `details_json` | TEXT | JSON: muestras de latencia y de throughput (`[ms, Mbps]`), valores de contraste (servidor/cliente), método de cálculo, errores por fase y advertencias |
 
 **El límite diario cuenta las filas de las últimas 24 h con `server_machine` no nulo**, es decir, las pruebas que llegaron a usar un servidor de M-Lab.

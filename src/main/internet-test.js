@@ -90,7 +90,7 @@ export function createInternetTestService({ jobs, fork, workerPath, repo, settin
       'internet',
       async ({ id: jobId, signal }) => {
         const emit = (event) => broadcast('internet:event', { jobId, ...event });
-        // Interfaz por la que sale el tráfico (ruta por defecto según Windows), en paralelo a la prueba.
+        // Interfaz por la que sale el tráfico (ruta por defecto según el sistema), en paralelo a la prueba.
         const ifacePromise = networkInfo
           .getSnapshot()
           .then((s) => s.adapters.find((a) => a.index === s.primaryIndex) ?? null)

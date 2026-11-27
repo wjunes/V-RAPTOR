@@ -184,7 +184,7 @@ async function rendererProbe() {
   r.histAfter = await window.vraptor.history.list({ kind: 'internet', filter: {}, limit: 10, offset: 0 });
   r.histBadKind = await window.vraptor.history.list({ kind: 'sqlite_master', filter: {}, limit: 10, offset: 0 });
 
-  // Información de red real (Windows) y comprobación de conectividad (destino local).
+  // Información de red real (del sistema) y comprobación de conectividad (destino local).
   r.snapshot = await window.vraptor.network.getSnapshot();
   location.hash = '#/adaptadores';
   r.adapterPanels = await waitFor(() => main.dataset.route === 'adaptadores' && main.querySelectorAll('.adapter').length, 20000);
@@ -319,7 +319,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('IPC network:getSnapshot devuelve adaptadores reales', r.snapshot?.ok === true && r.snapshot.data.adapters.length > 0, r.snapshot?.error);
     check('Adaptadores muestra un panel por adaptador', r.adapterPanels === r.snapshot?.data?.adapters?.length && !r.adapterError, r.adapterPanels);
     const primary = r.snapshot?.data?.adapters?.find((a) => a.index === r.snapshot.data.primaryIndex);
-    check('panel muestra la interfaz activa de Windows', primary ? r.dashNetwork?.iface === primary.name : r.dashNetwork?.iface === 'Sin interfaz activa', r.dashNetwork);
+    check('panel muestra la interfaz activa del sistema', primary ? r.dashNetwork?.iface === primary.name : r.dashNetwork?.iface === 'Sin interfaz activa', r.dashNetwork);
     check('panel muestra la comprobación de conectividad', r.dashNetwork?.internet === 'Conectado' && /conectado/.test(r.dashNetwork?.banner ?? ''), r.dashNetwork);
     check('Acerca de muestra el entorno real', r.envRows === 7 && r.envElectron === process.versions.electron, r);
     check('tema oscuro aplicado', r.themeDark);

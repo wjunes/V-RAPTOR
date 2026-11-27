@@ -57,10 +57,20 @@ Mismo snapshot normalizado que en Windows, para que la interfaz, el panel, el di
 
 Los archivos de `/sys` se leen con Node, sin procesos. Los intérpretes son funciones puras, probadas con salidas reales.
 
+Ajustes al implementar (paso 4):
+
+- **Velocidad Wi-Fi:** `CAPABILITIES.SPEED` de `nmcli device show` (tasa que usa la placa en ese momento, igual que Windows). La columna `RATE` de la lista de redes es el máximo que anuncia el punto de acceso y no se usa.
+- **Conectividad según el sistema:** `GENERAL.IP4-CONNECTIVITY` y `GENERAL.IP6-CONNECTIVITY` de cada dispositivo; el estado general es el mejor nivel, como en Windows. No hace falta `nmcli networking connectivity`. Se agrega el nivel "portal cautivo", que Windows no informa.
+- **DNS:** `resolvectl dns` (servidores de la interfaz más los globales, en las interfaces conectadas); sin él, los de NetworkManager por interfaz; sin ninguno de los dos, `/etc/resolv.conf` en la interfaz activa.
+- **Descripción del adaptador:** fabricante y producto según NetworkManager. **Canal Wi-Fi:** se muestra (Windows no lo informaba).
+- **No disponibles en Linux** sin herramientas adicionales: RSSI en dBm, estándar 802.11 en uso, categoría de red y métrica de interfaz de Windows. Se omiten; no se estiman.
+- La lista Wi-Fi se pide con `--rescan no` (no fuerza un escaneo) y solo se conserva el punto de acceso en uso.
+
 ### 3.3 Ping y traceroute
 
-- **Ping:** `ping -n -c <n> -W <s> -4|-6 <ip>`. `-W` va en segundos: el timeout en ms se redondea hacia arriba. Intérprete de las líneas `bytes from <ip>: icmp_seq=N ttl=N time=N ms` y del resumen.
-- **Traceroute:** `traceroute -n -q 3 -w <s> -m <saltos> -4|-6 <ip>`. Intérprete de las líneas `N  <ip>  N ms  N ms  N ms`. A diferencia de tracert, en Linux la IP va antes de las mediciones y cada sonda puede venir de una IP distinta.
+- **Ping:** `ping -n -O -c <n> -W <s> -4|-6 <ip>`. `-W` va en segundos: el timeout en ms se redondea hacia arriba. `-O` (agregado al implementar) hace que ping escriba `no answer yet for icmp_seq=N` por cada eco perdido; sin esa opción, los ecos perdidos no dejan ninguna línea y no se podrían mostrar en vivo. Intérprete de las líneas `bytes from <ip>: icmp_seq=N ttl=N time=N ms`, `no answer yet` y `From <ip> icmp_seq=N <mensaje>`; las estadísticas se calculan aparte, como en Windows. Con código 2 y sin ecos (sin ruta, sin permisos) se informa el error de ping, no "sin respuesta".
+- **Traceroute:** `traceroute -n -q 3 -w <s> -m <saltos> -4|-6 <ip>`. Intérprete de las líneas `N  <ip>  N ms  N ms  N ms`. A diferencia de tracert, en Linux la IP va antes de las mediciones y cada sonda puede venir de una IP distinta: el salto guarda todas (`ips`) y se considera alcanzado el destino si cualquiera de las sondas respondió desde él. Las anotaciones `!H`, `!N`, etc. se informan como salto que no puede llegar al destino.
+- Si falta `ping` o `traceroute`, el diagnóstico indica qué paquete instalar.
 - Siguen igual: V-RAPTOR resuelve el nombre, el comando recibe siempre una IP, hay límites, cancelación y resultados en vivo.
 
 ### 3.4 iperf3
@@ -68,6 +78,9 @@ Los archivos de `/sys` se leen con Node, sin procesos. Los intérpretes son func
 - Se usa `/usr/bin/iperf3` si existe; también se puede elegir otro ejecutable. En ambos casos se verifica con `--version`, como hoy.
 - La validación de `iperf3Path` en la configuración admite rutas absolutas POSIX solo en Linux.
 - El diálogo de selección no filtra por extensión en Linux.
+- Implementado (paso 5): la ruta elegida por el usuario tiene prioridad; "Quitar" vuelve al de `/usr/bin/iperf3`, que la interfaz muestra como "paquete del sistema". Sin ninguno, se indica el paquete a instalar. La ruta en disco debe ser absoluta y sin segmentos `.` ni `..`.
+- Ubuntu 24.04 trae iperf3 3.16, sin `--json-stream` (3.17 o posterior): el resultado se ve al final de la prueba, sin progreso en vivo.
+- Si el puerto 5201 está ocupado, el mensaje sugiere revisar el servicio `iperf3` del sistema, que el paquete puede dejar activo. El aviso de firewall menciona ufw; V-RAPTOR no modifica el firewall.
 
 ### 3.5 Textos
 
@@ -139,6 +152,21 @@ Electron usa `~/.config/V-RAPTOR/`: base de datos, configuración y `logs/`. Los
 6. Empaquetado `.deb` y sus pruebas.
 7. Documentación: instalación, compilación, manual, limitaciones, privacidad y arquitectura.
 8. Validación en Linux real (L1–L5) y publicación de 1.1.0.
+
+### Avance
+
+Equipo de trabajo: Ubuntu 24.04.5 LTS, x64, Node 24.13.0, con Wi-Fi (`wlp2s0`) y sin Ethernet. El sandbox de Chromium funciona en desarrollo sin `--no-sandbox`: el renderer corre con seccomp y en su propio espacio de nombres de usuario, verificado en `/proc`.
+
+| Paso | Estado | Notas |
+| --- | --- | --- |
+| 1 | Hecho (2026-11-27) | Fallas iniciales: faltaba `npm ci`; la prueba de timeout de `safe-exec` fallaba por carga de CPU (se amplió el margen); `app-protocol` aceptaba `\` en Linux como carácter de nombre (no salía de la raíz, pero ahora se rechaza en todas las plataformas). |
+| 2 | Hecho (2026-11-27) | `linuxSystemTools()` y `systemTools()` en `safe-exec`, con `LC_ALL=C`. Textos por plataforma en `src/renderer/js/lib/platform.js` (main y renderer); el renderer recibe la plataforma por `app:getInfo`. En Linux se usa "el sistema". |
+| 3 | Hecho (2026-11-27) | `ping-linux.js` y `traceroute-linux.js`, con muestras reales (ver `tests/fixtures/diagnostics/README.md`); integración real contra 127.0.0.1. Tiempos menores a 1 ms con dos cifras significativas en la interfaz. |
+| 4 | Hecho (2026-11-27) | `src/services/network-info/linux.js`. Muestra real anonimizada; integración real contrastada con `os.networkInterfaces()`, `/sys/class/net` y `/proc/net/route`. La autoverificación de Electron pasa completa en Linux. Falta una muestra real con Ethernet (L3). |
+| 5 | Hecho (2026-11-27) | iperf3 del sistema o elegido por el usuario; prueba real con `/usr/bin/iperf3` (3.16) contra loopback. Falta la prueba entre dos equipos (L2). |
+| 6 | Hecho (2026-11-27) | `npm run dist:linux` genera `out/v-raptor_<versión>_amd64.deb` (~100 MB). Ícono: `src/img/V-RAPTOR.png` (ya es de 512×512). `Depends` agrega `iproute2`, `iputils-ping` y `traceroute`; `iperf3` y `network-manager` van en `Suggests` (no en `Recommends`, para que apt no instale NetworkManager en equipos que gestionan la red de otra forma). electron-builder instala `chrome-sandbox` con 0755 si el kernel permite espacios de nombres de usuario (4755 si no) y un perfil de AppArmor cuya única regla es `userns` (Ubuntu 24.04): el sandbox sigue activo. `npm run test:package` verifica la app desempaquetada (fuses, ASAR, prueba de humo, `ELECTRON_RUN_AS_NODE`) y el `.deb` (metadatos, contenido, permisos, postinst, perfil y fuses). L4 parcial (2026-11-27, Ubuntu 24.04.5): instalación y desinstalación con apt correctas; con la app abierta desde el menú, el renderer corre con seccomp (2) y en su propio espacio de nombres de usuario, sin `--no-sandbox`; `chrome-sandbox` queda en 0755 y el perfil `/etc/apparmor.d/v-raptor` se aplica al proceso. Falta la actualización: se probará instalando 1.1.0 sobre 1.0.0 (paso 8). |
+| 7 | Hecho (2026-11-27) | Actualizados README, instalación (sección Linux), compilación, manual, limitaciones, privacidad, arquitectura, metodología, dependencias, base de datos, auditoría de seguridad (§6 Linux), pruebas (L1–L5), validación (§6 Linux) y registro de cambios (sección sin publicar). CLAUDE.md: comandos de Linux. |
+| 8 | Pendiente | Validación L1–L5 y publicación de 1.1.0. |
 
 ## 10. Preparación del equipo Linux
 

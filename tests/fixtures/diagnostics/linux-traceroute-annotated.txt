@@ -1,0 +1,3 @@
+traceroute to 192.0.2.77 (192.0.2.77), 30 hops max, 60 byte packets
+ 1  192.168.0.1  3.512 ms  3.498 ms  3.470 ms
+ 2  198.51.100.1  9.120 ms !N  9.087 ms !N  9.051 ms !N

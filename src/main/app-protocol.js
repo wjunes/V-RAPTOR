@@ -70,6 +70,9 @@ export function resolveAppUrl(rootDir, urlString, mounts = {}) {
     return null;
   }
   if (pathname.includes('\0')) return null;
+  // La barra invertida es separador en Windows y un carácter válido de nombre en POSIX:
+  // se rechaza siempre para que la regla no dependa de la plataforma.
+  if (pathname.includes('\\')) return null;
   if (pathname === '/' || pathname === '') pathname = '/index.html';
 
   let root = path.resolve(rootDir);

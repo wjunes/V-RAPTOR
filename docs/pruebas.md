@@ -4,20 +4,20 @@
 
 | Comando | Duración aprox. | Cubre |
 | --- | --- | --- |
-| `npm run test:unit` | 10 s | Lógica pura: validación, errores, intérpretes (red, netsh, ping, tracert, iperf3, ndt7), cálculos, base de datos, reportes, contraste de colores, sintaxis |
-| `npm test` | 2–3 min | Lo anterior, más integración con procesos reales (PowerShell, ping, tracert, iperf3 simulado), servidores locales (ndt7, TCP, HTTP) y rendimiento con 20 000 pruebas. Después, sola (para no medir la fluidez con otras pruebas compitiendo por CPU), la **autoverificación** de la app real (`tests/e2e/`) |
-| `npm run test:package` | 1 min | App empaquetada: fuses, contenido del ASAR, prueba de humo, `RunAsNode`, metadatos |
+| `npm run test:unit` | 10 s | Lógica pura: validación, errores, intérpretes (red de Windows y de Linux, netsh, nmcli, resolvectl, ping, tracert, traceroute, iperf3, ndt7), cálculos, base de datos, reportes, contraste de colores, sintaxis |
+| `npm test` | 2–3 min | Lo anterior, más integración con procesos reales (Windows: PowerShell, ping, tracert; Linux: ip, nmcli, resolvectl, ping, traceroute e iperf3 del sistema; iperf3 simulado), servidores locales (ndt7, TCP, HTTP) y rendimiento con 20 000 pruebas. Después, sola (para no medir la fluidez con otras pruebas compitiendo por CPU), la **autoverificación** de la app real (`tests/e2e/`) |
+| `npm run test:package` | 1 min | App empaquetada para la plataforma actual: fuses, contenido del ASAR, prueba de humo, `RunAsNode`, metadatos (Windows). En Linux, si existe, el `.deb`: metadatos, contenido, permisos, script de instalación, perfil de AppArmor y fuses |
 | `npm run test:installer` | 2 min | Instalación desatendida, archivos y accesos directos, prueba de humo de la app instalada, desinstalación limpia |
 
 **Principios de las pruebas:**
 
-- **Datos reales:** los intérpretes se prueban con **salidas reales** guardadas en `tests/fixtures/`: Windows en español (CP850), iperf 3.20 y red de esta máquina anonimizada. También con casos sintéticos para situaciones que no se pudieron reproducir, señalados en los README de cada carpeta.
+- **Datos reales:** los intérpretes se prueban con **salidas reales** guardadas en `tests/fixtures/`: Windows en español (CP850), Linux (Ubuntu 24.04, `LC_ALL=C`), iperf 3.20 y la red de los equipos de desarrollo, anonimizada. También con casos sintéticos para situaciones que no se pudieron reproducir, señalados en los README de cada carpeta.
 - **Sin tráfico a Internet:** ninguna prueba automática lo genera. Se usan servidores locales y un iperf3 simulado.
 - **Sin procesos colgados:** la autoverificación corre en un perfil temporal y tiene límite de tiempo; los errores de carga se informan como fallas.
 
 ## Pruebas de aceptación manuales
 
-Registrar en cada una: fecha, equipo, versión de Windows, tipo de conexión y resultado.
+Registrar en cada una: fecha, equipo, versión de Windows, tipo de conexión y resultado. Las de Linux están en [su propia sección](#pruebas-de-aceptación-en-linux-fase-11).
 
 ### A1. Prueba de Internet frente al cliente oficial de M-Lab
 
@@ -52,3 +52,37 @@ Registrar en cada una: fecha, equipo, versión de Windows, tipo de conexión y r
 1. Recorrer todas las secciones solo con teclado.
 2. Verificar el modo oscuro y el claro.
 3. **Criterio:** todas las acciones son alcanzables y el foco siempre es visible.
+
+## Pruebas de aceptación en Linux (Fase 11)
+
+En un equipo Linux real (no en una máquina virtual sin adaptador en modo puente). Registrar: fecha, distribución y versión, tipo de conexión y resultado.
+
+### L1. Internet frente al cliente oficial de M-Lab
+
+Igual que A1, con la app instalada desde el `.deb`.
+
+### L2. Medición LAN con iperf3 real
+
+Igual que A2, con el `iperf3` del paquete de la distribución en el equipo Linux:
+
+- Verificar que V-RAPTOR lo detecta como "paquete del sistema" sin elegir nada.
+- En modo **Servidor**, si hay un firewall activo (por ejemplo ufw), comprobar que sin permitir el puerto el otro equipo no conecta, y que con `sudo ufw allow <puerto>` sí.
+
+### L3. Información de red
+
+1. Con Wi-Fi y con **Ethernet física**, abrir Adaptadores.
+2. Comparar con `ip addr`, `ip route`, `resolvectl dns` y `nmcli device show`.
+3. **Criterio:** coinciden IP, máscara, gateway, DNS, MAC, velocidad de enlace y, en Wi-Fi, SSID, señal, canal y banda.
+
+### L4. Instalar, actualizar y desinstalar el `.deb`
+
+1. `sudo apt install ./v-raptor_<versión>_amd64.deb`. Abrir la app desde el menú de aplicaciones.
+2. Con la app abierta, verificar el sandbox: el proceso `--type=renderer` de `/opt/V-RAPTOR/v-raptor` debe tener `Seccomp: 2` en `/proc/<pid>/status`; `ls -l /opt/V-RAPTOR/chrome-sandbox /etc/apparmor.d/v-raptor`.
+3. Hacer una prueba de cada tipo.
+4. Instalar una versión superior sobre la anterior y verificar que el historial se conserva.
+5. `sudo apt remove v-raptor`.
+6. **Criterio:** la app se usa sin `sudo`; el sandbox está activo; los datos se conservan al actualizar; la desinstalación quita `/opt/V-RAPTOR`, `/usr/bin/v-raptor`, la entrada de menú y el perfil de AppArmor, y conserva `~/.config/V-RAPTOR`.
+
+### L5. Accesibilidad
+
+Igual que A5, en el escritorio de Linux.

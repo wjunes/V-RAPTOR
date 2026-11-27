@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { el } from './dom.js';
 import { errorState } from './components/states.js';
 import { buildNav, startRouter } from './router.js';
+import { setPlatform } from './lib/platform.js';
 
 const nav = document.getElementById('nav-list');
 const outlet = document.getElementById('main');
@@ -22,11 +23,16 @@ window.addEventListener('error', (e) => showGlobalError(e.error ?? { message: e.
 document.getElementById('skip-link').addEventListener('click', () => (outlet.querySelector('h1') ?? outlet).focus());
 
 buildNav(nav);
-startRouter({ outlet, nav });
 
+// La plataforma define algunos textos ("según Windows" / "según el sistema"): se conoce antes
+// de mostrar la primera sección. Si falla, se usan los textos neutros.
 api.app
   .getInfo()
-  .then((info) => document.getElementById('sidebar-footer').replaceChildren(`Versión ${info.version}`))
+  .then((info) => {
+    setPlatform(info.platform);
+    document.getElementById('sidebar-footer').replaceChildren(`Versión ${info.version}`);
+  })
   .catch(() => {
     /* el pie es informativo; el error ya se ve en "Acerca de" */
-  });
+  })
+  .finally(() => startRouter({ outlet, nav }));

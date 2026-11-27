@@ -12,3 +12,22 @@
 | `tracert-en-unreachable.txt` | Sintético: saltos sin respuesta (`*`) y "Destination net unreachable" | ASCII |
 
 Los archivos reales se leen como UTF-8 en las pruebas, igual que en la aplicación: las palabras con acentos llegan alteradas, y el intérprete no depende de ellas.
+
+# Salidas de ping y traceroute de Linux (fase 11)
+
+Tomadas en Ubuntu 24.04.5 (iputils 20240117, traceroute 2.1.5) con `LC_ALL=C`, igual que las ejecuta la app. Codificación ASCII.
+
+| Archivo | Origen |
+| --- | --- |
+| `linux-ping-loopback.txt` | **Real**: `ping -n -O -c 3 -W 1 -4 127.0.0.1` |
+| `linux-ping-ipv6-loopback.txt` | **Real**: `ping -n -O -c 3 -W 1 -6 ::1` |
+| `linux-ping-gateway.txt` | **Real**: `ping -n -O -c 3 -W 1 -4 <gateway>` por Wi-Fi |
+| `linux-ping-timeout.txt` | **Real**: `ping -n -O -c 3 -W 1 -4 192.0.2.1`: el último eco perdido no deja ninguna línea |
+| `linux-ping-host-unreachable.txt` | **Real**: `ping -n -O -c 6 -W 1 -4 <IP libre de la LAN>`: el propio equipo informa "Destination Host Unreachable" (sin respuesta ARP), después de "no answer yet" |
+| `linux-ping-no-route.{stdout,stderr}.txt` | **Real**: `ping ... -6 2001:db8::1` sin ruta IPv6: stdout vacío, motivo en stderr, código 2 |
+| `linux-traceroute-loopback.txt` | **Real**: `traceroute -n -q 3 -w 1 -m 5 -4 127.0.0.1` |
+| `linux-traceroute-silent.txt` | **Real**: `traceroute -n -q 3 -w 1 -m 6 -4 192.0.2.1`: tres saltos y luego `* * *`. IP públicas reemplazadas (RFC 5737). |
+| `linux-traceroute-host-unreachable.txt` | **Real**: `traceroute -n -q 3 -w 1 -m 4 -4 <IP libre de la LAN>`, después de un ping fallido a esa IP: el propio equipo responde con `!H` |
+| `linux-traceroute-public-1.txt`, `linux-traceroute-public-2.txt` | **Reales**: `traceroute -n -q 3 -w 2 -m 20 -4` a 1.1.1.1 y 8.8.8.8. Varias IPs por salto; en el primero el destino responde solo en la tercera sonda. Las IP públicas intermedias se reemplazaron por direcciones de documentación (RFC 5737). |
+| `linux-traceroute-no-route.{stdout,stderr}.txt` | **Real**: `traceroute ... -6 2001:db8::1` sin ruta IPv6: código 1 |
+| `linux-traceroute-annotated.txt` | **Sintético**, según el formato de traceroute(8): anotación `!N` (red inaccesible), de la que no hay muestra real. |

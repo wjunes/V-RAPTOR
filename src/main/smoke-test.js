@@ -60,7 +60,7 @@ export async function runSmokeTest({ win, outPath, rendererDir, workerPath, fork
     check('API expuesta completa', ['app', 'diag', 'history', 'internet', 'lan', 'network', 'settings'].every((k) => r.keys.includes(k)), r.keys);
     check('logo cargado', r.logo);
     check('versión de la aplicación', r.info?.ok && r.info.data.version === expectedVersion && r.info.data.isPackaged === isPackaged, r.info);
-    check('información de red (script de PowerShell desde el paquete)', r.snapshot?.ok && r.snapshot.data.adapters.length > 0, r.snapshot?.error);
+    check(process.platform === 'win32' ? 'información de red (script de PowerShell desde el paquete)' : 'información de red (ip y /sys desde el paquete)', r.snapshot?.ok && r.snapshot.data.adapters.length > 0, r.snapshot?.error);
     check('base de datos operativa', r.internet?.ok && r.history?.ok, { internet: r.internet?.error, history: r.history?.error });
     check('biblioteca de gráficos incluida', existsSync(path.join(rendererDir, 'vendor', 'chart', 'chart.umd.min.js')));
 
