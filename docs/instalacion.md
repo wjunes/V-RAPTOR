@@ -22,8 +22,8 @@ Se crean accesos directos en el menú Inicio y en el escritorio.
 **Instalación desatendida** (por ejemplo, para distribuirla en una organización):
 
 ```bat
-V-RAPTOR-Setup-1.0.0-rc.1.exe /S
-V-RAPTOR-Setup-1.0.0-rc.1.exe /S /D=C:\Herramientas\V-RAPTOR
+V-RAPTOR-Setup-1.0.0.exe /S
+V-RAPTOR-Setup-1.0.0.exe /S /D=C:\Herramientas\V-RAPTOR
 ```
 
 `/D` debe ir al final y sin comillas.

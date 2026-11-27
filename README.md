@@ -2,7 +2,7 @@
 
 Aplicación de escritorio para **medir y diagnosticar redes e Internet** en Windows 10 y 11, pensada para técnicos, administradores de red y soporte IT.
 
-**Versión 1.0.0-rc.1** (candidata a versión). Ver el [registro de cambios](CHANGELOG.md).
+**Versión 1.0.0**. Ver el [registro de cambios](CHANGELOG.md).
 
 ## Qué hace
 

@@ -1,6 +1,6 @@
 # Limitaciones conocidas
 
-> Versión 1.0.0-rc.1. El detalle técnico de cada medición está en [metodologia-medicion.md](metodologia-medicion.md).
+> Versión 1.0.0. El detalle técnico de cada medición está en [metodologia-medicion.md](metodologia-medicion.md).
 
 ## Mediciones
 
@@ -20,7 +20,7 @@
 
 | Área | Limitación |
 | --- | --- |
-| Distribución | 1.0.0-rc.1 no está firmada digitalmente: SmartScreen advierte al instalar. |
+| Distribución | 1.0.0 no está firmada digitalmente (uso personal, ver [compilacion.md](compilacion.md#ámbito-de-uso-y-requisitos-decisión-del-2026-11-26)): SmartScreen advierte al instalar. |
 | Actualizaciones | No hay actualizaciones automáticas; se instala la nueva versión encima. |
 | Procesos | Si V-RAPTOR se cierra de forma abrupta (por ejemplo, desde el Administrador de tareas) durante un ping, traceroute o prueba LAN, Windows puede dejar ese proceso hijo en ejecución. |
 | Idioma | La interfaz está en español. |

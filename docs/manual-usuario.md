@@ -1,6 +1,6 @@
 # Manual de usuario de V-RAPTOR
 
-Versión 1.0.0-rc.1 · Windows 10 y 11
+Versión 1.0.0 · Windows 10 y 11
 
 V-RAPTOR mide y diagnostica redes e Internet. Cada dato indica su origen, para no confundir lo que informa Windows con lo que se midió:
 

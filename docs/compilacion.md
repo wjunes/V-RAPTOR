@@ -64,6 +64,6 @@ V-RAPTOR es una herramienta de **uso exclusivamente personal** de su autor, para
 | Política de privacidad publicada (exigida por M-Lab a clientes que se distribuyen) | **No aplica** mientras no se distribuya. [privacidad.md](privacidad.md) queda como documentación interna. |
 | Aporte a M-Lab | La política de uso aceptable lo pide a integraciones en aplicaciones comerciales. Una herramienta personal, no vendida ni distribuida, no encaja en ese caso. Ante cualquier duda: hello@measurementlab.net. |
 | Límite de 40 pruebas cada 24 h | **Aplica**; la app lo impone. |
-| Pruebas de aceptación manuales | **Pendientes** para pasar a 1.0.0: ver [pruebas.md](pruebas.md#pruebas-de-aceptación-manuales). |
+| Pruebas de aceptación manuales | **Completadas** el 2026-11-27: ver [validacion.md](validacion.md#5-pruebas-de-aceptación-manuales). |
 
 **Si en el futuro se distribuye a terceros** o se comercializa, hay que firmar el instalador, publicar la política de privacidad (completando el borrador) y consultar a M-Lab por el uso comercial.

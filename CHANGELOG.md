@@ -2,6 +2,19 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado [semántico](https://semver.org/lang/es/).
 
+## [1.0.0] - 2026-11-27
+
+Primera versión estable. Mismas funciones que 1.0.0-rc.1, con estos cambios:
+
+### Cambiado
+
+- **Internet:** el consentimiento y el manual advierten que, si se mide la red de un cliente, M-Lab publica la IP pública de esa red.
+- **Documentación:** ámbito de uso personal (sin distribución a terceros), con sus consecuencias sobre la firma de código, la política de privacidad y M-Lab.
+
+### Validación
+
+- Pruebas de aceptación manuales A1 a A5 aprobadas (ver [docs/validacion.md](docs/validacion.md)).
+
 ## [1.0.0-rc.1] - 2026-11-26
 
 Primera versión candidata. Pasa a 1.0.0 cuando se completen las pruebas de aceptación manuales ([docs/pruebas.md](docs/pruebas.md)).

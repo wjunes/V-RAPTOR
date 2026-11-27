@@ -1,6 +1,6 @@
 # Validación y criterios de aceptación
 
-> Fases 9–10 · 2026-11-26 · Versión 1.0.0-rc.1 · Equipo de referencia: Windows 11 Pro (es-UY), Wi-Fi 802.11ac, conexión a Internet con salida por Buenos Aires (M-Lab)
+> Fases 9–10 · 2026-11-26 · Pruebas de aceptación: 2026-11-27 · Versión 1.0.0 · Equipo de referencia: Windows 11 Pro (es-UY), Wi-Fi 802.11ac, conexión a Internet con salida por Buenos Aires (M-Lab)
 
 ## 1. Pruebas automáticas
 
@@ -39,9 +39,9 @@ Las mediciones intensivas corren en procesos separados: el `utilityProcess` para
 
 | # | Criterio | Estado | Evidencia |
 | --- | --- | --- | --- |
-| 1 | La aplicación se instala y ejecuta correctamente | Cumple en el equipo de desarrollo | Instalador NSIS por usuario verificado de forma automática (instalación, prueba de humo, desinstalación). Falta la prueba en equipos limpios (§5, A4). |
+| 1 | La aplicación se instala y ejecuta correctamente | Cumple en el equipo de desarrollo | Instalador NSIS por usuario verificado de forma automática (instalación, prueba de humo, desinstalación). Instalación en equipos limpios aprobada (§5, A4). |
 | 2 | La interfaz no se bloquea durante las pruebas | Cumple | Pausa máxima de 21 ms durante una medición |
-| 3 | Las mediciones son reales y reproducibles | Cumple, con pendientes manuales | §3; contraste externo en §5 |
+| 3 | Las mediciones son reales y reproducibles | Cumple | §3. Contraste con el cliente oficial de M-Lab (A1) y con iperf3 por línea de comandos (A2): §5. |
 | 4 | Se diferencia Internet de LAN | Cumple | Módulos, tablas e informes separados; etiquetas de origen (SO / Medido / Usuario) |
 | 5 | Los resultados incluyen unidades correctas | Cumple | Mbps = 10^6 bit/s y ms en la interfaz, las columnas de exportación y los informes |
 | 6 | Los errores están controlados | Cumple | Códigos estables, mensajes en español, registro técnico y recuperación ante caídas |
@@ -50,15 +50,28 @@ Las mediciones intensivas corren en procesos separados: el `utilityProcess` para
 | 9 | Sin vulnerabilidades evidentes en la configuración de Electron | Cumple | [auditoria-seguridad.md](auditoria-seguridad.md): 20/20 |
 | 10 | La aplicación puede empaquetarse para Windows | Cumple | `npm run test:package` y `npm run test:installer`. Sin firma digital (requiere certificado). |
 | 11 | La documentación está actualizada | Cumple | README, manual de usuario, instalación y configuración, limitaciones, privacidad (borrador), especificación, arquitectura, metodología, base de datos, dependencias, auditoría, compilación, pruebas, registro de cambios y este documento |
-| 12 | Las pruebas de aceptación están completadas | **Pendiente** | §5 |
+| 12 | Las pruebas de aceptación están completadas | Cumple | §5 |
 
-## 5. Pruebas de aceptación manuales pendientes
+## 5. Pruebas de aceptación manuales
 
-Requieren equipos o condiciones que no están disponibles en el entorno de desarrollo:
+Requieren equipos o condiciones que no están disponibles en el entorno de desarrollo, por lo que las hizo el usuario:
 
-1. **Internet:** alternar pruebas con <https://speed.measurementlab.net/> (cliente oficial de M-Lab) en las mismas condiciones, de preferencia por cable, y anotar la dispersión.
+1. **Internet:** alternar pruebas con <https://speed.measurementlab.net/> (cliente oficial de M-Lab) en las mismas condiciones y anotar la dispersión.
 2. **LAN:** con un `iperf3.exe` real entre dos equipos, probar cliente, servidor (con el aviso del Firewall de Windows), TCP, UDP y sentido inverso, y contrastar con la misma prueba hecha desde la línea de comandos.
 3. **Información de red:** un equipo con Ethernet física y uno con Windows en inglés.
 4. **Instalación:** instalar, desinstalar y actualizar en un Windows 10 y un Windows 11 limpios, con un usuario sin privilegios de administrador.
+5. **Accesibilidad:** recorrer todas las secciones con teclado, en tema claro y oscuro.
 
 El procedimiento detallado de cada prueba está en [pruebas.md](pruebas.md#pruebas-de-aceptación-manuales).
+
+### Resultados registrados
+
+| Prueba | Fecha | Condiciones | Resultado |
+| --- | --- | --- | --- |
+| A1. Internet frente al cliente oficial de M-Lab | 2026-11-27 | Equipo de desarrollo, Windows 11, versión 1.0.0-rc.1. Mismo servidor de M-Lab en Buenos Aires para ambos clientes. | **Aprobada por el usuario.** Diferencias muy pequeñas, compatibles con la variación normal entre mediciones sucesivas. No se registraron los valores individuales, por lo que el criterio numérico (±10 % en las medianas, ±5 ms de latencia) se evaluó de forma visual y no calculada. |
+| A2. LAN con iperf3 real | 2026-11-27 | Versión 1.0.0-rc.1 | **Aprobada por el usuario.** |
+| A3. Información de red | 2026-11-27 | Versión 1.0.0-rc.1 | **Aprobada por el usuario.** |
+| A4. Instalación en equipos limpios | 2026-11-27 | Versión 1.0.0-rc.1 | **Aprobada por el usuario.** |
+| A5. Accesibilidad | 2026-11-27 | Versión 1.0.0-rc.1 | **Aprobada por el usuario.** |
+
+En A2 a A5 el usuario informó el resultado ("pruebas realizadas satisfactoriamente"), sin el detalle de equipos ni valores medidos. Respecto de 1.0.0-rc.1, la versión 1.0.0 solo cambia el número de versión, el aviso del consentimiento de la prueba de Internet y la documentación.

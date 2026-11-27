@@ -1,6 +1,6 @@
 # V-RAPTOR — Fase 1: Análisis y especificación
 
-> Estado: **APROBADO** (2026-11-26) con las recomendaciones de la §7 · **Fases 1–10 completadas** (versión 1.0.0-rc.1) · Documento de planificación: lo implementado se describe en [arquitectura.md](arquitectura.md).
+> Estado: **APROBADO** (2026-11-26) con las recomendaciones de la §7 · **Fases 1–10 completadas** (versión 1.0.0) · Documento de planificación: lo implementado se describe en [arquitectura.md](arquitectura.md).
 >
 > Decisiones resueltas en la Fase 2:
 > - **D5:** se usa `node:sqlite`, verificado en Electron 45.5.0 / Node 24.22.3 / SQLite 3.54.1. No se incorpora `better-sqlite3`.

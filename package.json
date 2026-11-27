@@ -1,7 +1,7 @@
 {
   "name": "v-raptor",
   "productName": "V-RAPTOR",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0",
   "description": "Medición y diagnóstico de redes e Internet",
   "private": true,
   "type": "module",
