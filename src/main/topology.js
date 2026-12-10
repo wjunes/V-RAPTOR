@@ -1,7 +1,8 @@
 /**
  * Servicio de topología del proceso principal (fase 12): relevamiento (bloque 3), mapa
  * (bloque 4), segmentación (bloque 5), planificador (bloque 6), seguridad (bloque 7: hallazgos
- * y verificación de aislamiento) y simulación (bloque 8: comparación y aceptación de una propuesta).
+ * y verificación de aislamiento), simulación (bloque 8: comparación y aceptación de una propuesta)
+ * y plan de implementación y exportación (bloque 9).
  *
  * - Valida el alcance (scope.js) y exige la autorización antes de generar tráfico.
  *   La autorización queda en el registro de actividad aunque la corrida no termine.
@@ -26,6 +27,8 @@ import { buildTopologyModel, layoutTopology, renderTopologySvg } from '../servic
 import { analyzeSegmentation, containerLabel, deriveSegments, validateSegmentInput } from '../services/topology/segmentation.js';
 import { ISOLATION_LIMITS, SECURITY_RULES, analyzeCurrentSecurity, analyzeProposalSecurity, runIsolation, summarize, validateIsolationTargets } from '../services/topology/security.js';
 import { simulateProposal } from '../services/topology/simulation.js';
+import { ANONYMOUS_NETWORK, anonymize, buildArchitecture, buildPlan, proposalTables } from '../services/topology/plan.js';
+import { blocksToHtml, blocksToMarkdown, documentBlocks, exportTable, topologyFileName } from '../reports/topology.js';
 import { BUILTIN_PROFILES, ENDPOINTS, PROFILE_DEFAULTS, SERVICES, TRUST_LEVELS, PROPOSAL_DOCUMENT, documentFromCurrent, emptyDocument, priorityTemplate, suggestAddressing, suggestAssignment, validateProposal } from '../services/topology/planner.js';
 
 const JOB_TIMEOUT_MS = 20 * 60 * 1000;
@@ -82,7 +85,24 @@ export async function reverseLookup(ip, { timeoutMs }) {
  * @param {(svg: string, size: { width: number, height: number }) => Promise<Buffer>} [deps.renderPng]
  * @param {(file: string, data: string|Buffer) => Promise<void>} [deps.writeFile]
  */
-export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast, platform = process.platform, now = () => new Date(), tcpProbe = defaultTcpProbe, testOverrides = null, chooseSavePath = null, renderPng = null, writeFile = null }) {
+export function createTopologyService({
+  exec,
+  jobs,
+  repo,
+  networkInfo,
+  broadcast,
+  platform = process.platform,
+  now = () => new Date(),
+  tcpProbe = defaultTcpProbe,
+  testOverrides = null,
+  chooseSavePath = null,
+  renderPng = null,
+  renderPdf = null,
+  writeFile = null,
+  appVersion = 'dev',
+  logoDataUri = null,
+  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+}) {
   const readNeighbors = testOverrides?.readNeighbors ?? createNeighborReader({ exec, platform });
   const pingOnce = createPingOnce({ exec, platform });
   const allowLoopback = Boolean(testOverrides?.allowLoopback);
@@ -533,6 +553,147 @@ export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast
     return { proposal: repo.acceptVersion(proposalId, null, { withdrawn: proposal.acceptedVersion }) };
   }
 
+  /* ---------- Plan de implementación y exportación (bloque 9) ---------- */
+
+  /** Inventario, segmentación y hallazgos actuales de una red (lo que necesitan el plan y la arquitectura). */
+  function currentContext(networkId) {
+    const ctx = planningContext(networkId);
+    const segmentation = analyzeSegmentation({ devices: ctx.devices, runs: ctx.runs, stored: ctx.stored, ipMacs: repo.listIpMacs(networkId) });
+    return { ...ctx, segmentation };
+  }
+
+  /**
+   * Genera el plan de la versión aceptada de una propuesta. Vuelve a simularla con el inventario
+   * de hoy: si ya no pasa (por ejemplo, el inventario cambió), no se genera.
+   */
+  function generatePlan({ proposalId }) {
+    const proposal = requireProposal(proposalId);
+    if (!proposal.acceptedVersion) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La propuesta no tiene una versión aceptada: simúlela y acéptela en el Planificador.', detail: 'sin versión aceptada' });
+    const n = proposal.acceptedVersion;
+    const v = repo.getVersion(proposalId, n);
+    const sim = simulate({ proposalId, version: n });
+    if (!sim.summary.canAccept) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: `La versión aceptada (${n}) ya no pasa la simulación con el inventario de hoy (${sim.summary.blockers} error(es)). Revísela en el Planificador.`, detail: 'simulación con errores' });
+    const ctx = currentContext(proposal.networkId);
+    const network = requireNetwork(proposal.networkId);
+    const proposalFindings = getProposalSecurity({ proposalId, version: n }).findings;
+    const currentFindings = getSecurity({ networkId: proposal.networkId }).findings;
+    const document = buildPlan({
+      network,
+      proposal: { id: proposalId, name: proposal.name, version: n, document: v.document, note: v.note },
+      simulation: sim,
+      segmentation: ctx.segmentation,
+      devices: ctx.devices,
+      profiles: ctx.profiles,
+      proposalFindings,
+      currentFindings,
+      generatedAt: now().toISOString(),
+      appVersion,
+    });
+    const id = repo.savePlan({ proposalId, version: n, appVersion, title: document.title, document });
+    return repo.getPlan(id);
+  }
+
+  function requirePlan(planId) {
+    const plan = repo.getPlan(planId);
+    if (!plan) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El plan indicado no existe.', detail: `plan ${planId}` });
+    return plan;
+  }
+
+  /** Nombres que la anonimización quita de los textos (equipos y datos de la red). */
+  function anonymizeOptions(networkId) {
+    const network = repo.getNetwork(networkId);
+    const names = repo.listDevices(networkId).flatMap((d) => [d.userName, d.hostname]);
+    return { names, networkName: network?.name ?? null, extra: [network?.client, network?.location].filter(Boolean) };
+  }
+
+  /** Diálogo, escritura y registro de una exportación. */
+  async function saveExport({ networkId, what, format, anonymized, data, detail = {} }) {
+    if (!chooseSavePath || !writeFile || (format === 'pdf' && !renderPdf)) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La exportación no está disponible.', detail: 'sin dependencias de exportación' });
+    const network = requireNetwork(networkId);
+    const file = await chooseSavePath({ defaultName: topologyFileName(what, anonymized ? 'red' : network.name, format, now()), format });
+    if (!file) return { saved: false };
+    const content = format === 'pdf' ? await renderPdf(await data()) : await data();
+    try {
+      await writeFile(file, content);
+    } catch (err) {
+      throw new VRaptorError(ErrorCode.PERMISSION, { message: 'No se pudo guardar el archivo en la ubicación elegida.', detail: err?.code, cause: err });
+    }
+    repo.logExport(networkId, { what, format, anonymized, ...detail });
+    return { saved: true, fileName: path.basename(file) };
+  }
+
+  /** Documento (plan o arquitectura) en el formato pedido; 'pdf' devuelve el HTML a imprimir. */
+  const renderDocument = (doc, format) => {
+    if (format === 'json') return `${JSON.stringify({ generator: { name: 'V-RAPTOR', version: appVersion }, ...doc }, null, 2)}\n`;
+    const blocks = documentBlocks(doc, { timeZone });
+    return format === 'markdown' ? blocksToMarkdown(blocks) : blocksToHtml(blocks, { logoDataUri });
+  };
+
+  async function exportPlan({ planId, format, anonymize: anon }) {
+    const plan = requirePlan(planId);
+    const doc = anon ? anonymize(plan.document, anonymizeOptions(plan.networkId)) : plan.document;
+    return saveExport({ networkId: plan.networkId, what: 'plan', format, anonymized: anon, data: () => renderDocument(doc, format), detail: { planId, proposalId: plan.proposalId, version: plan.version } });
+  }
+
+  /** Versión de una propuesta para exportar: la indicada, la aceptada o la última. */
+  function proposalVersionFor(networkId, proposalId, version) {
+    const proposal = requireProposal(proposalId);
+    if (proposal.networkId !== networkId) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La propuesta no es de esta red.', detail: `proposal ${proposalId}` });
+    const n = version ?? proposal.acceptedVersion ?? proposal.lastVersion;
+    const v = repo.getVersion(proposalId, n);
+    if (!v) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: `La versión ${n} no existe.`, detail: `proposal ${proposalId} v${n}` });
+    return { proposal, n, v };
+  }
+
+  async function exportArchitecture({ networkId, proposalId, version, format, anonymize: anon }) {
+    const network = requireNetwork(networkId);
+    const pv = proposalId ? proposalVersionFor(networkId, proposalId, version) : null;
+    const build = () => {
+      const ctx = currentContext(networkId);
+      let doc = buildArchitecture({
+        network,
+        segmentation: ctx.segmentation,
+        devices: ctx.devices,
+        currentFindings: getSecurity({ networkId }).findings,
+        proposal: pv ? { name: pv.proposal.name, version: pv.n, accepted: pv.proposal.acceptedVersion === pv.n, document: pv.v.document } : null,
+        profiles: ctx.profiles,
+        generatedAt: now().toISOString(),
+        appVersion,
+      });
+      if (anon) doc = { ...anonymize(doc, anonymizeOptions(networkId)), title: 'Arquitectura de la red' };
+      return renderDocument(doc, format);
+    };
+    return saveExport({ networkId, what: 'arquitectura', format, anonymized: anon, data: build, detail: { proposalId: proposalId ?? null, version: pv?.n ?? null } });
+  }
+
+  /** Filas de una tabla exportable. */
+  function tableRows(networkId, kind, pv) {
+    if (kind === 'inventory') return listDevicesWithSegment({ networkId });
+    if (kind === 'findings') {
+      const rows = getSecurity({ networkId }).findings.map((f) => ({ ...f, scopeLabel: 'Red actual', ruleLabel: SECURITY_RULES[f.rule] ?? f.rule }));
+      if (pv) rows.push(...getProposalSecurity({ proposalId: pv.proposal.id, version: pv.n }).findings.map((f) => ({ ...f, scopeLabel: `Propuesta «${pv.proposal.name}», versión ${pv.n}`, ruleLabel: SECURITY_RULES[f.rule] ?? f.rule })));
+      return rows;
+    }
+    const ctx = planningContext(networkId);
+    const t = proposalTables(pv.v.document, { profiles: ctx.profiles, devices: ctx.devices });
+    return { vlans: t.vlans, addressing: t.addressing, matrix: t.rules }[kind];
+  }
+
+  async function exportTopologyTable({ networkId, kind, proposalId, version, format, anonymize: anon }) {
+    const network = requireNetwork(networkId);
+    const needsProposal = ['vlans', 'addressing', 'matrix'].includes(kind);
+    if (needsProposal && !proposalId) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Elija una propuesta para exportar esta tabla.', detail: 'sin propuesta' });
+    const pv = proposalId ? proposalVersionFor(networkId, proposalId, version) : null;
+    const what = { inventory: 'inventario', vlans: 'vlan', addressing: 'direccionamiento', matrix: 'matriz', findings: 'hallazgos' }[kind];
+    const build = () => {
+      let rows = tableRows(networkId, kind, pv);
+      if (anon) rows = anonymize(rows, anonymizeOptions(networkId));
+      const meta = { appVersion, exportedAt: now().toISOString(), timeZone, network: { name: anon ? ANONYMOUS_NETWORK : network.name }, subtitle: pv ? `Propuesta «${pv.proposal.name}», versión ${pv.n}` : null, anonymized: Boolean(anon), logoDataUri };
+      return exportTable(kind, rows, { format, meta });
+    };
+    return saveExport({ networkId, what, format, anonymized: anon, data: build, detail: { kind, proposalId: proposalId ?? null, version: pv?.n ?? null } });
+  }
+
   return {
     listProfiles,
     updateProfile: ({ key, name, description, defaults }) => {
@@ -580,6 +741,19 @@ export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast
     simulate,
     acceptProposal,
     withdrawAcceptance,
+    generatePlan,
+    listPlans: ({ networkId }) => {
+      requireNetwork(networkId);
+      return repo.listPlans(networkId);
+    },
+    getPlan: ({ planId }) => {
+      const plan = requirePlan(planId);
+      // Los mismos bloques del PDF y del Markdown: lo que se ve en la app es lo que se exporta.
+      return { ...plan, blocks: documentBlocks(plan.document, { timeZone }) };
+    },
+    exportPlan,
+    exportArchitecture,
+    exportTable: exportTopologyTable,
     getSecurity,
     getProposalSecurity,
     setFindingStatus,

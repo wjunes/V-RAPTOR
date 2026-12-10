@@ -5,19 +5,51 @@
  *  - JavaScript desactivado y sandbox: el HTML es estático y todo el texto va escapado.
  *  - Sesión propia en memoria (sin persistencia) y sin permisos.
  *  - La CSP del propio documento impide cargar recursos externos.
+ *  - El HTML se carga desde un archivo temporal propio (no como URL data:, que Chromium limita a
+ *    unos 2 MB: un informe grande o con el logo no entraba). La sesión solo permite ese archivo
+ *    exacto mientras se genera; después se borra.
  */
 import { BrowserWindow, session } from 'electron';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 let reportSession = null;
+/** URL file: que la sesión deja cargar (solo los documentos en generación). */
+const allowed = new Set();
 
 function getSession() {
   if (!reportSession) {
     reportSession = session.fromPartition('vraptor-report', { cache: false });
     reportSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
     reportSession.setPermissionCheckHandler(() => false);
-    reportSession.webRequest.onBeforeRequest((details, cb) => cb({ cancel: !details.url.startsWith('data:') }));
+    reportSession.webRequest.onBeforeRequest((details, cb) => cb({ cancel: !(details.url.startsWith('data:') || allowed.has(details.url)) }));
   }
   return reportSession;
+}
+
+/**
+ * Carga el HTML en la ventana desde un archivo temporal y lo borra al terminar `use`.
+ * @template T
+ * @param {BrowserWindow} win
+ * @param {string} html
+ * @param {() => Promise<T>} use
+ * @returns {Promise<T>}
+ */
+async function withDocument(win, html, use) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'vraptor-report-'));
+  const file = path.join(dir, 'informe.html');
+  const url = pathToFileURL(file).href;
+  try {
+    await writeFile(file, html, 'utf8');
+    allowed.add(url);
+    await win.loadURL(url);
+    return await use();
+  } finally {
+    allowed.delete(url);
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 /** @returns {Promise<Buffer>} */
@@ -27,15 +59,14 @@ export async function renderPdf(html) {
     webPreferences: { javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false, session: getSession() },
   });
   try {
-    await win.loadURL(`data:text/html;charset=utf-8;base64,${Buffer.from(html, 'utf8').toString('base64')}`);
-    return await win.webContents.printToPDF({
+    return await withDocument(win, html, () => win.webContents.printToPDF({
       landscape: true,
       pageSize: 'A4',
       printBackground: true,
       displayHeaderFooter: true,
       headerTemplate: '<span></span>',
       footerTemplate: '<div style="font-size:7pt;width:100%;text-align:center;color:#555;font-family:Segoe UI,Arial">V-RAPTOR · página <span class="pageNumber"></span> de <span class="totalPages"></span></div>',
-    });
+    }));
   } finally {
     win.destroy();
   }
@@ -69,10 +100,11 @@ export async function renderPng(svg, { width, height }) {
   let timer;
   try {
     win.setContentSize(w, h);
-    await win.loadURL(`data:text/html;charset=utf-8;base64,${Buffer.from(html, 'utf8').toString('base64')}`);
-    await Promise.race([firstPaint, new Promise((resolve) => (timer = setTimeout(resolve, 5000)))]);
-    const image = await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h });
-    return image.toPNG();
+    return await withDocument(win, html, async () => {
+      await Promise.race([firstPaint, new Promise((resolve) => (timer = setTimeout(resolve, 5000)))]);
+      const image = await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h });
+      return image.toPNG();
+    });
   } finally {
     clearTimeout(timer);
     win.destroy();

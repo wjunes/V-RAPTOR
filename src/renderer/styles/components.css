@@ -473,6 +473,12 @@ select.input { padding-right: 28px; }
 .finding-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .finding { padding: 10px 14px; border: 1px solid var(--border); border-left-width: 4px; border-radius: var(--radius-sm); }
 .finding[data-level='blocker'] { border-left-color: var(--danger); }
+/* Plan de implementación (bloque 9): aviso de revisión técnica. */
+.plan-notice { padding: 10px 14px; border: 1px solid var(--warn); border-radius: var(--radius-sm); background: var(--warn-soft); font-weight: 600; }
+.plan-view h2 { margin-top: 8px; }
+/* Las tablas del plan se adaptan al ancho: sin desplazamiento horizontal. */
+.plan-view .data-table th, .plan-view .data-table td.wrap { white-space: normal; min-width: 0; overflow-wrap: break-word; vertical-align: top; }
+.plan-view h3 { margin-top: 12px; }
 .finding[data-level='warning'] { border-left-color: var(--warn); }
 .finding[data-level='info'] { border-left-color: var(--border-strong); }
 .finding-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

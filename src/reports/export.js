@@ -12,7 +12,14 @@ import { COLUMNS, KIND_TITLE, LIMITATIONS, observationsOf } from './definitions.
  * Ambas en UTF-8 con BOM (Excel lo necesita para leer los acentos).
  */
 export function toCsv(kind, records, { variant = 'csv', timeZone } = {}) {
-  const cols = COLUMNS[kind];
+  return csvFromColumns(COLUMNS[kind], records, { variant, timeZone });
+}
+
+/**
+ * CSV a partir de columnas [encabezado, (registro) => valor, tipo ('num'|'date'|'text')].
+ * Mismas variantes y protecciones que toCsv (también lo usan las exportaciones de topología).
+ */
+export function csvFromColumns(cols, records, { variant = 'csv', timeZone } = {}) {
   const sep = variant === 'csv-es' ? ';' : ',';
   const dateFmt =
     variant === 'csv-es'

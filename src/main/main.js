@@ -202,6 +202,21 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     );
 
     registerDiagnosticsHandlers(router, createDiagnosticsService({ exec, jobs, repo: diagRepo, networkInfo, connectivity, broadcast }));
+    let logoDataUri = null;
+    try {
+      logoDataUri = `data:image/png;base64,${readFileSync(path.join(SRC_DIR, 'img', 'V-RAPTOR.png')).toString('base64')}`;
+    } catch {
+      /* el informe se genera sin logo */
+    }
+    const EXPORT_FILTERS = {
+      csv: [{ name: 'CSV', extensions: ['csv'] }],
+      'csv-es': [{ name: 'CSV', extensions: ['csv'] }],
+      json: [{ name: 'JSON', extensions: ['json'] }],
+      pdf: [{ name: 'PDF', extensions: ['pdf'] }],
+      markdown: [{ name: 'Markdown', extensions: ['md'] }],
+      svg: [{ name: 'Imagen SVG', extensions: ['svg'] }],
+      png: [{ name: 'Imagen PNG', extensions: ['png'] }],
+    };
     registerTopologyHandlers(
       router,
       createTopologyService({
@@ -212,25 +227,20 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
         broadcast,
         testOverrides: selfTestTargets?.topology ?? null,
         renderPng,
+        renderPdf,
         writeFile,
+        appVersion: APP_VERSION,
+        logoDataUri,
         // En autoverificación se guarda en la carpeta temporal de la prueba, sin diálogo.
         chooseSavePath: selfTestTargets
           ? async ({ defaultName }) => path.join(selfTestTargets.exportDir, defaultName)
           : async ({ defaultName, format }) => {
-              const filters = { svg: [{ name: 'Imagen SVG', extensions: ['svg'] }], png: [{ name: 'Imagen PNG', extensions: ['png'] }] }[format];
-              const r = await dialog.showSaveDialog(mainWindow, { title: 'Exportar mapa de topología', defaultPath: path.join(app.getPath('documents'), defaultName), filters });
+              const r = await dialog.showSaveDialog(mainWindow, { title: 'Exportar topología', defaultPath: path.join(app.getPath('documents'), defaultName), filters: EXPORT_FILTERS[format] });
               return r.canceled || !r.filePath ? null : r.filePath;
             },
       }),
     );
 
-    let logoDataUri = null;
-    try {
-      logoDataUri = `data:image/png;base64,${readFileSync(path.join(SRC_DIR, 'img', 'V-RAPTOR.png')).toString('base64')}`;
-    } catch {
-      /* el informe se genera sin logo */
-    }
-    const EXPORT_FILTERS = { csv: [{ name: 'CSV', extensions: ['csv'] }], 'csv-es': [{ name: 'CSV', extensions: ['csv'] }], json: [{ name: 'JSON', extensions: ['json'] }], pdf: [{ name: 'PDF', extensions: ['pdf'] }] };
     registerHistoryHandlers(
       router,
       createHistoryService({

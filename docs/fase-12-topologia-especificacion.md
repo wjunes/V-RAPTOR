@@ -293,7 +293,7 @@ No se avanza al bloque siguiente sin validar el anterior.
 | 6 | Planificador. **Hecho** (2026-12-10): ver §9.4 | 1.2.0 |
 | 7 | Análisis de seguridad y verificación de aislamiento. **Hecho** (2026-12-10): ver §9.5 | 1.2.0 |
 | 8 | Simulación. **Hecho** (2026-12-10): ver §9.6 | 1.2.0 |
-| 9 | Plan de implementación y exportación | 1.2.0 |
+| 9 | Plan de implementación y exportación. **Hecho** (2026-12-10): ver §9.7 | 1.2.0 |
 | 10 | Validación final y aceptación en una red propia | 1.2.0 |
 | 11 | SNMP | 1.3.0 |
 
@@ -482,6 +482,40 @@ Decisiones tomadas al implementarlo, dentro de §3.7:
 
 Validación en Windows 11 (2026-12-10): `npm test` (323 pruebas, 3 saltadas por ser de Linux; 8 nuevas de simulación) y autoverificación de Electron (110 verificaciones; las nuevas simulan la versión 2 desde el Planificador, la aceptan desde la interfaz comprobando que el inventario y las corridas no cambian, y verifican que IPC rechace aceptar una versión con errores y los argumentos fuera de esquema). Las pantallas se revisaron con un perfil temporal sembrado. **No se usó ninguna red real.**
 
+### 9.7 Bloque 9: lo implementado
+
+| Pieza | Archivo |
+| --- | --- |
+| Plan de implementación, arquitectura actual y propuesta, tablas de la propuesta (VLAN, direccionamiento, reglas) y anonimización (funciones puras) | `src/services/topology/plan.js` |
+| Bloques de documento (los mismos para la pantalla, el PDF y el Markdown), HTML, Markdown, tablas exportables y nombres de archivo | `src/reports/topology.js` |
+| CSV con columnas genéricas (`csvFromColumns`), compartido con el historial | `src/reports/export.js` |
+| Servicio: `generatePlan`, `listPlans`, `getPlan`, `exportPlan`, `exportArchitecture`, `exportTable` | `src/main/topology.js` |
+| Repositorio: `savePlan` (fila en `plans` y `plan-generated` en el registro, en una transacción), `listPlans`, `getPlan` | `src/persistence/topology.js` |
+| Canales `topo:generatePlan`, `topo:listPlans`, `topo:getPlan`, `topo:exportPlan`, `topo:exportArchitecture`, `topo:exportTable` | `src/main/ipc/handlers/topology.js` |
+| Pestaña "Plan de implementación": generar, ver y exportar planes; exportar la arquitectura y las tablas | `src/renderer/js/views/topology-plan.js` |
+| Carga del HTML de los PDF y PNG desde un archivo temporal | `src/main/report-window.js` |
+
+Sin migración nueva: alcanzan la tabla `plans` y las acciones `plan-generated` y `export` de la v4.
+
+Decisiones tomadas al implementarlo, dentro de §3.8 y §5:
+
+- **Solo desde la versión aceptada** (bloque 8). Antes de generar, el proceso principal vuelve a simularla con el inventario del momento: si ahora tiene errores (por ejemplo, porque el inventario cambió), se rechaza y hay que revisarla y aceptarla de nuevo. Cada generación guarda un documento nuevo en `plans` (los anteriores no cambian) con la versión de la app y la fecha.
+- **Lo que se ve es lo que se exporta:** la pantalla muestra los mismos bloques (títulos, párrafos, listas y tablas) con los que se arman el PDF y el Markdown. El JSON es el documento guardado.
+- **Contenido** (§3.8): aviso de *propuesta que requiere revisión técnica* al principio, base (versión, fecha de aceptación, relevamientos usados), estado actual, arquitectura propuesta, VLAN, direccionamiento con gateways y rangos de DHCP, reglas, equipos afectados (con la dirección de hoy y la propuesta), equipos sin asignar, cambios por tipo de equipo (switches, routers y firewalls, puntos de acceso, SSID de invitados), pasos, pruebas de validación, rollback, avisos de la simulación, resumen de hallazgos de seguridad y limitaciones (lo que no se ve desde un solo equipo).
+- **Orden de los pasos** (el que minimiza los cortes):
+  1. *Preparación*: respaldar configuraciones, acordar la ventana de mantenimiento y, si el equipo de trabajo cambia de segmento o falta acceso de administración, asegurarlo antes.
+  2. *Creación*, sin corte: VLAN, interfaces y gateways, DHCP, y las reglas propuestas **más reglas de transición** que mantienen la comunicación actual mientras conviven las dos redes.
+  3. *Migración*, segmento por segmento, en orden de confianza: gestión, no confiable, restringido, interno, crítico. Lo menos crítico primero, para detectar problemas antes de tocar lo importante. Cada paso lista sus equipos, los que hay que cambiar a mano (tipos que suelen tener la dirección fija) y sus pruebas.
+  4. *Cierre del acceso*: quitar las reglas de transición y verificar el aislamiento (con la verificación del bloque 7).
+  5. *Limpieza*: retirar las subredes que dejan de usarse y volver a relevar.
+- **Rollback:** se apoya en que la configuración actual sigue activa hasta el final; cada fase dice cómo volver atrás, y el último recurso es restaurar los respaldos del primer paso.
+- **Neutral respecto del fabricante:** ningún comando ni sintaxis de configuración. Una prueba revisa que el texto no contenga comandos típicos de los fabricantes más comunes.
+- **Exportación** (§5): plan y arquitectura en PDF, JSON y Markdown; inventario, hallazgos, tabla de VLAN, plan de direccionamiento y matriz de comunicación en CSV, CSV para Excel en español (`;` y BOM), JSON y PDF. La arquitectura y las tablas de la propuesta usan la versión elegida o, si no se elige, la aceptada o la última. **La ruta la elige siempre el usuario en un diálogo del proceso principal**: la interfaz nunca envía rutas. Cada exportación se anota como `export` en el registro de actividad, con qué se exportó, el formato y si fue anonimizada.
+- **Anonimización** (opcional): quita las MAC, los nombres de los equipos (los que puso el usuario y los observados, también dentro de los textos), las notas, el cliente y la ubicación, y reemplaza el nombre de la red por "Red (anonimizada)". Conserva las IP, porque sin ellas el plan no sirve. **No revisa texto libre** que no sea uno de esos nombres conocidos (por ejemplo, el nombre o la descripción de una propuesta escritos por el usuario).
+- **PDF grandes (corrección de una limitación anterior):** los PDF y PNG se generaban cargando el HTML como URL `data:`, que Chromium limita a unos 2 MB; con el logo (unos 0,75 MB) un informe de más de unos 1,5 MB fallaba con `ERR_INVALID_URL`. Afectaba también al PDF del historial con muchos registros. Ahora el HTML se escribe en una carpeta temporal propia, la sesión aislada permite **solo esa URL exacta** mientras se genera y la carpeta se borra al terminar. Se probó con un HTML de 2,75 MB.
+
+Validación en Windows 11 (2026-12-10): `npm test` (335 pruebas, 3 saltadas por ser de Linux; 9 nuevas del plan y las exportaciones) y autoverificación de Electron (115 verificaciones). Las verificaciones nuevas generan un plan desde la pestaña, lo muestran, lo exportan a Markdown anonimizado desde la interfaz y a PDF, exportan el inventario a CSV para Excel desde la interfaz y la tabla de VLAN a JSON, y verifican que IPC rechace formatos desconocidos, la matriz sin propuesta y argumentos fuera de esquema (como una ruta). Las pantallas se revisaron con un perfil temporal sembrado. **No se usó ninguna red real.**
+
 ## 10. Riesgos
 
 1. **Tamaño:** mayor que las fases 1 a 10 juntas. Por eso el corte en dos versiones.
@@ -523,7 +557,7 @@ npm run test:electron
 npm run package:linux && npm run test:package
 ```
 
-La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), muestra el mapa y lo exporta a SVG y PNG, declara un segmento con VLAN en la pestaña Segmentación, marca un equipo como crítico en el inventario crea y guarda una propuesta en el Planificador hace una verificación de aislamiento contra 127.0.0.1 en la pestaña Seguridad (con el ping de iputils) y simula y acepta la propuesta en el Planificador. El PNG se genera en una ventana oculta fuera de pantalla (`offscreen`), esperando el primer cuadro antes de capturar (ver §9.3): confirmar que en Linux la imagen sale completa (abrirla, no solo verificar que exista).
+La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), muestra el mapa y lo exporta a SVG y PNG, declara un segmento con VLAN en la pestaña Segmentación, marca un equipo como crítico en el inventario crea y guarda una propuesta en el Planificador hace una verificación de aislamiento contra 127.0.0.1 en la pestaña Seguridad (con el ping de iputils) simula y acepta la propuesta en el Planificador, y genera el plan de implementación y lo exporta (Markdown anonimizado y PDF), además del inventario en CSV y la tabla de VLAN en JSON. Abrir el PDF del plan exportado (en la carpeta de la autoverificación) y comprobar que se ve completo, con el logo: en Linux, el HTML se carga desde un archivo temporal en `/tmp`. El PNG se genera en una ventana oculta fuera de pantalla (`offscreen`), esperando el primer cuadro antes de capturar (ver §9.3): confirmar que en Linux la imagen sale completa (abrirla, no solo verificar que exista).
 
 **4. Relevamiento de punta a punta en la red propia** (manual). Con la app (`npm start` o el `.deb`):
 
@@ -539,6 +573,7 @@ La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), m
    - el tiempo total para una /24 (anotarlo en `docs/validacion.md`);
    - en la pestaña Seguridad, una verificación de aislamiento hacia el gateway y otro equipo de la red, revisando que los resultados (abierto, cerrado, sin respuesta) coincidan con lo esperado;
    - en el Planificador, una propuesta desde la plantilla con direccionamiento y equipos asignados: simularla y revisar que los equipos que cambian de dirección, este equipo y las dependencias detectadas correspondan a la red.
+   - aceptar esa propuesta, generar el plan en la pestaña "Plan de implementación" y exportarlo a PDF, Markdown y JSON, con y sin anonimizar: el PDF y el Markdown deben abrirse bien, y el anonimizado no debe contener MAC ni nombres de equipos.
 
 **5. Diferencias esperables con Windows**, a confirmar:
 

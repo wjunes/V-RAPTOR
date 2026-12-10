@@ -1,0 +1,342 @@
+/**
+ * Informes de topología (fase 12, bloque 9, §5). Funciones puras.
+ *
+ * - Plan de implementación y arquitectura: el documento (services/topology/plan.js) se convierte
+ *   en una lista de bloques (títulos, párrafos, listas, tablas) y de ahí a HTML (para el PDF) o a
+ *   Markdown (para editarlo). El JSON es el documento mismo.
+ * - Tablas (inventario, VLAN, direccionamiento, matriz, hallazgos): CSV (con las mismas
+ *   protecciones que el historial), JSON y HTML para PDF.
+ *
+ * Todo el texto se escapa: en HTML con escapeHtml (y una CSP sin scripts ni recursos externos),
+ * en Markdown con barras invertidas, para que un nombre o una justificación no se interprete
+ * como formato.
+ */
+import { csvFromColumns, escapeHtml } from './export.js';
+
+const SEVERITY = { critical: 'Crítica', high: 'Alta', medium: 'Media', low: 'Baja', info: 'Informativa' };
+const CERTAINTY = { confirmed: 'Confirmado', probable: 'Probable', possible: 'Posible', unverifiable: 'No verificable' };
+const STATUS = { open: 'Abierto', accepted: 'Riesgo aceptado', resolved: 'Resuelto', 'false-positive': 'Falso positivo' };
+const TRUST = { untrusted: 'No confiable', restricted: 'Restringido', internal: 'Interno', critical: 'Crítico', management: 'Gestión' };
+const TYPE = { router: 'Router', switch: 'Switch', firewall: 'Firewall', 'access-point': 'Punto de acceso', server: 'Servidor', workstation: 'Estación de trabajo', printer: 'Impresora', 'ip-camera': 'Cámara IP', 'voip-phone': 'Teléfono IP', iot: 'Dispositivo IoT', unknown: 'Desconocido' };
+const CRIT = { critical: 'Crítico', normal: 'Normal', low: 'Baja' };
+const PHASE = { preparation: 'Preparación', build: 'Creación (sin corte)', migrate: 'Migración', enforce: 'Aplicación de la política', cleanup: 'Cierre' };
+const IMPACT = { none: 'Sin corte', brief: 'Corte breve' };
+const LEVEL = { blocker: 'Error', warning: 'Aviso', info: 'Info' };
+const AREA_ORIGIN = { observed: 'Observado', user: 'Declarado por el usuario' };
+
+const v = (x) => (x === null || x === undefined || x === '' ? '—' : String(x));
+const yes = (b) => (b === null || b === undefined ? 'No se sabe' : b ? 'Sí' : 'No');
+const typesText = (types) =>
+  Object.entries(types ?? {})
+    .map(([t, n]) => `${n} ${TYPE[t]?.toLowerCase() ?? t}`)
+    .join(', ') || '—';
+const devText = (d) => `${d.ip ?? `equipo ${d.id}`}${d.deviceName ? ` (${d.deviceName})` : ''}`;
+
+/* ---------- Bloques del plan y de la arquitectura ---------- */
+
+/**
+ * @param {object} doc  buildPlan(...) o buildArchitecture(...)
+ * @param {{ timeZone?: string }} [opts]
+ * @returns {object[]}  bloques: { h: 1|2|3, text } | { p, strong? } | { notice } | { list: string[] } | { table: { headers, rows } }
+ */
+export function documentBlocks(doc, { timeZone } = {}) {
+  const df = new Intl.DateTimeFormat('es', { timeZone, dateStyle: 'short', timeStyle: 'short' });
+  const date = (iso) => (iso ? df.format(new Date(iso)) : '—');
+  const b = [];
+  const h = (level, text) => b.push({ h: level, text });
+  const p = (text) => b.push({ p: text });
+  const list = (items) => items.length && b.push({ list: items });
+  const table = (headers, rows) => b.push({ table: { headers, rows: rows.map((r) => r.map(v)) } });
+
+  h(1, doc.title);
+  b.push({ notice: doc.notice });
+  const net = doc.network;
+  p(`Red: ${net.name}${net.client ? ` · Cliente: ${net.client}` : ''}${net.location ? ` · Ubicación: ${net.location}` : ''}. Generado el ${date(doc.generatedAt)} con V-RAPTOR ${doc.appVersion}.`);
+  if (doc.kind === 'plan') {
+    p(`Propuesta «${doc.proposal.name}», versión ${doc.proposal.version} (aceptada)${doc.proposal.note ? `: ${doc.proposal.note}` : ''}. ${doc.basis.runAt ? `Red actual según el relevamiento del ${date(doc.basis.runAt)}` : 'Sin relevamientos: red actual según los datos del usuario'} (${doc.basis.devices} equipo(s), ${doc.basis.currentSegments} segmento(s)).`);
+  }
+
+  // Estado actual.
+  const cur = doc.current;
+  h(2, 'Estado actual');
+  if (cur.segments.length) {
+    table(
+      ['Subred', 'Nombre', 'Origen', 'VLAN (indicada)', 'Gateway', 'Equipos', 'Tipos'],
+      cur.segments.map((s) => [s.cidr, s.name, AREA_ORIGIN[s.origin] ?? s.origin, s.vlan, s.gateways.join(', '), s.devices, typesText(s.types)]),
+    );
+  } else p('No hay segmentos observados ni declarados.');
+  if (cur.groups.length) list(cur.groups.map((g) => `${g.label}: ${g.devices} equipo(s) sin segmento conocido.`));
+  if (cur.infrastructure.length) {
+    h(3, 'Equipos de infraestructura detectados');
+    list(cur.infrastructure.map((d) => `${devText(d)} · ${TYPE[d.type] ?? d.type}`));
+  }
+  if (cur.findings) {
+    h(3, 'Hallazgos de seguridad activos');
+    const by = cur.findings.bySeverity;
+    p(`${cur.findings.total} activo(s): ${Object.entries(by).map(([k, n]) => `${SEVERITY[k]} ${n}`).join(', ')}.`);
+    list(cur.findings.top.map((f) => `${f.title} (${SEVERITY[f.severity]}, ${CERTAINTY[f.certainty]}${f.status !== 'open' ? `, ${STATUS[f.status]}` : ''})`));
+  }
+
+  // Arquitectura propuesta.
+  const arch = doc.kind === 'plan' ? doc.proposed : doc.proposal;
+  if (arch) {
+    h(2, doc.kind === 'plan' ? 'Arquitectura propuesta' : `Arquitectura propuesta: «${arch.name}», versión ${arch.version}${arch.accepted ? ' (aceptada)' : ''}`);
+    table(
+      ['Segmento', 'Perfil', 'Confianza', 'VLAN', 'Subred', 'Gateway', 'Rango asignable', 'Equipos', 'Aislamiento entre clientes', 'Registro de accesos'],
+      arch.segments.map((s) => [s.name, s.profile, TRUST[s.trust] ?? s.trust, s.vlanId, s.subnet, s.gateway, s.firstHost ? `${s.firstHost}–${s.lastHost} (${s.usable})` : null, s.devices, yes(s.clientIsolation), yes(s.logAccess)]),
+    );
+    h(3, 'Reglas (denegación por defecto)');
+    if (arch.rules.length) table(['Desde', 'Hacia', 'Servicios', 'Justificación'], arch.rules.map((r) => [r.from, r.to, r.services.join(', '), r.justification]));
+    else p('Sin reglas: todo el tráfico entre segmentos queda denegado.');
+    if (arch.notes) p(`Notas: ${arch.notes}`);
+  }
+
+  if (doc.kind === 'plan') {
+    h(2, 'VLAN');
+    if (doc.vlans.length) table(['VLAN', 'Nombre', 'Subred', 'Gateway', 'Confianza', 'Propósito'], doc.vlans.map((x) => [x.id, x.name, x.subnet, x.gateway, TRUST[x.trust] ?? x.trust, x.purpose]));
+    else p('La propuesta no define VLAN.');
+
+    h(2, 'Direccionamiento');
+    table(['Segmento', 'VLAN', 'Subred', 'Máscara', 'Gateway', 'Primera', 'Última', 'Asignables', 'Equipos', 'IPv6'], doc.addressing.map((a) => [a.segment, a.vlanId, a.subnet, a.mask, a.gateway, a.firstHost, a.lastHost, a.usable, a.assigned, a.ipv6]));
+
+    h(2, 'Equipos afectados');
+    if (doc.affected.length) {
+      table(
+        ['Equipo', 'MAC', 'Tipo', 'Hoy', 'Propuesto', 'Cambia de dirección', 'Dirección probablemente fija'],
+        doc.affected.map((a) => [devText(a), a.mac, TYPE[a.type] ?? a.type, a.from, a.to, yes(a.readdress), a.readdress ? yes(a.staticLikely) : '—']),
+      );
+    } else p('Ningún equipo cambia de segmento.');
+    if (doc.unassigned.length) {
+      h(3, 'Sin asignar');
+      list(doc.unassigned.map((a) => `${devText(a)} · ${TYPE[a.type] ?? a.type}${a.from ? ` · hoy en ${a.from}` : ''}`));
+    }
+
+    h(2, 'Cambios por tipo de equipo');
+    for (const [key, title] of [['switches', 'Switches'], ['routers', 'Routers y firewalls'], ['accessPoints', 'Puntos de acceso']]) {
+      const c = doc.changes[key];
+      h(3, title);
+      p(c.detected.length ? `Detectados: ${c.detected.map((d) => devText(d)).join(', ')}.` : 'No se detectó ninguno de este tipo en el inventario (puede haberlos: un switch no administrable no se ve).');
+      list(c.items);
+    }
+    if (doc.changes.guestSsid.length) {
+      h(3, 'SSID de invitados');
+      for (const g of doc.changes.guestSsid) {
+        p(`«${g.segment}» (VLAN ${v(g.vlanId)}):`);
+        list(g.items);
+      }
+    }
+
+    h(2, 'Pasos');
+    p('En este orden, para minimizar los cortes. Lo actual sigue funcionando hasta el final, lo que permite volver atrás.');
+    for (const s of doc.steps) {
+      h(3, `${s.n}. ${s.title}`);
+      p(`${PHASE[s.phase] ?? s.phase} · ${IMPACT[s.impact] ?? s.impact}. ${s.detail}`);
+      list(s.items);
+    }
+
+    h(2, 'Pruebas de validación');
+    table(['Prueba', 'Cómo', 'Resultado esperado'], doc.tests.map((t) => [t.title, t.how, t.expected.join(' ')]));
+
+    h(2, 'Rollback');
+    list(doc.rollback.map((r) => `${r.title}: ${r.detail}`));
+
+    if (doc.warnings.length) {
+      h(2, 'Avisos de la simulación');
+      list(doc.warnings.map((w) => `${LEVEL[w.level] ?? w.level} (${CERTAINTY[w.certainty] ?? w.certainty}): ${w.title}${w.detail ? ` ${w.detail}` : ''}`));
+    }
+    h(2, 'Seguridad de la propuesta');
+    p(doc.security.total ? `${doc.security.total} hallazgo(s) activo(s): ${Object.entries(doc.security.bySeverity).map(([k, n]) => `${SEVERITY[k]} ${n}`).join(', ')}.` : 'Sin hallazgos activos en esta versión.');
+    list(doc.security.top.map((f) => `${f.title} (${SEVERITY[f.severity]}, ${CERTAINTY[f.certainty]}${f.status !== 'open' ? `, ${STATUS[f.status]}` : ''})`));
+  }
+
+  h(2, 'Limitaciones');
+  list(doc.limitations);
+  return b;
+}
+
+const STYLE = `
+  @page { size: A4; margin: 14mm 12mm 16mm; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; font-size: 9pt; color: #18202a; margin: 0; }
+  header { display: flex; align-items: center; gap: 14px; border-bottom: 2px solid #1f5fbf; padding-bottom: 8px; margin-bottom: 10px; }
+  header img { width: 48px; height: 48px; object-fit: contain; }
+  h1 { font-size: 15pt; margin: 0; }
+  h2 { font-size: 12pt; margin: 18px 0 6px; border-bottom: 1px solid #d5dbe3; padding-bottom: 2px; }
+  h3 { font-size: 10pt; margin: 12px 0 4px; }
+  p { margin: 4px 0; }
+  .notice { border: 1px solid #b26a00; background: #fff4e0; padding: 6px 10px; font-weight: 600; margin: 8px 0; }
+  table { border-collapse: collapse; width: 100%; margin: 4px 0; }
+  th, td { border-bottom: 1px solid #d5dbe3; padding: 3px 5px; text-align: left; vertical-align: top; }
+  th { background: #eef1f5; font-weight: 600; font-size: 8pt; }
+  tr { page-break-inside: avoid; }
+  ul { margin: 4px 0; padding-left: 18px; }
+  li { margin: 2px 0; }
+  .meta { color: #4f5b69; font-size: 8.5pt; }`;
+
+function htmlPage(title, body, { logoDataUri = null, landscape = false } = {}) {
+  return `<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<title>${escapeHtml(title)} · V-RAPTOR</title>
+<style>${STYLE}${landscape ? '\n  @page { size: A4 landscape; }' : ''}</style></head><body>
+<header>${logoDataUri ? `<img src="${escapeHtml(logoDataUri)}" alt="">` : ''}<div><h1>${escapeHtml(title)}</h1><div class="meta">V-RAPTOR</div></div></header>
+${body}
+</body></html>`;
+}
+
+/** HTML autocontenido para imprimir a PDF. */
+export function blocksToHtml(blocks, meta = {}) {
+  const [first, ...rest] = blocks;
+  const body = rest
+    .map((x) => {
+      if (x.h) return `<h${x.h}>${escapeHtml(x.text)}</h${x.h}>`;
+      if (x.notice) return `<p class="notice">${escapeHtml(x.notice)}</p>`;
+      if (x.p !== undefined) return `<p>${escapeHtml(x.p)}</p>`;
+      if (x.list) return `<ul>${x.list.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul>`;
+      if (x.table) return `<table><thead><tr>${x.table.headers.map((t) => `<th>${escapeHtml(t)}</th>`).join('')}</tr></thead><tbody>${x.table.rows.map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+      return '';
+    })
+    .join('\n');
+  return htmlPage(first.text, body, meta);
+}
+
+/** Texto seguro para Markdown: sin saltos de línea y con los caracteres de formato escapados. */
+export function mdEscape(text) {
+  return String(text ?? '')
+    .replace(/\r?\n/g, ' ')
+    .replace(/([\\`*_[\]<>#|~])/g, '\\$1')
+    .replace(/^(\s*)([-=+])/, '$1\\$2')
+    .replace(/^(\d+)\.(\s)/, '$1\\.$2');
+}
+
+export function blocksToMarkdown(blocks) {
+  const out = [];
+  for (const x of blocks) {
+    if (x.h) out.push(`${'#'.repeat(x.h)} ${mdEscape(x.text)}`, '');
+    else if (x.notice) out.push(`> **${mdEscape(x.notice)}**`, '');
+    else if (x.p !== undefined) out.push(mdEscape(x.p), '');
+    else if (x.list) out.push(...x.list.map((i) => `- ${mdEscape(i)}`), '');
+    else if (x.table) {
+      out.push(`| ${x.table.headers.map(mdEscape).join(' | ')} |`, `| ${x.table.headers.map(() => '---').join(' | ')} |`);
+      for (const r of x.table.rows) out.push(`| ${r.map(mdEscape).join(' | ')} |`);
+      out.push('');
+    }
+  }
+  return `${out.join('\n').trimEnd()}\n`;
+}
+
+/* ---------- Tablas ---------- */
+
+/** Columnas de cada tabla exportable: [encabezado, (fila) => valor, tipo]. */
+export const TABLES = Object.freeze({
+  inventory: {
+    title: 'Inventario de equipos',
+    columns: [
+      ['IP', (d) => d.ip],
+      ['MAC', (d) => d.mac],
+      ['MAC aleatoria', (d) => (d.macRandom ? 'Sí' : 'No')],
+      ['Nombre', (d) => d.userName ?? d.hostname],
+      ['Tipo', (d) => TYPE[d.userType ?? d.inferredType] ?? d.userType ?? d.inferredType],
+      ['Origen del tipo', (d) => (d.userType ? 'Usuario' : 'Inferido')],
+      ['Certeza del tipo', (d) => (d.userType ? null : CERTAINTY[d.inferredTypeCertainty])],
+      ['Sistema estimado', (d) => d.os],
+      ['Criticidad', (d) => CRIT[d.userCriticality] ?? null],
+      ['Segmento', (d) => d.segmentLabel],
+      ['VLAN (indicada)', (d) => d.vlanId],
+      ['Puertos abiertos', (d) => (d.openPorts ?? []).join(' ')],
+      ['Visto por primera vez', (d) => d.firstSeenAt, 'date'],
+      ['Visto por última vez', (d) => d.lastSeenAt, 'date'],
+      ['Notas', (d) => d.userNotes],
+    ],
+    limitations: ['Lo que se ve desde este equipo: un equipo que no responde y no está en la tabla de vecinos no aparece.', 'El tipo y el sistema son estimaciones con su certeza; la VLAN es la que indicó el usuario.'],
+  },
+  vlans: {
+    title: 'Tabla de VLAN de la propuesta',
+    columns: [
+      ['VLAN', (x) => x.id, 'num'],
+      ['Nombre', (x) => x.name],
+      ['Subred', (x) => x.subnet],
+      ['Gateway', (x) => x.gateway],
+      ['Confianza', (x) => TRUST[x.trust] ?? x.trust],
+      ['Propósito', (x) => x.purpose],
+    ],
+    limitations: ['Es el diseño de la propuesta: no refleja la configuración actual de los switches.'],
+  },
+  addressing: {
+    title: 'Plan de direccionamiento de la propuesta',
+    columns: [
+      ['Segmento', (a) => a.segment],
+      ['VLAN', (a) => a.vlanId, 'num'],
+      ['Subred', (a) => a.subnet],
+      ['Máscara', (a) => a.mask],
+      ['Gateway', (a) => a.gateway],
+      ['Primera asignable', (a) => a.firstHost],
+      ['Última asignable', (a) => a.lastHost],
+      ['Asignables', (a) => a.usable, 'num'],
+      ['Equipos asignados', (a) => a.assigned, 'num'],
+      ['IPv6', (a) => a.ipv6],
+    ],
+    limitations: ['Es el diseño de la propuesta. Las direcciones fijas y las reservas DHCP de cada equipo se definen al implementarla.'],
+  },
+  matrix: {
+    title: 'Matriz de comunicación de la propuesta',
+    columns: [
+      ['Desde', (r) => r.from],
+      ['Hacia', (r) => r.to],
+      ['Servicios', (r) => r.services.join(', ')],
+      ['Justificación', (r) => r.justification],
+    ],
+    limitations: ['Denegación por defecto: lo que no figura está denegado. El tráfico dentro de un segmento se controla con el aislamiento entre clientes.'],
+  },
+  findings: {
+    title: 'Hallazgos de seguridad',
+    columns: [
+      ['Ámbito', (f) => f.scopeLabel],
+      ['Regla', (f) => f.ruleLabel],
+      ['Título', (f) => f.title],
+      ['Severidad', (f) => SEVERITY[f.severity]],
+      ['Certeza', (f) => CERTAINTY[f.certainty]],
+      ['Estado', (f) => STATUS[f.status]],
+      ['Nota del estado', (f) => f.statusNote],
+      ['Descripción', (f) => f.description],
+      ['Evidencias', (f) => (f.evidence ?? []).join(' | ')],
+      ['Impacto', (f) => f.impact],
+      ['Recomendación', (f) => f.recommendation],
+      ['Limitaciones', (f) => f.limitations],
+    ],
+    limitations: ['La certeza dice cuánto está probado el hecho; la severidad, qué tan grave sería. Una condición de riesgo no es una vulnerabilidad confirmada.'],
+  },
+});
+
+export const TABLE_KINDS = Object.freeze(Object.keys(TABLES));
+
+/**
+ * @param {string} kind
+ * @param {object[]} rows
+ * @param {{ format: 'csv'|'csv-es'|'json'|'pdf', meta: { appVersion, exportedAt, timeZone?, network: { name }, subtitle?: string|null, anonymized: boolean, logoDataUri? } }} o
+ * @returns {string}  CSV o JSON; para 'pdf', el HTML a imprimir
+ */
+export function exportTable(kind, rows, { format, meta }) {
+  const t = TABLES[kind];
+  if (format === 'csv' || format === 'csv-es') return csvFromColumns(t.columns, rows, { variant: format, timeZone: meta.timeZone });
+  const cells = rows.map((r) => Object.fromEntries(t.columns.map(([hd, get]) => [hd, get(r) ?? null])));
+  if (format === 'json') {
+    return `${JSON.stringify({ generator: { name: 'V-RAPTOR', version: meta.appVersion }, exportedAt: meta.exportedAt, kind, title: t.title, network: meta.network.name, subtitle: meta.subtitle ?? null, anonymized: meta.anonymized, count: rows.length, limitations: t.limitations, rows: cells }, null, 2)}\n`;
+  }
+  const df = new Intl.DateTimeFormat('es', { timeZone: meta.timeZone, dateStyle: 'short', timeStyle: 'short' });
+  const fmt = (x, type) => (x === null || x === undefined || x === '' ? '—' : type === 'date' ? df.format(new Date(x)) : String(x));
+  const blocks = [
+    { h: 1, text: t.title },
+    { p: `Red: ${meta.network.name}${meta.subtitle ? ` · ${meta.subtitle}` : ''} · Generado el ${df.format(new Date(meta.exportedAt))} con V-RAPTOR ${meta.appVersion} · ${rows.length} fila(s)${meta.anonymized ? ' · Anonimizado' : ''}` },
+    rows.length ? { table: { headers: t.columns.map(([hd]) => hd), rows: rows.map((r) => t.columns.map(([, get, type]) => fmt(get(r), type))) } } : { p: 'Sin filas.' },
+    { h: 2, text: 'Limitaciones' },
+    { list: t.limitations },
+  ];
+  return blocksToHtml(blocks, { logoDataUri: meta.logoDataUri, landscape: t.columns.length > 7 });
+}
+
+/** Nombre de archivo sugerido: v-raptor-plan-oficina-2026-12-10.md */
+export function topologyFileName(what, networkName, format, now = new Date()) {
+  const safe = String(networkName ?? '').replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'red';
+  const ext = { 'csv-es': 'csv', markdown: 'md' }[format] ?? format;
+  return `v-raptor-${what}-${safe}-${now.toISOString().slice(0, 10)}.${ext}`;
+}

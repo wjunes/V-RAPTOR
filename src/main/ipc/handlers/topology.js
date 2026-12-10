@@ -26,6 +26,11 @@
  *  Simulación (bloque 8). No escribe en los datos observados; aceptar solo marca la versión:
  *  topo:simulate { proposalId, version, document } (document: copia sin guardar, o null)
  *  topo:acceptProposal { proposalId, version, acknowledgeWarnings } · topo:withdrawAcceptance { proposalId }
+ *  Plan de implementación y exportación (bloque 9). La ruta del archivo la elige el usuario en el
+ *  diálogo nativo; la interfaz nunca envía rutas:
+ *  topo:generatePlan { proposalId } · topo:listPlans { networkId } · topo:getPlan { planId }
+ *  topo:exportPlan { planId, format, anonymize } · topo:exportArchitecture { networkId, proposalId, version, format, anonymize }
+ *  topo:exportTable { networkId, kind, proposalId, version, format, anonymize }
  *  topo:setFindingStatus { findingId, status, note } → estado que asigna el usuario
  *  topo:startIsolation { networkId, origin, targets, icmp, authorization } → { jobId } (se cancela con topo:cancel)
  * Eventos: 'topo:event' (ver preload); los de la verificación llevan kind = 'isolation'.
@@ -34,6 +39,7 @@ import { arrayOf, boolean, integer, none, nullable, object, oneOf, optional, str
 import { CRITICALITY, DEVICE_TYPES, FINDING_STATUS } from '../../../core/topology-model.js';
 import { ISOLATION_LIMITS } from '../../../services/topology/security.js';
 import { PROFILE_DEFAULTS, PROPOSAL_DOCUMENT } from '../../../services/topology/planner.js';
+import { TABLE_KINDS } from '../../../reports/topology.js';
 import { MAX_ENTRIES } from '../../../services/topology/scope.js';
 
 const id = integer({ min: 1 });
@@ -87,6 +93,12 @@ export const SCHEMAS = Object.freeze({
   simulate: object({ proposalId: id, version: nullable(integer({ min: 1 })), document: nullable(PROPOSAL_DOCUMENT) }),
   acceptProposal: object({ proposalId: id, version: integer({ min: 1 }), acknowledgeWarnings: boolean() }),
   withdrawAcceptance: object({ proposalId: id }),
+  generatePlan: object({ proposalId: id }),
+  listPlans: object({ networkId: id }),
+  getPlan: object({ planId: id }),
+  exportPlan: object({ planId: id, format: oneOf(['pdf', 'json', 'markdown']), anonymize: boolean() }),
+  exportArchitecture: object({ networkId: id, proposalId: nullable(id), version: nullable(integer({ min: 1 })), format: oneOf(['pdf', 'json', 'markdown']), anonymize: boolean() }),
+  exportTable: object({ networkId: id, kind: oneOf(TABLE_KINDS), proposalId: nullable(id), version: nullable(integer({ min: 1 })), format: oneOf(['csv', 'csv-es', 'json', 'pdf']), anonymize: boolean() }),
   setFindingStatus: object({ findingId: id, status: oneOf(FINDING_STATUS), note: nullable(string({ maxLength: 500 })) }),
   startIsolation: object({
     networkId: id,
@@ -137,6 +149,12 @@ export function registerTopologyHandlers(router, service) {
   router.register('topo:simulate', { validate: SCHEMAS.simulate, handler: (input) => service.simulate(input) });
   router.register('topo:acceptProposal', { validate: SCHEMAS.acceptProposal, handler: (input) => service.acceptProposal(input) });
   router.register('topo:withdrawAcceptance', { validate: SCHEMAS.withdrawAcceptance, handler: (input) => service.withdrawAcceptance(input) });
+  router.register('topo:generatePlan', { validate: SCHEMAS.generatePlan, handler: (input) => service.generatePlan(input) });
+  router.register('topo:listPlans', { validate: SCHEMAS.listPlans, handler: (input) => service.listPlans(input) });
+  router.register('topo:getPlan', { validate: SCHEMAS.getPlan, handler: (input) => service.getPlan(input) });
+  router.register('topo:exportPlan', { validate: SCHEMAS.exportPlan, handler: (input) => service.exportPlan(input) });
+  router.register('topo:exportArchitecture', { validate: SCHEMAS.exportArchitecture, handler: (input) => service.exportArchitecture(input) });
+  router.register('topo:exportTable', { validate: SCHEMAS.exportTable, handler: (input) => service.exportTable(input) });
   router.register('topo:setFindingStatus', { validate: SCHEMAS.setFindingStatus, handler: (input) => service.setFindingStatus(input) });
   router.register('topo:startIsolation', { validate: SCHEMAS.startIsolation, handler: (input) => service.startIsolation(input) });
   router.register('topo:suggestAssignment', { validate: SCHEMAS.suggestAssignment, handler: (input) => service.suggestAssignment(input) });

@@ -447,6 +447,43 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
       return this.getProposal(proposalId);
     },
 
+    /**
+     * Guarda un plan de implementación generado de una versión de propuesta. Los planes no se
+     * modifican: cada generación es una fila nueva. Anota 'plan-generated' en el registro.
+     */
+    savePlan({ proposalId, version, appVersion, title, document }) {
+      const p = this.getProposal(proposalId);
+      const versionId = p && this.versionId(proposalId, version);
+      if (!versionId) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La versión indicada no existe.', detail: `proposal ${proposalId} v${version}` });
+      return tx(() => {
+        const id = Number(db.prepare('INSERT INTO plans (proposal_version_id, created_at, app_version, title, document_json) VALUES (?, ?, ?, ?, ?)').run(versionId, ts(), appVersion, title, JSON.stringify(document)).lastInsertRowid);
+        logActivity('plan-generated', p.networkId, { planId: id, proposalId, version });
+        return id;
+      });
+    },
+
+    /** Planes de una red, del más nuevo al más viejo (sin el documento). */
+    listPlans(networkId) {
+      return db
+        .prepare(
+          `SELECT pl.id, pl.created_at, pl.app_version, pl.title, v.version, p.id AS proposal_id, p.name AS proposal_name
+           FROM plans pl JOIN proposal_versions v ON v.id = pl.proposal_version_id JOIN proposals p ON p.id = v.proposal_id
+           WHERE p.network_id = ? ORDER BY pl.created_at DESC, pl.id DESC`,
+        )
+        .all(networkId)
+        .map((r) => ({ id: r.id, createdAt: r.created_at, appVersion: r.app_version, title: r.title, proposalId: r.proposal_id, proposalName: r.proposal_name, version: r.version }));
+    },
+
+    getPlan(id) {
+      const r = db
+        .prepare(
+          `SELECT pl.*, v.version, p.id AS proposal_id, p.network_id FROM plans pl
+           JOIN proposal_versions v ON v.id = pl.proposal_version_id JOIN proposals p ON p.id = v.proposal_id WHERE pl.id = ?`,
+        )
+        .get(id);
+      return r && { id: r.id, networkId: r.network_id, proposalId: r.proposal_id, version: r.version, createdAt: r.created_at, appVersion: r.app_version, title: r.title, document: JSON.parse(r.document_json) };
+    },
+
     listVersions(proposalId) {
       return db.prepare('SELECT * FROM proposal_versions WHERE proposal_id = ? ORDER BY version DESC').all(proposalId).map((r) => toVersion(r, { withDocument: false }));
     },

@@ -1,0 +1,378 @@
+/**
+ * Plan de implementación y arquitectura (fase 12, bloque 9, §3.8 y §5). Funciones puras.
+ *
+ * El plan se arma a partir de una versión **aceptada** de una propuesta, de su simulación
+ * (bloque 8) y de la red actual. Es un documento JSON (esquema propio, `schemaVersion: 1`) que
+ * después se presenta en la app y se exporta a PDF, JSON y Markdown (src/reports/topology.js).
+ *
+ * - Neutral respecto del fabricante: dice *qué* configurar, nunca con qué comandos.
+ * - Todo el documento lleva la marca de *propuesta que requiere revisión técnica*.
+ * - Orden de los pasos: el que minimiza los cortes. Primero lo que no afecta a nadie (respaldos,
+ *   VLAN, interfaces, DHCP y reglas de los segmentos nuevos, con reglas de transición hacia las
+ *   subredes actuales); después la gestión; después cada segmento, de menor a mayor criticidad;
+ *   al final se quitan las reglas de transición y, tras un período de estabilidad, lo viejo.
+ * - El rollback se apoya en eso: lo viejo sigue funcionando hasta el último paso.
+ *
+ * `anonymize` quita las MAC, los nombres de equipos y los datos del cliente de cualquier documento.
+ */
+import { formatIp, parseCidr, usableHosts } from '../../core/cidr.js';
+import { criticalityOf, effectiveType, isSelfDevice } from './segmentation.js';
+import { ENDPOINTS, SERVICES, communicationMatrix } from './planner.js';
+import { TYPE_LABEL } from './map.js';
+
+export const PLAN_NOTICE =
+  'Propuesta que requiere revisión técnica. La generó V-RAPTOR a partir de lo que se observa desde un solo equipo y de los datos que indicó el usuario. No incluye comandos de configuración: adáptela a los equipos de la red y revísela con quien los administra antes de aplicarla.';
+
+const TRUST_ORDER = { management: 0, untrusted: 1, restricted: 2, internal: 3, critical: 4 };
+const TRUST_NAME = { untrusted: 'no confiable', restricted: 'restringido', internal: 'interno', critical: 'crítico', management: 'gestión' };
+const INFRA = { router: 'routers', firewall: 'firewalls', switch: 'switches', 'access-point': 'puntos de acceso' };
+const svcLabel = (k) => SERVICES[k]?.label ?? k;
+const typeName = (t) => (TYPE_LABEL[t] ?? t).toLowerCase();
+
+/** Equipo con sus datos estructurados (para anonimizar sin tocar los textos a mano). */
+function deviceBrief(d) {
+  return { id: d.id, ip: d.ip ?? null, mac: d.mac ?? null, deviceName: d.userName ?? d.hostname ?? null, type: effectiveType(d), criticality: criticalityOf(d)?.value ?? null, self: isSelfDevice(d) };
+}
+
+/** Rango y datos de direccionamiento de un segmento propuesto. */
+function addressingOf(s) {
+  const c = s.ipv4 ? parseCidr(s.ipv4) : null;
+  if (!c || c.family !== 4) return { subnet: s.ipv4, mask: null, firstHost: null, lastHost: null, usable: null };
+  const h = usableHosts(c);
+  const mask = formatIp(4, ((1n << 32n) - 1n) ^ ((1n << BigInt(32 - c.prefix)) - 1n));
+  return { subnet: c.text, mask, firstHost: formatIp(4, h.first), lastHost: formatIp(4, h.last), usable: Number(h.count) };
+}
+
+/** Segmentos actuales (lo que hay hoy), desde la segmentación del bloque 5. */
+function currentState(segmentation, devices, currentFindings) {
+  const byId = new Map(devices.map((d) => [d.id, d]));
+  return {
+    segments: segmentation.segments.map((s) => ({
+      cidr: s.cidr,
+      name: s.name,
+      origin: s.origin,
+      vlan: s.vlan?.id ?? null,
+      gateways: s.gateways.length ? s.gateways : s.userGateway ? [s.userGateway] : [],
+      devices: s.deviceIds.length,
+      types: countTypes(s.deviceIds.map((id) => byId.get(id)).filter(Boolean)),
+    })),
+    groups: segmentation.groups.filter((g) => g.deviceIds.length).map((g) => ({ label: g.label, devices: g.deviceIds.length })),
+    devices: devices.length,
+    infrastructure: devices.filter((d) => INFRA[effectiveType(d)]).map(deviceBrief),
+    findings: currentFindings ? summarizeFindings(currentFindings) : null,
+  };
+}
+
+function countTypes(list) {
+  const out = {};
+  for (const d of list) {
+    const t = effectiveType(d);
+    out[t] = (out[t] ?? 0) + 1;
+  }
+  return out;
+}
+
+function summarizeFindings(findings) {
+  const active = findings.filter((f) => f.status === 'open' || f.status === 'accepted');
+  const by = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+  for (const f of active) by[f.severity]++;
+  return { total: active.length, bySeverity: by, top: active.filter((f) => ['critical', 'high', 'medium'].includes(f.severity)).slice(0, 15).map((f) => ({ title: f.title, severity: f.severity, certainty: f.certainty, status: f.status })) };
+}
+
+/** Arquitectura propuesta: segmentos con su direccionamiento, VLAN y reglas. */
+function proposedArchitecture(doc, { profiles, devices }) {
+  const profileByKey = new Map(profiles.map((p) => [p.key, p]));
+  const byId = new Map(devices.map((d) => [d.id, d]));
+  const segName = new Map(doc.segments.map((s) => [s.key, s.name || s.key]));
+  const endpoint = (e) => ENDPOINTS[e] ?? segName.get(e) ?? e;
+  const segments = doc.segments.map((s) => {
+    const p = profileByKey.get(s.profileKey);
+    return {
+      key: s.key,
+      name: s.name || s.key,
+      profile: p?.name ?? null,
+      trust: p?.defaults.trust ?? null,
+      vlanId: s.vlanId,
+      ...addressingOf(s),
+      gateway: s.gateway,
+      ipv6: s.ipv6,
+      clientIsolation: s.clientIsolation,
+      logAccess: s.logAccess,
+      description: s.description,
+      devices: s.deviceIds.length,
+      types: countTypes(s.deviceIds.map((id) => byId.get(id)).filter(Boolean)),
+    };
+  });
+  return {
+    segments,
+    rules: doc.rules.map((r) => ({ from: endpoint(r.from), to: endpoint(r.to), services: r.services.map(svcLabel), justification: r.justification })),
+    matrix: communicationMatrix(doc).map((c) => ({ from: endpoint(c.from), to: endpoint(c.to), services: c.services.map(svcLabel) })),
+    notes: doc.notes,
+  };
+}
+
+/** VLAN, direccionamiento y reglas de una propuesta (para exportarlos como tablas). */
+export function proposalTables(doc, { profiles = [], devices = [] } = {}) {
+  const arch = proposedArchitecture(doc, { profiles, devices });
+  return {
+    vlans: arch.segments.filter((s) => s.vlanId).map((s) => ({ id: s.vlanId, name: s.name, subnet: s.subnet, gateway: s.gateway, trust: s.trust, purpose: s.profile ?? s.description ?? null })),
+    addressing: arch.segments.map((s) => ({ segment: s.name, vlanId: s.vlanId, subnet: s.subnet, mask: s.mask, gateway: s.gateway, firstHost: s.firstHost, lastHost: s.lastHost, usable: s.usable, assigned: s.devices, ipv6: s.ipv6 })),
+    rules: arch.rules,
+  };
+}
+
+/**
+ * Documento de arquitectura (estado actual y, si se indica, la propuesta). Sin pasos.
+ */
+export function buildArchitecture({ network, segmentation, devices, currentFindings = null, proposal = null, profiles = [], generatedAt, appVersion }) {
+  return {
+    schemaVersion: 1,
+    kind: 'architecture',
+    title: `Arquitectura de la red ${network.name}`,
+    generatedAt,
+    appVersion,
+    notice: PLAN_NOTICE,
+    network: { name: network.name, client: network.client ?? null, location: network.location ?? null },
+    current: currentState(segmentation, devices, currentFindings),
+    proposal: proposal ? { name: proposal.name, version: proposal.version, accepted: proposal.accepted, ...proposedArchitecture(proposal.document, { profiles, devices }) } : null,
+    limitations: baseLimitations(),
+  };
+}
+
+function baseLimitations() {
+  return [
+    'Lo actual es lo que se ve desde el equipo que hizo los relevamientos: no incluye la topología física, las VLAN que no indicó el usuario ni las reglas que hoy aplica la red.',
+    'El tipo de cada equipo es una estimación con su certeza; los nombres son los que resolvió el DNS o los que indicó el usuario.',
+  ];
+}
+
+/**
+ * Plan de implementación de una versión aceptada.
+ *
+ * @param {object} o
+ * @param {object} o.network
+ * @param {{ id: number, name: string, version: number, document: object, note?: string|null }} o.proposal
+ * @param {object} o.simulation   simulateProposal(document, ...) con el inventario de hoy
+ * @param {object} o.segmentation analyzeSegmentation(...) de la red actual
+ * @param {object[]} o.devices    inventario
+ * @param {object[]} o.profiles
+ * @param {object[]} [o.proposalFindings]  hallazgos de seguridad de la versión
+ * @param {object[]} [o.currentFindings]   hallazgos de la red actual
+ */
+export function buildPlan({ network, proposal, simulation, segmentation, devices, profiles, proposalFindings = [], currentFindings = null, generatedAt, appVersion }) {
+  const doc = proposal.document;
+  const arch = proposedArchitecture(doc, { profiles, devices });
+  const byId = new Map(devices.map((d) => [d.id, d]));
+  const segByKey = new Map(arch.segments.map((s) => [s.key, s]));
+  const simSeg = new Map(simulation.segments.map((s) => [s.key, s]));
+  const name = (s) => `«${s.name}»`;
+
+  // Equipos afectados: los que cambian de segmento o de dirección, con la dirección de hoy (para el rollback).
+  const affected = simulation.devices.moves.map((m) => {
+    const d = byId.get(m.deviceId);
+    return { ...deviceBrief(d ?? { id: m.deviceId }), from: m.from, to: m.to, toKey: m.toKey, readdress: m.readdress, staticLikely: m.staticLikely };
+  });
+  const unassigned = simulation.devices.unassigned.map((m) => ({ ...deviceBrief(byId.get(m.deviceId) ?? { id: m.deviceId }), from: m.from }));
+
+  const { vlans, addressing } = proposalTables(doc, { profiles, devices });
+
+  const ordered = [...arch.segments].sort((a, b) => (TRUST_ORDER[a.trust] ?? 3) - (TRUST_ORDER[b.trust] ?? 3) || a.name.localeCompare(b.name));
+  const withDevices = ordered.filter((s) => s.devices > 0);
+  const untrusted = arch.segments.filter((s) => s.trust === 'untrusted');
+  const retired = simulation.retired;
+  const hasRetired = retired.length > 0;
+  const infraOf = (t) => devices.filter((d) => effectiveType(d) === t).map(deviceBrief);
+  const wanToInternet = new Set(doc.rules.filter((r) => r.to === 'internet').map((r) => r.from));
+  const inbound = doc.rules.filter((r) => r.from === 'internet');
+  const hasVoip = arch.segments.some((s) => s.profile && doc.segments.find((x) => x.key === s.key)?.profileKey === 'voip') || devices.some((d) => effectiveType(d) === 'voip-phone');
+  const selfMove = affected.find((a) => a.self);
+  const remoteRisk = simulation.impacts.some((i) => i.id === 'remote-admin:self');
+
+  /* ---------- Cambios por tipo de equipo (sin comandos) ---------- */
+
+  const changes = {
+    switches: {
+      detected: infraOf('switch'),
+      items: [
+        vlans.length ? `Crear las VLAN: ${vlans.map((v) => `${v.id} (${v.name})`).join(', ')}.` : 'La propuesta no define VLAN: sin VLAN, los segmentos no quedan separados en los switches.',
+        'Llevar esas VLAN etiquetadas por los enlaces troncales: entre switches, hacia el router o firewall y hacia los puntos de acceso que publiquen más de una red.',
+        ...withDevices.map((s) => `Puertos de acceso de los equipos de ${name(s)}: VLAN ${s.vlanId ?? '(sin definir)'} sin etiquetar (${s.devices} equipo(s); ver "Equipos afectados").`),
+        hasVoip ? 'VoIP: en los puertos con teléfono y un equipo detrás, VLAN de datos sin etiquetar y VLAN de voz etiquetada; LLDP-MED (o la opción DHCP equivalente) para que el teléfono aprenda la VLAN de voz; prioridad para el tráfico de voz.' : null,
+        'No usar la VLAN 1 para tráfico de usuarios y dejar los puertos libres en una VLAN sin uso o deshabilitados.',
+        'Los switches no administrables no manejan VLAN: los equipos conectados a uno quedan todos en la misma VLAN que el puerto del switch administrable al que se conecta.',
+      ].filter(Boolean),
+    },
+    routers: {
+      detected: [...infraOf('router'), ...infraOf('firewall')],
+      items: [
+        ...arch.segments.map((s) => `Interfaz (o subinterfaz) de ${name(s)} en la VLAN ${s.vlanId ?? '(sin definir)'}: ${s.gateway ?? '(sin gateway)'} ${s.mask ? `máscara ${s.mask}` : ''} (${s.subnet ?? 'sin subred'}).`.replace(/\s+\(/, ' (')),
+        ...arch.segments.filter((s) => s.devices > 0 || s.trust === 'untrusted').map((s) => `DHCP de ${name(s)}: ámbito ${s.firstHost && s.lastHost ? `dentro de ${s.firstHost}–${s.lastHost}` : '(sin subred)'}, excluyendo el gateway ${s.gateway ?? ''} y las direcciones fijas; o relay (ip helper) hacia el servidor DHCP central si queda en otro segmento.`),
+        'Política entre segmentos con denegación por defecto: solo lo que permite la matriz de comunicación (ver "Reglas"). Cada regla con su justificación como comentario.',
+        ...arch.segments.filter((s) => s.logAccess).map((s) => `Registrar los accesos permitidos hacia ${name(s)}.`),
+        wanToInternet.size ? `Salida a Internet (NAT) para: ${[...wanToInternet].map((k) => name(segByKey.get(k) ?? { name: k })).join(', ')}.` : 'Ningún segmento tiene salida a Internet en la propuesta.',
+        inbound.length ? `Accesos desde Internet (publicación): ${inbound.map((r) => `hacia ${name(segByKey.get(r.to) ?? { name: ENDPOINTS[r.to] ?? r.to })}: ${r.services.map(svcLabel).join(', ')}`).join('; ')}. Publicar solo lo indicado.` : null,
+        hasRetired ? `Durante la migración, reglas de transición que permiten el tráfico entre los segmentos nuevos y las subredes actuales (${retired.map((r) => r.cidr).join(', ')}); se quitan en el paso final.` : null,
+      ].filter(Boolean),
+    },
+    accessPoints: {
+      detected: infraOf('access-point'),
+      items: [
+        'Una red inalámbrica (SSID) por segmento que necesite acceso inalámbrico, asociada a su VLAN.',
+        'La gestión de los puntos de acceso, en el segmento de gestión o de infraestructura.',
+        ...arch.segments.filter((s) => s.clientIsolation).map((s) => `Aislamiento entre clientes en la red inalámbrica de ${name(s)}.`),
+      ],
+    },
+    guestSsid: untrusted.map((s) => ({
+      segment: s.name,
+      vlanId: s.vlanId,
+      items: [
+        `SSID propio asociado a la VLAN ${s.vlanId ?? '(sin definir)'} (${s.subnet ?? 'sin subred'}).`,
+        'Seguridad WPA2 o WPA3 con una clave que se cambia periódicamente, o un portal cautivo si existe.',
+        s.clientIsolation ? 'Aislamiento entre clientes activado.' : 'La propuesta no activa el aislamiento entre clientes: conviene activarlo en una red de invitados.',
+        'Sin acceso a los segmentos internos ni a la gestión: solo DHCP, DNS e Internet según la matriz.',
+        'Opcional: límite de ancho de banda por cliente.',
+      ],
+    })),
+  };
+
+  /* ---------- Pasos ---------- */
+
+  const steps = [];
+  const step = (phase, title, detail, { impact = 'none', items = [], tests = [] } = {}) => steps.push({ n: steps.length + 1, phase, title, detail, impact, items, tests });
+
+  step('preparation', 'Respaldar la configuración', 'Guardar una copia de la configuración de switches, routers, firewalls y puntos de acceso, y anotar cómo restaurarla.', { items: [...changes.switches.detected, ...changes.routers.detected, ...changes.accessPoints.detected].map((d) => `${d.ip ?? ''}${d.deviceName ? ` (${d.deviceName})` : ''} · ${typeName(d.type)}`) });
+  step('preparation', 'Acordar la ventana de mantenimiento', `Los pasos con corte afectan a ${affected.length} equipo(s). Avisar a los usuarios y a los responsables de los sistemas afectados.`, { items: simulation.impacts.filter((i) => ['control', 'cctv', 'voip', 'dns-ad'].includes(i.area)).map((i) => i.title) });
+  if (remoteRisk || selfMove) step('preparation', 'Asegurar el acceso de administración', 'Hacer los cambios desde un equipo que no se mueva durante la migración o desde la consola de los equipos: si el equipo desde el que se trabaja cambia de segmento, puede perder el acceso a mitad de camino.', { items: simulation.impacts.filter((i) => i.area === 'remote-admin').map((i) => i.title) });
+
+  step('build', 'Crear las VLAN en los switches', 'Crear las VLAN y llevarlas por los troncales. Ningún puerto de acceso cambia todavía.', { items: changes.switches.items.slice(0, 2) });
+  step('build', 'Crear las interfaces y el DHCP de los segmentos nuevos', 'En el router o firewall, una interfaz por segmento con su gateway, y su DHCP (o relay).', { items: changes.routers.items.filter((t) => /^Interfaz|^DHCP/.test(t)) });
+  step('build', 'Cargar las reglas', `Cargar la matriz de comunicación con denegación por defecto para los segmentos nuevos${hasRetired ? ', más las reglas de transición hacia las subredes actuales' : ''}. Lo que hoy funciona no cambia.`, { items: arch.rules.map((r) => `${r.from} → ${r.to}: ${r.services.join(', ')}`), tests: ['segments'] });
+
+  for (const s of withDevices) {
+    const sim = simSeg.get(s.key);
+    const moving = affected.filter((a) => a.toKey === s.key);
+    const fixed = moving.filter((a) => a.readdress && a.staticLikely);
+    const impact = moving.length ? 'brief' : 'none';
+    step(
+      'migrate',
+      `Migrar ${name(s)}${s.trust ? ` (${TRUST_NAME[s.trust]})` : ''}`,
+      moving.length
+        ? `Pasar los puertos (o la red inalámbrica) de estos equipos a la VLAN ${s.vlanId ?? '(sin definir)'}. Los que usan DHCP toman la dirección nueva al reconectarse; ${fixed.length ? `a ${fixed.length === 1 ? '1 equipo de un tipo que suele tener la dirección fija hay que cambiársela' : `${fixed.length} equipos de tipos que suelen tener la dirección fija hay que cambiársela`} a mano` : 'ninguno parece tener la dirección fija'}.${sim?.status === 'kept' ? ' La subred no cambia.' : ''}`
+        : 'Sin equipos que cambien de segmento: alcanza con verificar el segmento.',
+      { impact, items: moving.map((a) => `${a.ip ?? ''}${a.deviceName ? ` (${a.deviceName})` : ''} · ${typeName(a.type)}${a.readdress ? ' · cambia de dirección' : ''}${a.readdress && a.staticLikely ? ' (probablemente fija)' : ''}`), tests: [`segment:${s.key}`] },
+    );
+  }
+  for (const s of untrusted.filter((x) => !x.devices)) step('migrate', `Publicar la red de ${name(s)}`, 'Crear su red inalámbrica (ver "SSID de invitados"). Es nueva: no corta nada.', { tests: [`segment:${s.key}`, `isolation:${s.key}`] });
+
+  if (hasRetired) step('enforce', 'Quitar las reglas de transición', 'Cuando todos los equipos estén en sus segmentos y las pruebas pasen, quitar las reglas de transición: queda solo la matriz de la propuesta.', { impact: 'brief', items: retired.map((r) => `${r.cidr}${r.name ? ` (${r.name})` : ''}`), tests: ['isolation', 'dependencies'] });
+  step('enforce', 'Verificar el aislamiento', 'Desde cada segmento no confiable o restringido, una verificación de aislamiento de V-RAPTOR hacia los demás (ver "Pruebas").', { tests: ['isolation'] });
+  if (hasRetired) step('cleanup', 'Retirar lo anterior', 'Después de un período de estabilidad (por ejemplo, una semana), quitar las subredes y ámbitos DHCP que dejan de usarse y actualizar la documentación.', { items: retired.map((r) => `${r.cidr}${r.name ? ` (${r.name})` : ''}: ${r.status === 'replaced' ? `reemplazada por ${r.replacedBy.join(', ')}` : 'sin uso en la propuesta'}`) });
+  step('cleanup', 'Relevar de nuevo', 'Un relevamiento con V-RAPTOR desde cada segmento para comparar lo que quedó con este plan.');
+
+  /* ---------- Pruebas ---------- */
+
+  const tests = [];
+  const test = (id, title, how, expected) => tests.push({ id, title, how, expected });
+  for (const s of ordered.filter((x) => x.devices > 0 || x.trust === 'untrusted')) {
+    const out = doc.rules.filter((r) => r.from === s.key);
+    const toGateway = out.filter((r) => r.to === 'gateway').flatMap((r) => r.services);
+    test(`segment:${s.key}`, `Conectividad básica de ${name(s)}`, `Conectar un equipo al segmento (puerto o red inalámbrica de la VLAN ${s.vlanId ?? '(sin definir)'}).`, [
+      toGateway.includes('dhcp') || toGateway.includes('any') ? `Obtiene por DHCP una dirección de ${s.subnet ?? '(sin subred)'} con gateway ${s.gateway ?? '(sin gateway)'}.` : `Sin regla de DHCP: configurar a mano una dirección de ${s.subnet ?? '(sin subred)'}.`,
+      `El gateway ${s.gateway ?? ''} responde.`.replace('  ', ' '),
+      out.some((r) => r.to === 'internet') ? 'Navega por Internet y resuelve nombres.' : 'No sale a Internet (la propuesta no lo permite).',
+    ]);
+  }
+  for (const r of doc.rules.filter((x) => segByKey.has(x.from) && segByKey.has(x.to))) {
+    test(`rule:${r.key}`, `Permiso ${name(segByKey.get(r.from))} → ${name(segByKey.get(r.to))}`, `Desde un equipo de ${name(segByKey.get(r.from))}, usar ${r.services.map(svcLabel).join(', ')} hacia un equipo de ${name(segByKey.get(r.to))}.`, ['Funciona.']);
+  }
+  for (const s of arch.segments.filter((x) => ['untrusted', 'restricted', 'internal'].includes(x.trust))) {
+    const allowedTo = doc.rules.filter((r) => r.from === s.key && segByKey.has(r.to)).map((r) => `${name(segByKey.get(r.to))} (${r.services.map(svcLabel).join(', ')})`);
+    const targets = arch.segments.filter((o) => o.key !== s.key && o.gateway).map((o) => `${o.gateway} (gateway de ${o.name})`);
+    test(`isolation:${s.key}`, `Aislamiento de ${name(s)}`, `Con un equipo conectado a ${name(s)}, verificación de aislamiento de V-RAPTOR (pestaña Seguridad, confianza «${TRUST_NAME[s.trust]}») hacia: ${targets.join(', ') || 'los demás segmentos'} y los servidores críticos en sus direcciones nuevas.`, [
+      allowedTo.length ? `Solo responde lo permitido: ${allowedTo.join('; ')}.` : 'Ningún destino responde (salvo DNS y ping del gateway propio).',
+    ]);
+  }
+  for (const s of arch.segments.filter((x) => x.clientIsolation)) test(`client-isolation:${s.key}`, `Aislamiento entre clientes de ${name(s)}`, 'Con dos equipos en el segmento, intentar llegar de uno al otro (ping o un recurso compartido).', ['No se ven entre sí.']);
+  for (const c of simulation.checks.filter((x) => x.area === 'dependencies')) test(`dependency:${c.id}`, 'Dependencia de servicio', c.title, ['El servicio sigue disponible para quien lo usa, o se agregó la regla que hacía falta.']);
+
+  /* ---------- Rollback ---------- */
+
+  const rollback = [
+    { n: 1, title: 'Criterio', detail: 'Volver atrás si una prueba de un servicio crítico falla y no se resuelve dentro de la ventana. Anotar qué falló antes de revertir.' },
+    { n: 2, title: 'Durante la creación (VLAN, interfaces, DHCP, reglas)', detail: 'Quitar lo creado. Nadie usa todavía los segmentos nuevos: no hay corte.' },
+    { n: 3, title: 'Durante la migración de un segmento', detail: `Devolver los puertos o la red inalámbrica a la VLAN anterior y, en los equipos con dirección fija, restaurar la dirección anterior (columna "Hoy" de "Equipos afectados"). ${hasRetired ? 'Las subredes y el DHCP actuales siguen activos hasta el final, así que los equipos vuelven a funcionar como antes.' : ''}`.trim() },
+    hasRetired ? { n: 4, title: 'Después de quitar las reglas de transición', detail: 'Volver a cargar las reglas de transición mientras se corrige la regla que faltaba.' } : null,
+    { n: hasRetired ? 5 : 4, title: 'Último recurso', detail: 'Restaurar las configuraciones respaldadas en el primer paso.' },
+  ].filter(Boolean);
+
+  return {
+    schemaVersion: 1,
+    kind: 'plan',
+    title: `Plan de implementación: ${proposal.name} (versión ${proposal.version})`,
+    generatedAt,
+    appVersion,
+    notice: PLAN_NOTICE,
+    network: { name: network.name, client: network.client ?? null, location: network.location ?? null },
+    proposal: { id: proposal.id, name: proposal.name, version: proposal.version, note: proposal.note ?? null },
+    basis: simulation.basis,
+    current: currentState(segmentation, devices, currentFindings),
+    proposed: arch,
+    vlans,
+    addressing,
+    affected,
+    unassigned,
+    changes,
+    steps,
+    tests,
+    rollback,
+    warnings: [...simulation.checks, ...simulation.impacts].filter((x) => x.level !== 'info').map((x) => ({ area: x.area, level: x.level, certainty: x.certainty, title: x.title, detail: x.detail ?? null })),
+    security: summarizeFindings(proposalFindings),
+    limitations: [...baseLimitations(), ...simulation.limitations, 'Los pasos y las pruebas son genéricos y neutrales respecto del fabricante: no reemplazan la revisión de quien conoce los equipos.'],
+  };
+}
+
+/* ---------- Anonimización ---------- */
+
+/** Nombre de la red en un documento anonimizado. */
+export const ANONYMOUS_NETWORK = 'Red (anonimizada)';
+
+const MAC_RE = /\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b/g;
+
+/**
+ * Copia anonimizada de un documento (plan, arquitectura o filas de una tabla): sin MAC, sin nombres
+ * de equipos y sin cliente ni ubicación de la red. Los nombres se buscan también dentro de los
+ * textos ("192.168.0.20 (NAS)" → "192.168.0.20"). Los textos que escribió el usuario
+ * (justificaciones, notas) se conservan, salvo esos reemplazos.
+ *
+ * @param {unknown} value
+ * @param {{ names: string[], networkName?: string|null, extra?: string[] }} known  nombres a quitar
+ */
+export function anonymize(value, { names = [], networkName = null, extra = [] } = {}) {
+  const list = [...new Set([...names, ...extra].filter((n) => n && n.trim().length >= 2))].sort((a, b) => b.length - a.length);
+  const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const patterns = list.map((n) => ({ paren: new RegExp(` \\(${escape(n)}\\)`, 'g'), bare: new RegExp(escape(n), 'g') }));
+  const netRe = networkName && networkName.trim().length >= 2 ? new RegExp(escape(networkName), 'g') : null;
+  const text = (t) => {
+    let s = t.replace(MAC_RE, '[MAC]');
+    for (const p of patterns) s = s.replace(p.paren, '').replace(p.bare, '[nombre]');
+    if (netRe) s = s.replace(netRe, 'la red');
+    return s;
+  };
+  const walk = (v) => {
+    if (v === null || v === undefined) return v;
+    if (typeof v === 'string') return text(v);
+    if (Array.isArray(v)) return v.map((x) => walk(x));
+    if (typeof v === 'object') {
+      const out = {};
+      for (const [k, x] of Object.entries(v)) {
+        if (['mac', 'deviceName', 'hostname', 'userName', 'userNotes', 'client', 'location'].includes(k)) out[k] = null;
+        else out[k] = walk(x);
+      }
+      return out;
+    }
+    return v;
+  };
+  const out = walk(value);
+  if (out && typeof out === 'object' && out.network) out.network = { name: ANONYMOUS_NETWORK, client: null, location: null };
+  return out;
+}

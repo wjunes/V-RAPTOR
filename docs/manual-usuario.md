@@ -90,9 +90,9 @@ Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, g
 
 ## 7. Topología
 
-> En desarrollo (fase 12, versión 1.2.0). Por ahora tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), el **mapa** de la red, el análisis de la **segmentación**, el análisis de **seguridad** con verificación de aislamiento y el **planificador** de propuestas con su **simulación**. El plan de implementación llega en la próxima etapa.
+> En desarrollo (fase 12, versión 1.2.0). Por ahora tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), el **mapa** de la red, el análisis de la **segmentación**, el análisis de **seguridad** con verificación de aislamiento y el **planificador** de propuestas de propuestas con su **simulación** y el **plan de implementación** con las exportaciones.
 
-La red elegida arriba (cliente o sitio) es común a las cinco pestañas: **Relevamiento**, **Topología**, **Segmentación**, **Seguridad** y **Planificador**.
+La red elegida arriba (cliente o sitio) es común a las seis pestañas: **Relevamiento**, **Topología**, **Segmentación**, **Seguridad**, **Planificador** y **Plan de implementación**.
 
 ### Relevamiento
 
@@ -182,6 +182,20 @@ Sirve para diseñar cómo debería quedar la red. **Una propuesta no modifica na
    Cada punto indica su certeza: lo que depende de quién usa cada servicio o de qué equipos usan DHCP es *posible*, no confirmado. Para **aceptar** una versión, tiene que estar guardada, sin errores, recién simulada y con la casilla *Revisé los avisos* marcada. Aceptar solo marca la versión (aparece en la lista de propuestas) y queda en el registro de actividad; **Retirar la aceptación** la desmarca.
 
 **Perfiles de segmento** (al pie): los 10 perfiles (Administración, Servidores críticos, Invitados, Usuarios, Gestión de infraestructura, IoT, CCTV, VoIP, Laboratorio, DMZ) con sus valores por defecto. Puede editarlos o restablecer los de fábrica; los cambios no alteran las propuestas existentes.
+
+### Plan de implementación
+
+Convierte una propuesta aceptada en un documento para aplicarla. **No cambia nada en la red** y no incluye comandos de configuración: dice qué hay que hacer, no cómo se hace en cada marca de equipo. Todo plan empieza con el aviso *Propuesta que requiere revisión técnica*.
+
+1. **Generar:** elija una propuesta con versión aceptada (las que no tienen no aparecen) y pulse **Generar plan**. Antes se vuelve a simular la versión con el inventario de ese momento: si ahora tiene errores, hay que revisarla y aceptarla otra vez. Cada generación queda guardada; las anteriores no cambian.
+2. **Ver:** elija un plan de la lista. Muestra el estado actual, la arquitectura propuesta, las VLAN, el direccionamiento (gateway y rango de DHCP), las reglas, los equipos afectados (dirección de hoy y propuesta), los cambios en switches, routers y firewalls, puntos de acceso y SSID de invitados, los **pasos**, las **pruebas de validación**, el **rollback**, los avisos de la simulación, un resumen de los hallazgos de seguridad y las limitaciones.
+3. **Pasos:** están en el orden que minimiza los cortes. Primero la preparación (respaldos, ventana de mantenimiento, acceso de administración); después se crea lo nuevo (VLAN, interfaces, DHCP, reglas y *reglas de transición* que mantienen la comunicación actual), sin corte; luego se migra segmento por segmento, de lo menos a lo más crítico; al final se quitan las reglas de transición, se verifica el aislamiento (pestaña Seguridad) y se retiran las subredes viejas. Lo actual sigue funcionando hasta el final, y por eso se puede volver atrás en cualquier paso.
+4. **Exportar el plan:** PDF (para leer o imprimir), Markdown (para editarlo) o JSON.
+5. **Exportar datos:** la arquitectura actual y propuesta (PDF, JSON o Markdown), el inventario, los hallazgos, la tabla de VLAN, el plan de direccionamiento o la matriz de comunicación (CSV, CSV para Excel en español, JSON o PDF). Para lo que depende de una propuesta, elija cuál: se usa su versión aceptada o, si no tiene, la última.
+
+**Anonimizar** (casilla en cada exportación) quita las MAC, los nombres de los equipos (también dentro de los textos), las notas, el cliente y la ubicación, y llama a la red "Red (anonimizada)". Las IP quedan, porque sin ellas el plan no sirve. **No revisa lo que usted escribió** en el nombre o la descripción de una propuesta o de un segmento: revíselos antes de compartir el archivo.
+
+Usted elige dónde guardar cada archivo. Cada exportación queda en el registro de actividad.
 
 ## 8. Historial
 

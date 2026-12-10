@@ -8,6 +8,7 @@
  * Segmentación (bloque 5): segmentos, VLAN configuradas, detecciones (views/topology-segments.js).
  * Seguridad (bloque 7): hallazgos y verificación de aislamiento (views/topology-security.js).
  * Planificador (bloque 6): propuestas con versiones, matriz de comunicación (views/topology-planner.js).
+ * Plan de implementación (bloque 9): plan de la versión aceptada y exportaciones (views/topology-plan.js).
  * En el inventario, el usuario puede indicar nombre, tipo, criticidad y notas de cada equipo:
  * quedan en campos propios y los relevamientos siguientes no los pisan.
  */
@@ -21,6 +22,7 @@ import { createMapPanel } from './topology-map.js';
 import { createSegmentsPanel } from './topology-segments.js';
 import { createPlannerPanel } from './topology-planner.js';
 import { createSecurityPanel } from './topology-security.js';
+import { createImplementationPanel } from './topology-plan.js';
 import { check, field, selectField, setError } from './topology-forms.js';
 
 const TABS = [
@@ -29,6 +31,7 @@ const TABS = [
   ['segmentacion', 'Segmentación'],
   ['seguridad', 'Seguridad'],
   ['planificador', 'Planificador'],
+  ['plan', 'Plan de implementación'],
 ];
 
 /** Pestañas accesibles (patrón WAI-ARIA: flechas para moverse, activación al enfocar). */
@@ -194,12 +197,14 @@ export async function render({ signal }) {
       paintNetworks();
     },
   });
+  const implementationPanel = createImplementationPanel({ signal });
   // Actualiza la pestaña visible (mapa o segmentación) después de un cambio de red o de datos.
   const refreshMap = () => {
     if (activeTab === 'topologia') mapPanel.load(networkId);
     else if (activeTab === 'segmentacion') segmentsPanel.load(networkId);
     else if (activeTab === 'planificador') plannerPanel.load(networkId);
     else if (activeTab === 'seguridad') securityPanel.load(networkId);
+    else if (activeTab === 'plan') implementationPanel.load(networkId);
   };
 
   /* Red registrada */
@@ -527,7 +532,8 @@ export async function render({ signal }) {
     activeTab = key;
     refreshMap();
   });
-  const [discoveryPanel, mapTabPanel, segTabPanel, secTabPanel, planTabPanel] = tabSet.panels;
+  const [discoveryPanel, mapTabPanel, segTabPanel, secTabPanel, planTabPanel, implTabPanel] = tabSet.panels;
+  implTabPanel.append(implementationPanel.node);
   secTabPanel.append(securityPanel.node);
   planTabPanel.append(plannerPanel.node);
   mapTabPanel.append(mapPanel.node);
@@ -547,7 +553,7 @@ export async function render({ signal }) {
   return el(
     'div',
     { class: 'page' },
-    el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Topología y segmentación' }), el('p', { text: 'Relevamiento de redes autorizadas, inventario, mapa lógico, segmentación, análisis de seguridad y planificación, con el origen y la certeza de cada dato. No se modifica ningún equipo.' })),
+    el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Topología y segmentación' }), el('p', { text: 'Relevamiento de redes autorizadas, inventario, mapa lógico, segmentación, análisis de seguridad, planificación y plan de implementación, con el origen y la certeza de cada dato. No se modifica ningún equipo.' })),
     el('section', { class: 'panel', 'aria-labelledby': 'topo-net-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-net-title', text: 'Red' })), el('div', { class: 'form-actions' }, el('label', { for: 'topo-network', class: 'visually-hidden', text: 'Red registrada' }), networkSelect, newBtn, deleteBtn), networkInfo, newForm, networkMsg),
     tabSet.list,
     ...tabSet.panels,

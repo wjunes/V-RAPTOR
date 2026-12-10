@@ -328,6 +328,32 @@ async function rendererProbe() {
   r.topoSimBadSchema = await window.vraptor.topo.simulate({ proposalId: planId, version: 0, document: null });
   r.topoSimBadAck = await window.vraptor.topo.acceptProposal({ proposalId: planId, version: 2, acknowledgeWarnings: 'sí' });
 
+  // Plan de implementación (bloque 9): generarlo desde la interfaz, verlo y exportarlo; exportar tablas.
+  main.querySelector('#topo-tab-plan')?.click();
+  await waitFor(() => (!main.querySelector('#topo-panel-plan').hidden && main.querySelector('#topo-impl-generate')?.disabled === false ? true : null), 5000);
+  main.querySelector('#topo-impl-generate')?.click();
+  r.topoImplView = await waitFor(() => {
+    const v = main.querySelector('#topo-impl-view');
+    return v?.querySelector('.plan-notice') && v.querySelector('h2') ? { title: v.querySelector('h2').textContent, notice: v.querySelector('.plan-notice').textContent, tables: v.querySelectorAll('table').length, steps: [...v.querySelectorAll('h4')].length } : null;
+  }, 8000);
+  main.querySelector('#topo-impl-plan-format').value = 'markdown';
+  main.querySelector('#topo-impl-plan-anon').checked = true;
+  main.querySelector('#topo-impl-plan-export')?.click();
+  r.topoImplExportUi = await waitFor(() => main.querySelector('#topo-impl-plan-export')?.closest('section')?.querySelector('.alert')?.textContent ?? null, 8000);
+  const implPlans = await window.vraptor.topo.listPlans({ networkId: topoNetId });
+  const implPlanId = implPlans.data?.[0]?.id;
+  r.topoImplPdf = await window.vraptor.topo.exportPlan({ planId: implPlanId, format: 'pdf', anonymize: false });
+  const expKind = main.querySelector('#topo-exp-kind');
+  expKind.value = 'inventory';
+  expKind.dispatchEvent(new Event('change'));
+  main.querySelector('#topo-exp-format').value = 'csv-es';
+  main.querySelector('#topo-exp-run')?.click();
+  r.topoExpUi = await waitFor(() => main.querySelector('#topo-exp-run')?.closest('section')?.querySelector('.alert')?.textContent ?? null, 8000);
+  r.topoExpVlans = await window.vraptor.topo.exportTable({ networkId: topoNetId, kind: 'vlans', proposalId: planId, version: null, format: 'json', anonymize: false });
+  r.topoImplBadFormat = await window.vraptor.topo.exportPlan({ planId: implPlanId ?? 1, format: 'docx', anonymize: false });
+  r.topoImplNoProposal = await window.vraptor.topo.exportTable({ networkId: topoNetId, kind: 'matrix', proposalId: null, version: null, format: 'csv', anonymize: false });
+  r.topoImplPath = await window.vraptor.topo.exportPlan({ planId: implPlanId ?? 1, format: 'pdf', anonymize: false, path: 'C:/Windows/x.pdf' });
+
   // Historial: tabla, gráfico, comparación, exportación y eliminación.
   location.hash = '#/historial';
   r.histRows = await waitFor(() => main.dataset.route === 'historial' && main.querySelectorAll('.data-table tbody tr').length, 10000);
@@ -444,9 +470,11 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('Historial: exportación a PDF, JSON y CSV', r.histExports.every((e) => e.ok && e.data.saved && e.data.count === 2), r.histExports);
     if (exportDir) {
       const files = readdirSync(exportDir);
-      const pdf = files.find((f) => f.endsWith('.pdf'));
+      // Solo los archivos del historial (en la misma carpeta quedan los de topología).
+      const hist = files.filter((f) => /^v-raptor-(internet|lan|diag)-/.test(f));
+      const pdf = hist.find((f) => f.endsWith('.pdf'));
       check('Historial: el PDF generado es un PDF válido', pdf && readFileSync(path.join(exportDir, pdf)).subarray(0, 5).toString('latin1') === '%PDF-', files);
-      const json = files.find((f) => f.endsWith('.json'));
+      const json = hist.find((f) => f.endsWith('.json'));
       const parsed = json && JSON.parse(readFileSync(path.join(exportDir, json), 'utf8'));
       check('Historial: el JSON incluye limitaciones, registros y la versión de V-RAPTOR', parsed && parsed.limitations.length > 0 && parsed.generator.version === JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version, parsed?.generator);
     }
@@ -487,6 +515,8 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('Seguridad: rechaza destinos públicos, confianza fuera de lista, sin autorización y falso positivo sin nota', [r.topoIsoPublic, r.topoIsoTrust, r.topoIsoNoAuth, r.topoSecFalsePos].every((x) => x?.error?.code === 'E_INVALID_ARG'), { pub: r.topoIsoPublic, trust: r.topoIsoTrust, auth: r.topoIsoNoAuth, fp: r.topoSecFalsePos });
     check('Simulación: resultado en el Planificador (segmentos, equipos, verificaciones e impacto)', r.topoSimResult?.title === 'Resultado (versión 2)' && r.topoSimResult.segs > 0 && r.topoSimResult.checks && r.topoSimResult.impacts && Boolean(r.topoSimResult.devices), r.topoSimResult);
     check('Simulación: versión 2 aceptada desde la interfaz sin cambiar lo observado', r.topoSimAcceptEnabled === true && r.topoSimAccepted === true && r.topoSimList === 2 && r.topoSimObservedSame === true, { enabled: r.topoSimAcceptEnabled, accepted: r.topoSimAccepted, list: r.topoSimList, same: r.topoSimObservedSame });
+    check('Plan: generado desde la interfaz con el aviso de revisión técnica, pasos y tablas', /^Plan de implementación: Separar invitados \(versión 2\)$/.test(r.topoImplView?.title ?? '') && /requiere revisión técnica/.test(r.topoImplView.notice) && r.topoImplView.tables >= 5 && r.topoImplView.steps >= 5, r.topoImplView);
+    check('Plan: IPC rechaza formatos desconocidos, rutas desde la interfaz y tablas de propuesta sin propuesta', [r.topoImplBadFormat, r.topoImplNoProposal, r.topoImplPath].every((x) => x?.error?.code === 'E_INVALID_ARG'), { fmt: r.topoImplBadFormat, prop: r.topoImplNoProposal, path: r.topoImplPath });
     check('Simulación: rechaza aceptar una versión con errores y argumentos fuera de esquema', [r.topoSimBadAccept, r.topoSimBadSchema, r.topoSimBadAck].every((x) => x?.error?.code === 'E_INVALID_ARG'), { accept: r.topoSimBadAccept, schema: r.topoSimBadSchema, ack: r.topoSimBadAck });
     if (exportDir) {
       const files = readdirSync(exportDir);
@@ -496,6 +526,15 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
       const pngFile = files.find((f) => f.endsWith('.png'));
       const png = pngFile ? readFileSync(path.join(exportDir, pngFile)) : Buffer.alloc(0);
       check('Topología: exportación PNG', r.topoExportPng?.data?.saved && png.subarray(1, 4).toString('latin1') === 'PNG' && png.readUInt32BE(16) > 100, { res: r.topoExportPng, size: png.length });
+      const md = files.find((f) => /^v-raptor-plan-.*\.md$/.test(f));
+      const mdText = md ? readFileSync(path.join(exportDir, md), 'utf8') : '';
+      check('Plan: exportación a Markdown anonimizada desde la interfaz', /Archivo guardado/.test(r.topoImplExportUi ?? '') && mdText.startsWith('# Plan de implementación') && mdText.includes('requiere revisión técnica') && !mdText.includes('Autoverificación'), { ui: r.topoImplExportUi, md });
+      const planPdf = files.find((f) => /^v-raptor-plan-.*\.pdf$/.test(f));
+      check('Plan: exportación a PDF', r.topoImplPdf?.data?.saved && planPdf && readFileSync(path.join(exportDir, planPdf)).subarray(0, 5).toString('latin1') === '%PDF-', { res: r.topoImplPdf, files });
+      const inv = files.find((f) => /^v-raptor-inventario-.*\.csv$/.test(f));
+      const vlanJson = files.find((f) => /^v-raptor-vlan-.*\.json$/.test(f));
+      const vlanParsed = vlanJson ? JSON.parse(readFileSync(path.join(exportDir, vlanJson), 'utf8')) : null;
+      check('Exportación: inventario en CSV desde la interfaz y tabla de VLAN en JSON', /Archivo guardado/.test(r.topoExpUi ?? '') && inv && readFileSync(path.join(exportDir, inv), 'utf8').startsWith('\uFEFFIP;MAC;') && vlanParsed?.kind === 'vlans' && vlanParsed.rows.length > 0, { ui: r.topoExpUi, inv, vlan: vlanParsed?.count });
       rmSync(exportDir, { recursive: true, force: true });
     }
     check('LAN: iperf3 verificado y formulario disponible', r.lanReady);
