@@ -102,6 +102,15 @@ export const CERTAINTY = Object.freeze({
   unverifiable: ['No verificable', 'neutral'],
 });
 
+/** Tipos de enlace del mapa (fase 12, §3.3). */
+export const LINK_KIND = Object.freeze({
+  physical: 'Físico confirmado',
+  logical: 'Lógico confirmado',
+  inferred: 'Inferido',
+  unknown: 'Desconocido',
+  proposed: 'Propuesto',
+});
+
 export const DISCOVERY_STAGE = Object.freeze({
   passive: 'Lectura pasiva: interfaces, rutas y tabla de vecinos',
   icmp: 'Ping (ICMP), un eco por dirección',

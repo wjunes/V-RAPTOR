@@ -8,9 +8,12 @@
  *  topo:listNetworks · topo:createNetwork · topo:updateNetwork · topo:deleteNetwork
  *  topo:listDevices     { networkId }
  *  topo:listRuns        { networkId }
+ *  topo:getMap          { networkId, filter } → modelo, SVG y tamaño del mapa
+ *  topo:exportMap       { networkId, filter, format: 'svg'|'png' } → diálogo de guardado en el main
  * Eventos: 'topo:event' (ver preload).
  */
-import { arrayOf, boolean, integer, none, nullable, object, optional, string } from '../../../core/validation.js';
+import { arrayOf, boolean, integer, none, nullable, object, oneOf, optional, string } from '../../../core/validation.js';
+import { DEVICE_TYPES } from '../../../core/topology-model.js';
 import { MAX_ENTRIES } from '../../../services/topology/scope.js';
 
 const id = integer({ min: 1 });
@@ -21,6 +24,9 @@ const scope = arrayOf(scopeEntry, { minLength: 1, maxLength: MAX_ENTRIES });
 const name = string({ minLength: 1, maxLength: 80, pattern: /\S/ });
 const shortText = nullable(string({ maxLength: 120 }));
 const notes = nullable(string({ maxLength: 2000 }));
+// Identificadores de segmento o grupo del mapa: 's:<cidr>', 'g:<entrada del alcance>' o 'g:unknown'.
+const segmentId = string({ minLength: 3, maxLength: 110, pattern: /^(s:|g:)[0-9A-Fa-f.:/\-a-z]+$/ });
+const mapFilter = object({ types: nullable(arrayOf(oneOf(DEVICE_TYPES), { maxLength: DEVICE_TYPES.length })), segments: nullable(arrayOf(segmentId, { maxLength: 200 })) });
 
 export const SCHEMAS = Object.freeze({
   previewScope: object({ scope }),
@@ -35,6 +41,8 @@ export const SCHEMAS = Object.freeze({
   updateNetwork: object({ id, name: optional(name), client: optional(shortText), location: optional(shortText), notes: optional(notes) }),
   byId: object({ id }),
   byNetwork: object({ networkId: id }),
+  getMap: object({ networkId: id, filter: mapFilter }),
+  exportMap: object({ networkId: id, filter: mapFilter, format: oneOf(['svg', 'png']) }),
 });
 
 export function registerTopologyHandlers(router, service) {
@@ -49,4 +57,6 @@ export function registerTopologyHandlers(router, service) {
   router.register('topo:deleteNetwork', { validate: SCHEMAS.byId, handler: (input) => service.deleteNetwork(input) });
   router.register('topo:listDevices', { validate: SCHEMAS.byNetwork, handler: (input) => service.listDevices(input) });
   router.register('topo:listRuns', { validate: SCHEMAS.byNetwork, handler: (input) => service.listRuns(input) });
+  router.register('topo:getMap', { validate: SCHEMAS.getMap, handler: (input) => service.getMap(input) });
+  router.register('topo:exportMap', { validate: SCHEMAS.exportMap, handler: (input) => service.exportMap(input) });
 }

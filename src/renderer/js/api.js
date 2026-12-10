@@ -82,6 +82,8 @@ export const api = Object.freeze({
     deleteNetwork: (id) => unwrap(bridge.topo.deleteNetwork({ id })),
     listDevices: (networkId) => unwrap(bridge.topo.listDevices({ networkId })),
     listRuns: (networkId) => unwrap(bridge.topo.listRuns({ networkId })),
+    getMap: (networkId, filter) => unwrap(bridge.topo.getMap({ networkId, filter })),
+    exportMap: (networkId, filter, format) => unwrap(bridge.topo.exportMap({ networkId, filter, format })),
     onEvent: (callback) => bridge.topo.onEvent(callback),
   }),
 });

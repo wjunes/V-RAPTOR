@@ -197,6 +197,21 @@ async function rendererProbe() {
   r.topoTooBig = await topoStart({ scope: ['10.0.0.0/16'] });
   r.topoInjection = await window.vraptor.topo.previewScope({ scope: ['127.0.0.1; calc'] });
 
+  // Topología: mapa, selección, tabla equivalente y exportación.
+  main.querySelector('#topo-tab-topologia')?.click();
+  r.topoMap = await waitFor(() => {
+    const g = main.querySelector('.topo-map-box svg [data-node-id^="d:"]');
+    return g ? { label: g.getAttribute('aria-label'), panelHidden: main.querySelector('#topo-panel-relevamiento').hidden } : null;
+  }, 10000);
+  main.querySelector('.topo-map-box svg [data-node-id^="d:"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  r.topoProps = await waitFor(() => main.querySelector('.topo-map-props h3')?.textContent ?? null, 3000);
+  topoBtn('Tabla')?.click();
+  r.topoTable = await waitFor(() => (main.querySelector('#topo-map-table') && !main.querySelector('#topo-map-table').closest('[hidden]') ? [...main.querySelectorAll('#topo-map-table tbody tr')].map((tr) => tr.firstElementChild.textContent) : null), 3000);
+  r.topoExportSvg = await window.vraptor.topo.exportMap({ networkId: topoNetId, filter: { types: null, segments: null }, format: 'svg' });
+  r.topoExportPng = await window.vraptor.topo.exportMap({ networkId: topoNetId, filter: { types: null, segments: null }, format: 'png' });
+  r.topoBadFilter = await window.vraptor.topo.getMap({ networkId: topoNetId, filter: { types: ['<script>'], segments: null } });
+  main.querySelector('#topo-tab-relevamiento')?.click();
+
   // Historial: tabla, gráfico, comparación, exportación y eliminación.
   location.hash = '#/historial';
   r.histRows = await waitFor(() => main.dataset.route === 'historial' && main.querySelectorAll('.data-table tbody tr').length, 10000);
@@ -318,7 +333,6 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
       const json = files.find((f) => f.endsWith('.json'));
       const parsed = json && JSON.parse(readFileSync(path.join(exportDir, json), 'utf8'));
       check('Historial: el JSON incluye limitaciones, registros y la versión de V-RAPTOR', parsed && parsed.limitations.length > 0 && parsed.generator.version === JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version, parsed?.generator);
-      rmSync(exportDir, { recursive: true, force: true });
     }
     check('Historial: eliminación', r.histDelete?.data?.deleted === 1 && r.histAfter?.data?.total === 1, { del: r.histDelete, after: r.histAfter?.data?.total });
     check('Historial: rechaza tipos desconocidos', r.histBadKind?.error?.code === 'E_INVALID_ARG', r.histBadKind);
@@ -333,6 +347,20 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('Topología: rechaza relevar sin autorización', r.topoNoAuth?.error?.code === 'E_INVALID_ARG', r.topoNoAuth);
     check('Topología: rechaza alcances de más de 1024 direcciones', r.topoTooBig?.error?.code === 'E_INVALID_ARG', r.topoTooBig);
     check('Topología: rechaza caracteres no permitidos en el alcance', r.topoInjection?.error?.code === 'E_INVALID_ARG', r.topoInjection);
+    check('Topología: el mapa muestra el equipo relevado', /127\.0\.0\.1/.test(r.topoMap?.label ?? '') && r.topoMap.panelHidden, r.topoMap);
+    check('Topología: panel de propiedades al seleccionar', r.topoProps === '127.0.0.1', r.topoProps);
+    check('Topología: vista de tabla equivalente', r.topoTable?.some((t) => t.startsWith('127.0.0.1')), r.topoTable);
+    check('Topología: rechaza filtros fuera de esquema', r.topoBadFilter?.error?.code === 'E_INVALID_ARG', r.topoBadFilter);
+    if (exportDir) {
+      const files = readdirSync(exportDir);
+      const svgFile = files.find((f) => f.endsWith('.svg'));
+      const svgText = svgFile ? readFileSync(path.join(exportDir, svgFile), 'utf8') : '';
+      check('Topología: exportación SVG', r.topoExportSvg?.data?.saved && svgText.startsWith('<?xml') && svgText.includes('127.0.0.1') && !/<script/i.test(svgText), { res: r.topoExportSvg, files });
+      const pngFile = files.find((f) => f.endsWith('.png'));
+      const png = pngFile ? readFileSync(path.join(exportDir, pngFile)) : Buffer.alloc(0);
+      check('Topología: exportación PNG', r.topoExportPng?.data?.saved && png.subarray(1, 4).toString('latin1') === 'PNG' && png.readUInt32BE(16) > 100, { res: r.topoExportPng, size: png.length });
+      rmSync(exportDir, { recursive: true, force: true });
+    }
     check('LAN: iperf3 verificado y formulario disponible', r.lanReady);
     check('LAN: prueba de cliente de punta a punta (loopback: sin comparar con un enlace ajeno)', r.lanResult?.status === 'Completa' && r.lanResult.throughput === 'ready' && r.lanResult.link === 'unavailable', r.lanResult);
     check('LAN: rechaza destinos fuera de la red local', r.lanPublic?.error?.code === 'E_INVALID_ARG', r.lanPublic);

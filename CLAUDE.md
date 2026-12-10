@@ -21,8 +21,8 @@ Aplicación Electron para medir y diagnosticar redes e Internet. Autor: Algoritm
 ## Estado
 
 - **1.0.0** publicada para Windows (2026-11-27).
-- **1.1.0** (2026-11-27): Linux (fase 11), paquete `.deb` validado en Ubuntu 24.04. El instalador de Windows 1.1.0 está pendiente: hay que correr `npm test`, `test:package` y `test:installer` en Windows, porque la fase 11 tocó código compartido. Pendientes de Linux: L2 (LAN entre dos equipos) y Ethernet en L3. Ver `docs/fase-11-linux-especificacion.md` y `docs/validacion.md`.
-- **Fase 12 aprobada (2026-12-10): Topología y segmentación.** Especificación y plan por bloques: `docs/fase-12-topologia-especificacion.md`. 1.2.0 sin SNMP, 1.3.0 con SNMP. No avanzar de bloque sin validar el anterior. Bloques 1–3 hechos en Windows; el bloque 3 (relevamiento) falta validarlo en Linux: pasos en §11 de esa especificación.
+- **1.1.0** (2026-11-27): Linux (fase 11), paquete `.deb` validado en Ubuntu 24.04. Instalador de Windows 1.1.0 validado (2026-12-10: `npm test`, `test:package`, `test:installer`). Pendientes de Linux: L2 (LAN entre dos equipos) y Ethernet en L3. Ver `docs/fase-11-linux-especificacion.md` y `docs/validacion.md`.
+- **Fase 12 aprobada (2026-12-10): Topología y segmentación.** Especificación y plan por bloques: `docs/fase-12-topologia-especificacion.md`. 1.2.0 sin SNMP, 1.3.0 con SNMP. No avanzar de bloque sin validar el anterior. Bloques 1–4 hechos en Windows; el bloque 3 (relevamiento) falta validarlo en Linux: pasos en §11 de esa especificación.
 - **Pendiente pedido por el usuario:** en "Acerca de" y en el encabezado (del lado opuesto al logo de V-RAPTOR), el logo del autor con el texto "Desarrollado por". El usuario va a dejar el archivo en `src/img/`.
 
 ## Comandos

@@ -90,7 +90,11 @@ Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, g
 
 ## 7. Topología
 
-> En desarrollo (fase 12, versión 1.2.0). Por ahora tiene el **relevamiento**: qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno. El mapa, la segmentación y el planificador llegan en las próximas etapas.
+> En desarrollo (fase 12, versión 1.2.0). Por ahora tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno) y el **mapa** de la red. La segmentación y el planificador llegan en las próximas etapas.
+
+La red elegida arriba (cliente o sitio) es común a las dos pestañas: **Relevamiento** y **Topología**.
+
+### Relevamiento
 
 **Use el relevamiento solo en redes en las que tiene autorización.** Relevar una red ajena puede ser ilegal y disparar alertas de seguridad. V-RAPTOR solo lee y prueba: no modifica ningún equipo.
 
@@ -108,6 +112,19 @@ Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, g
 **Qué no se ve:** equipos que no responden al ping ni a las conexiones y están en otra subred; equipos detrás de un firewall; la topología física (switches no administrables) y las VLAN. Un relevamiento cancelado o con errores se guarda como tal, con lo que se llegó a relevar.
 
 **En Linux:** usa `ip neigh` y el `ping` del sistema (paquetes `iproute2` e `iputils-ping`). Todavía no se validó en un equipo Linux real.
+
+### Topología
+
+Mapa lógico armado con los relevamientos de la red: Internet arriba, después el gateway, las subredes y, dentro de cada subred, sus equipos. Este equipo y el gateway se destacan con otro color.
+
+- **Conexiones:** cada línea tiene un tipo, que se ve en la leyenda: *lógico confirmado* (línea continua, por ejemplo, el gateway de la subred según la tabla de rutas), *inferido* (discontinua, por ejemplo, la salida a Internet, que el relevamiento no verifica) o *desconocido* (punteada). No hay conexiones físicas: para saber qué equipo está en qué puerto de qué switch hace falta leer los switches, lo que llega en una versión futura.
+- **Equipos relevados a través del router** se agrupan por la entrada del alcance, con borde punteado: su subred real no se conoce.
+- **Una subred no es necesariamente una VLAN:** el mapa no lo supone.
+- **Usar el mapa:** rueda del mouse o botones **+** y **−** para el zoom; arrastrar para moverlo; **Ajustar** para verlo completo. Con el teclado: `Tab` recorre los elementos, `Enter` los selecciona, las flechas desplazan. Al seleccionar un elemento, el panel de la derecha muestra sus datos y sus conexiones, cada una con el motivo por el que se dibuja.
+- **Buscar** por IP, nombre o MAC: resalta las coincidencias y centra el mapa en la primera.
+- **Filtros:** por tipo de equipo y por subred o grupo. El gateway se muestra siempre.
+- **Tabla:** la misma información en forma de tabla, útil con lector de pantalla.
+- **Exportar SVG o PNG:** guarda el mapa tal como está filtrado. El archivo contiene direcciones y nombres de la red del cliente: compártalo solo con quien corresponda.
 
 ## 8. Historial
 

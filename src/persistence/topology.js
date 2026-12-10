@@ -160,6 +160,12 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
       logActivity('run-authorized', networkId, detail);
     },
 
+    /** Registra una exportación (mapa, inventario, plan) en el registro de actividad. */
+    logExport(networkId, detail) {
+      requireNetwork(networkId);
+      logActivity('export', networkId, detail);
+    },
+
     /**
      * Guarda una corrida completa en una sola transacción: la fila de la corrida, sus
      * observaciones, el inventario consolidado y las evidencias.

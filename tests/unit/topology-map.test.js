@@ -1,0 +1,200 @@
+/**
+ * Fase 12, bloque 4: modelo, disposición y SVG del mapa de topología; exportación desde el
+ * servicio (con dobles para el diálogo, el PNG y la escritura); esquemas IPC.
+ *
+ * Los datos de entrada salen del mismo escenario que tests/unit/topology-discovery.test.js
+ * (muestra real de vecinos de 192.168.0.0/24 y dobles declarados para ping y TCP).
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildTopologyModel, layoutTopology, renderTopologySvg, LAYOUT } from '../../src/services/topology/map.js';
+import { openDatabase } from '../../src/persistence/db.js';
+import { createTopologyRepository } from '../../src/persistence/topology.js';
+import { createTopologyService } from '../../src/main/topology.js';
+import { SCHEMAS } from '../../src/main/ipc/handlers/topology.js';
+
+const RUN = {
+  startedAt: '2026-12-10T12:00:00.000Z',
+  scope: [
+    { text: '192.168.0.0/24', kind: 'cidr', connected: true },
+    { text: '10.50.0.0/28', kind: 'cidr', connected: false },
+  ],
+  details: {
+    subnets: [
+      { interfaceName: 'Wi-Fi', ipv4: ['192.168.0.6/24'], gateways: ['192.168.0.1'] },
+      { interfaceName: 'vEthernet (Default Switch)', ipv4: ['172.30.192.1/20'], gateways: [] },
+    ],
+  },
+};
+let nextId = 1;
+const dev = (ip, o = {}) => ({ id: nextId++, ip, mac: null, macRandom: false, hostname: null, userName: null, userType: null, inferredType: 'unknown', inferredTypeCertainty: 'unverifiable', inferredOs: null, inferredOsCertainty: null, openPorts: [], evidence: [], lastSeenAt: RUN.startedAt, ...o });
+const DEVICES = [
+  dev('192.168.0.1', { mac: '00:00:5E:00:53:03', inferredType: 'router', inferredTypeCertainty: 'confirmed', evidence: [{ kind: 'default-gateway' }] }),
+  dev('192.168.0.6', { mac: '02:00:5E:00:00:01', inferredType: 'workstation', inferredTypeCertainty: 'probable', evidence: [{ kind: 'self' }] }),
+  dev('192.168.0.12', { hostname: 'pc-oficina.lan', inferredOs: 'Windows', inferredOsCertainty: 'probable', openPorts: [445, 3389] }),
+  dev('192.168.0.30', { inferredType: 'printer', inferredTypeCertainty: 'probable', openPorts: [631, 9100] }),
+  dev('10.50.0.5', { openPorts: [22] }),
+  dev('fd00::5'),
+];
+
+test('modelo: segmentos observados, grupo enrutado, sin subred conocida y enlaces con fundamento', () => {
+  const m = buildTopologyModel({ devices: DEVICES, runs: [RUN] });
+  assert.deepEqual(
+    m.containers.map((c) => [c.id, c.kind, c.deviceIds.length]),
+    [
+      ['s:192.168.0.0/24', 'segment', 3],
+      ['g:10.50.0.0/28', 'scope-group', 1],
+      ['g:unknown', 'unknown-group', 1],
+    ],
+    'la subred de Hyper-V no se relevó ni tiene equipos: no aparece',
+  );
+  assert.equal(m.hasInternet, true);
+  const gw = m.nodes.find((n) => n.ip === '192.168.0.1');
+  assert.equal(gw.kind, 'gateway');
+  assert.ok(m.nodes.find((n) => n.ip === '192.168.0.6').isSelf);
+  const kinds = (from, to) => m.links.filter((l) => l.from === from && l.to === to).map((l) => l.kind);
+  assert.deepEqual(kinds('internet', gw.id), ['inferred']);
+  assert.deepEqual(kinds(gw.id, 's:192.168.0.0/24'), ['logical']);
+  assert.deepEqual(kinds(gw.id, 'g:10.50.0.0/28'), ['inferred']);
+  assert.deepEqual(kinds('g:10.50.0.0/28', m.nodes.find((n) => n.ip === '10.50.0.5').id), ['unknown']);
+  assert.ok(m.links.every((l) => l.basis.length > 10), 'cada enlace explica en qué se basa');
+  assert.ok(!m.links.some((l) => l.kind === 'physical'), 'sin enlaces físicos en 1.2.0');
+  assert.match(m.containers[0].note, /No se sabe si es una VLAN/);
+  assert.deepEqual(m.counts, { devices: 6, shown: 6 });
+  assert.deepEqual(m.allTypes, ['printer', 'unknown', 'workstation']);
+});
+
+test('modelo: gateway de la tabla de rutas que no está en el inventario', () => {
+  const m = buildTopologyModel({ devices: [dev('192.168.0.12')], runs: [RUN] });
+  const gw = m.nodes.find((n) => n.kind === 'gateway');
+  assert.deepEqual([gw.id, gw.typeOrigin, gw.deviceId], ['r:192.168.0.1', 'route', null]);
+  assert.equal(m.counts.devices, 1, 'no se cuenta como equipo del inventario');
+});
+
+test('modelo: filtros (null = todos, [] = ninguno; los gateways se muestran siempre)', () => {
+  const printers = buildTopologyModel({ devices: DEVICES, runs: [RUN] }, { types: ['printer'], segments: null });
+  assert.deepEqual(printers.nodes.map((n) => n.ip).sort(), ['192.168.0.1', '192.168.0.30']);
+  assert.deepEqual(printers.containers.map((c) => c.id), ['s:192.168.0.0/24'], 'los grupos sin equipos visibles se ocultan');
+  assert.deepEqual(printers.allTypes, ['printer', 'unknown', 'workstation'], 'la lista de tipos no depende del filtro');
+  const none = buildTopologyModel({ devices: DEVICES, runs: [RUN] }, { types: [], segments: null });
+  assert.deepEqual(none.nodes.map((n) => n.kind), ['gateway']);
+  const routed = buildTopologyModel({ devices: DEVICES, runs: [RUN] }, { types: null, segments: ['g:10.50.0.0/28'] });
+  assert.deepEqual(routed.nodes.map((n) => n.ip), ['10.50.0.5']);
+  assert.equal(routed.hasInternet, false);
+  assert.equal(routed.counts.shown, 1);
+});
+
+test('modelo: el tipo cargado por el usuario prevalece sobre el inferido', () => {
+  const m = buildTopologyModel({ devices: [dev('192.168.0.40', { userType: 'server', inferredType: 'printer', inferredTypeCertainty: 'possible' })], runs: [RUN] });
+  const n = m.nodes.find((x) => x.ip === '192.168.0.40');
+  assert.deepEqual([n.type, n.typeOrigin, n.typeCertainty], ['server', 'user', null]);
+});
+
+test('disposición: determinista, por capas y sin superposiciones', () => {
+  const m = buildTopologyModel({ devices: DEVICES, runs: [RUN] });
+  const a = layoutTopology(m);
+  const b = layoutTopology(buildTopologyModel({ devices: DEVICES, runs: [RUN] }));
+  assert.deepEqual([...a.positions], [...b.positions]);
+  const P = a.positions;
+  assert.ok(P.get('internet').y < P.get('d:1').y && P.get('d:1').y < P.get('s:192.168.0.0/24').y, 'Internet → gateway → segmento');
+  const boxes = m.nodes.filter((n) => n.kind === 'device').map((n) => P.get(n.id));
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const [p, q] = [boxes[i], boxes[j]];
+      assert.ok(p.x + p.w <= q.x || q.x + q.w <= p.x || p.y + p.h <= q.y || q.y + q.h <= p.y, `equipos ${i} y ${j} se superponen`);
+    }
+  }
+  for (const c of m.containers) {
+    const box = P.get(c.id);
+    for (const id of c.deviceIds) {
+      const p = P.get(id);
+      assert.ok(p.x >= box.x && p.x + p.w <= box.x + box.w && p.y + p.h <= box.y + box.h, `${id} dentro de ${c.id}`);
+    }
+  }
+  assert.ok(a.width > 0 && a.height > LAYOUT.segmentY);
+  // Muchos equipos: filas de hasta LAYOUT.maxCols.
+  const many = buildTopologyModel({ devices: Array.from({ length: 10 }, (_, i) => dev(`192.168.0.${100 + i}`)), runs: [RUN] });
+  const lm = layoutTopology(many);
+  const rows = new Set(many.containers[0].deviceIds.map((id) => lm.positions.get(id).y));
+  assert.equal(rows.size, Math.ceil(10 / LAYOUT.maxCols));
+});
+
+test('SVG: texto escapado, sin scripts ni estilos en línea, accesible y con la leyenda', () => {
+  const hostile = dev('192.168.0.66', { hostname: '<script>alert(1)</script>"&\'.lan' });
+  const m = buildTopologyModel({ devices: [...DEVICES, hostile], runs: [RUN] });
+  const svg = renderTopologySvg(m, layoutTopology(m), { title: 'Red <de> prueba', generatedAt: RUN.startedAt });
+  assert.ok(!/<script/i.test(svg));
+  assert.match(svg, /&lt;script&gt;alert\(1\)/);
+  assert.ok(!/\sstyle=/.test(svg), 'la CSP de la interfaz bloquea los estilos en línea');
+  assert.ok(!/\son[a-z]+=/i.test(svg), 'sin manejadores de eventos');
+  assert.match(svg, /<title id="topo-svg-title">Red &lt;de&gt; prueba<\/title>/);
+  assert.equal((svg.match(/data-node-id=/g) ?? []).length, m.nodes.length + m.containers.length + 1);
+  assert.match(svg, /Lógico confirmado/);
+  assert.match(svg, /Inferido/);
+  assert.match(svg, /stroke-dasharray="6 4"/, 'los enlaces inferidos son discontinuos');
+  assert.match(svg, /No hay enlaces físicos/);
+});
+
+function service({ saveTo = 'C:\\Usuarios\\x\\mapa.svg' } = {}) {
+  const db = openDatabase(':memory:');
+  const repo = createTopologyRepository(db);
+  const written = [];
+  const svc = createTopologyService({
+    exec: {},
+    jobs: {},
+    repo,
+    networkInfo: { getSnapshot: async () => ({ adapters: [] }) },
+    broadcast: () => {},
+    now: () => new Date('2026-12-10T12:00:00.000Z'),
+    chooseSavePath: async ({ defaultName }) => (saveTo ? saveTo.replace(/mapa\.svg$/, defaultName) : null),
+    renderPng: async (svg, size) => Buffer.from(`PNG ${size.width}x${size.height}`),
+    writeFile: async (file, data) => written.push({ file, data }),
+  });
+  const net = repo.createNetwork({ name: 'Oficina / Central', client: 'Cliente A' });
+  repo.saveRun(
+    { networkId: net.id, startedAt: RUN.startedAt, durationMs: 1, status: 'completed', scope: RUN.scope, addressCount: 268, methods: ['passive'], authorizedBy: 'x', details: RUN.details },
+    { devices: [{ ip: '192.168.0.12', mac: '00:00:5E:00:53:01', macRandom: false, hostname: null, type: 'unknown', typeCertainty: 'unverifiable', os: null, osCertainty: null, evidence: [] }] },
+  );
+  return { svc, repo, net, written };
+}
+
+test('servicio: mapa y exportación SVG/PNG, con registro de actividad', async () => {
+  const { svc, repo, net, written } = service();
+  const map = svc.getMap({ networkId: net.id, filter: { types: null, segments: null } });
+  assert.match(map.svg, /Topología lógica: Oficina \/ Central \(Cliente A\)/);
+  assert.ok(map.width > 0 && map.height > 0);
+  assert.equal(map.model.counts.devices, 1);
+
+  const s = await svc.exportMap({ networkId: net.id, filter: { types: null, segments: null }, format: 'svg' });
+  assert.deepEqual(s, { saved: true, fileName: 'v-raptor-topologia-Oficina-Central-2026-12-10.svg' });
+  assert.ok(written[0].data.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<svg'));
+  const p = await svc.exportMap({ networkId: net.id, filter: { types: null, segments: null }, format: 'png' });
+  assert.equal(p.saved, true);
+  assert.equal(written[1].data.toString(), `PNG ${map.width}x${map.height}`);
+  const exports = repo.listActivity(net.id).filter((a) => a.action === 'export');
+  assert.deepEqual(exports.map((a) => a.detail.format), ['png', 'svg']);
+  assert.throws(() => svc.getMap({ networkId: 999, filter: { types: null, segments: null } }), /no existe/);
+});
+
+test('servicio: cancelar el diálogo no escribe ni registra nada', async () => {
+  const { svc, repo, net, written } = service({ saveTo: null });
+  assert.deepEqual(await svc.exportMap({ networkId: net.id, filter: { types: null, segments: null }, format: 'svg' }), { saved: false });
+  assert.equal(written.length, 0);
+  assert.equal(repo.listActivity(net.id).filter((a) => a.action === 'export').length, 0);
+});
+
+test('IPC: filtros y formato del mapa con esquema cerrado', () => {
+  const ok = { networkId: 1, filter: { types: ['printer', 'unknown'], segments: ['s:192.168.0.0/24', 'g:10.50.0.0/28', 'g:unknown', 'g:10.0.0.1-10.0.0.9'] } };
+  assert.doesNotThrow(() => SCHEMAS.getMap(ok));
+  assert.doesNotThrow(() => SCHEMAS.getMap({ networkId: 1, filter: { types: [], segments: null } }));
+  assert.doesNotThrow(() => SCHEMAS.exportMap({ ...ok, format: 'png' }));
+  const bad = [
+    { ...ok, filter: { types: ['tostadora'], segments: null } },
+    { ...ok, filter: { types: null, segments: ['x:1'] } },
+    { ...ok, filter: { types: null, segments: ['s:<img>'] } },
+    { ...ok, filter: { types: null } },
+    { networkId: 1, filter: ok.filter, format: 'pdf' },
+    { networkId: 1, filter: ok.filter, format: 'svg', path: 'C:\\x.svg' },
+  ];
+  for (const b of bad) assert.throws(() => (b.format ? SCHEMAS.exportMap(b) : SCHEMAS.getMap(b)), (e) => e.code === 'E_INVALID_ARG', JSON.stringify(b));
+});

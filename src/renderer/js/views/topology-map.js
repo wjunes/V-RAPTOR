@@ -1,0 +1,385 @@
+/**
+ * Pestaña "Topología" (fase 12, bloque 4): mapa lógico y su tabla equivalente.
+ *
+ * El proceso principal arma el modelo, la disposición y el SVG (src/services/topology/map.js):
+ * la misma imagen que se exporta. Aquí solo se agrega la interacción: zoom, desplazamiento,
+ * selección con panel de propiedades, filtros, búsqueda y la vista de tabla para teclado y
+ * lectores de pantalla. El SVG llega con todo el texto escapado y se importa como documento
+ * XML (nunca como HTML).
+ */
+import { api } from '../api.js';
+import { el } from '../dom.js';
+import { errorState, infoAlert } from '../components/states.js';
+import { toneBadge } from '../components/metric-card.js';
+import { formatDateTime } from '../lib/format.js';
+import { CERTAINTY, DEVICE_TYPE, LINK_KIND, labelOf, toneOf } from '../lib/labels.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function parseSvg(text) {
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (root.namespaceURI !== SVG_NS || root.localName !== 'svg' || doc.getElementsByTagName('parsererror').length) throw new Error('El mapa no tiene el formato esperado.');
+  return document.importNode(root, true);
+}
+
+function typeText(n) {
+  const type = labelOf(DEVICE_TYPE, n.type);
+  if (n.typeOrigin === 'user') return [type, ' ', toneBadge('Usuario', 'neutral')];
+  if (n.typeOrigin === 'route') return [type, ' ', toneBadge('Confirmado (tabla de rutas)', 'ok')];
+  return [type, ' ', toneBadge(labelOf(CERTAINTY, n.typeCertainty), toneOf(CERTAINTY, n.typeCertainty))];
+}
+
+/**
+ * @param {{ signal: AbortSignal }} ctx
+ * @returns {{ node: HTMLElement, load: (networkId: number|null) => Promise<void> }}
+ */
+export function createMapPanel({ signal }) {
+  let networkId = null;
+  let data = null;
+  let filter = { types: null, segments: null };
+  let view = 'map';
+  let vb = null;
+  let selected = null;
+
+  /* Barra de herramientas */
+  const search = el('input', { id: 'topo-map-search', class: 'input', type: 'search', placeholder: 'IP, nombre o MAC', autocomplete: 'off', 'aria-describedby': 'topo-map-search-result' });
+  const searchResult = el('span', { id: 'topo-map-search-result', class: 'field-hint', 'aria-live': 'polite' });
+  const searchBtn = el('button', { type: 'button', class: 'btn', text: 'Buscar' });
+  const zoomIn = el('button', { type: 'button', class: 'btn', text: '+', 'aria-label': 'Acercar' });
+  const zoomOut = el('button', { type: 'button', class: 'btn', text: '−', 'aria-label': 'Alejar' });
+  const fitBtn = el('button', { type: 'button', class: 'btn', text: 'Ajustar' });
+  const mapBtn = el('button', { type: 'button', class: 'btn', text: 'Mapa', 'aria-pressed': 'true' });
+  const tableBtn = el('button', { type: 'button', class: 'btn', text: 'Tabla', 'aria-pressed': 'false' });
+  const refreshBtn = el('button', { type: 'button', class: 'btn', text: 'Actualizar' });
+  const svgBtn = el('button', { type: 'button', class: 'btn', text: 'Exportar SVG' });
+  const pngBtn = el('button', { type: 'button', class: 'btn', text: 'Exportar PNG' });
+  const exportMsg = el('div', { role: 'status' });
+  const toolbar = el(
+    'div',
+    { class: 'topo-map-toolbar' },
+    el('div', { class: 'form-actions topo-map-search' }, el('label', { for: 'topo-map-search', class: 'visually-hidden', text: 'Buscar en el mapa' }), search, searchBtn, searchResult),
+    el('div', { class: 'form-actions form-actions-wrap' }, el('div', { class: 'btn-group', role: 'group', 'aria-label': 'Vista' }, mapBtn, tableBtn), el('div', { class: 'btn-group', role: 'group', 'aria-label': 'Zoom' }, zoomOut, zoomIn, fitBtn), refreshBtn, svgBtn, pngBtn),
+  );
+
+  /* Filtros */
+  const typeBox = el('fieldset', { class: 'choice-group' }, el('legend', { text: 'Tipos de equipo' }));
+  const segBox = el('fieldset', { class: 'choice-group' }, el('legend', { text: 'Subredes y grupos' }));
+  const filters = el(
+    'details',
+    { class: 'topo-map-filters' },
+    el('summary', { text: 'Filtros' }),
+    typeBox,
+    segBox,
+    el('p', { class: 'field-hint', text: 'Los gateways se muestran siempre. Las VLAN todavía no se registran: el filtro por VLAN llega con la segmentación.' }),
+  );
+
+  /* Mapa, propiedades y tabla */
+  const mapBox = el('div', { class: 'topo-map-box', tabindex: '0', role: 'group', 'aria-label': 'Mapa de topología. Flechas: desplazar; + y −: zoom; Tab: recorrer los elementos.' });
+  const props = el('aside', { class: 'topo-map-props', 'aria-live': 'polite', 'aria-label': 'Propiedades del elemento seleccionado' });
+  const mapArea = el('div', { class: 'topo-map-area' }, mapBox, props);
+  const tableSlot = el('div', { hidden: true });
+  const notes = el('div');
+  const body = el('div');
+
+  const node = el(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'topo-map-title' },
+    el('div', { class: 'panel-header' }, el('h2', { id: 'topo-map-title', text: 'Topología lógica' }), el('p', { text: 'Armada con lo observado en los relevamientos de esta red. Cada conexión indica su tipo y en qué se basa.' })),
+    body,
+  );
+
+  /* ---------- Zoom y desplazamiento (viewBox) ---------- */
+  const svgEl = () => mapBox.querySelector('svg');
+  const applyVb = () => svgEl()?.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+  const fit = () => {
+    if (!data) return;
+    vb = { x: 0, y: 0, w: data.width, h: data.height };
+    applyVb();
+  };
+  const zoom = (factor, cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2) => {
+    const w = Math.min(data.width * 4, Math.max(120, vb.w * factor));
+    const h = (vb.h / vb.w) * w;
+    vb = { x: cx - ((cx - vb.x) / vb.w) * w, y: cy - ((cy - vb.y) / vb.h) * h, w, h };
+    applyVb();
+  };
+  const pan = (dx, dy) => {
+    vb = { ...vb, x: vb.x + dx, y: vb.y + dy };
+    applyVb();
+  };
+  const toSvgPoint = (evt) => {
+    const r = svgEl().getBoundingClientRect();
+    const s = Math.max(vb.w / r.width, vb.h / r.height);
+    // preserveAspectRatio xMidYMid meet: el contenido queda centrado.
+    const ox = (r.width - vb.w / s) / 2;
+    const oy = (r.height - vb.h / s) / 2;
+    return { x: vb.x + (evt.clientX - r.left - ox) * s, y: vb.y + (evt.clientY - r.top - oy) * s, scale: s };
+  };
+  mapBox.addEventListener(
+    'wheel',
+    (e) => {
+      if (!svgEl()) return;
+      e.preventDefault();
+      const p = toSvgPoint(e);
+      zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15, p.x, p.y);
+    },
+    { passive: false },
+  );
+  let drag = null;
+  mapBox.addEventListener('pointerdown', (e) => {
+    if (!svgEl() || e.button !== 0 || e.target.closest('[data-node-id]')) return;
+    drag = { x: e.clientX, y: e.clientY, scale: toSvgPoint(e).scale };
+    mapBox.setPointerCapture(e.pointerId);
+    mapBox.classList.add('is-dragging');
+  });
+  mapBox.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    pan(-(e.clientX - drag.x) * drag.scale, -(e.clientY - drag.y) * drag.scale);
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+  });
+  const endDrag = () => {
+    drag = null;
+    mapBox.classList.remove('is-dragging');
+  };
+  mapBox.addEventListener('pointerup', endDrag);
+  mapBox.addEventListener('pointercancel', endDrag);
+  mapBox.addEventListener('keydown', (e) => {
+    if (!svgEl()) return;
+    const step = vb.w / 10;
+    const keys = { ArrowLeft: () => pan(-step, 0), ArrowRight: () => pan(step, 0), ArrowUp: () => pan(0, -step), ArrowDown: () => pan(0, step), '+': () => zoom(1 / 1.25), '=': () => zoom(1 / 1.25), '-': () => zoom(1.25), 0: fit };
+    const target = e.target.closest?.('[data-node-id]');
+    if (target && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      select(target.dataset.nodeId);
+    } else if (keys[e.key] && (!target || !e.key.startsWith('Arrow'))) {
+      e.preventDefault();
+      keys[e.key]();
+    }
+  });
+  mapBox.addEventListener('click', (e) => {
+    const target = e.target.closest?.('[data-node-id]');
+    if (target) select(target.dataset.nodeId);
+  });
+  zoomIn.addEventListener('click', () => svgEl() && zoom(1 / 1.25));
+  zoomOut.addEventListener('click', () => svgEl() && zoom(1.25));
+  fitBtn.addEventListener('click', fit);
+
+  /* ---------- Selección y propiedades ---------- */
+  const container = (id) => data.model.containers.find((c) => c.id === id);
+  const nodeById = (id) => data.model.nodes.find((n) => n.id === id);
+  const labelFor = (id) => (id === 'internet' ? 'Internet' : container(id)?.label ?? (nodeById(id) ? `${nodeById(id).ip}${nodeById(id).name ? ` (${nodeById(id).name})` : ''}` : id));
+  const linksOf = (id) => data.model.links.filter((l) => l.from === id || l.to === id);
+  const row = (k, v) => [el('dt', { text: k }), el('dd', {}, v ?? '—')];
+
+  function select(id) {
+    selected = id;
+    for (const g of mapBox.querySelectorAll('[data-node-id]')) g.classList.toggle('tm-selected', g.dataset.nodeId === id);
+    const c = container(id);
+    const n = nodeById(id);
+    let content;
+    if (id === 'internet') {
+      content = [el('h3', { text: 'Internet' }), el('p', { text: 'Se muestra porque este equipo tiene una ruta predeterminada. El relevamiento no verifica la salida a Internet: use la prueba de Internet o el diagnóstico.' })];
+    } else if (c) {
+      content = [
+        el('h3', { text: c.label }),
+        el('p', { class: 'field-hint', text: c.note }),
+        el('dl', { class: 'kv' }, row('Equipos', String(c.deviceIds.length)), c.interfaces.length ? row('Interfaz de este equipo', c.interfaces.join(', ')) : null, c.gateways.length ? row('Gateway', c.gateways.join(', ')) : null),
+      ];
+    } else if (n) {
+      content = [
+        el('h3', { text: n.name ?? n.ip }),
+        el(
+          'dl',
+          { class: 'kv' },
+          row('IP', n.ip),
+          row('MAC', n.mac ? `${n.mac}${n.macRandom ? ' (aleatoria)' : ''}` : null),
+          row('Nombre', n.name),
+          row('Tipo', typeText(n)),
+          row('Sistema', n.os ? [n.os, ' ', toneBadge(labelOf(CERTAINTY, n.osCertainty), toneOf(CERTAINTY, n.osCertainty))] : null),
+          row('Servicios abiertos', n.openPorts.length ? n.openPorts.join(', ') : null),
+          row('Rol', n.isSelf ? 'Este equipo' : n.kind === 'gateway' ? 'Gateway predeterminado' : null),
+          row('Visto por última vez', n.lastSeenAt ? formatDateTime(n.lastSeenAt) : 'No está en el inventario (solo en la tabla de rutas)'),
+        ),
+      ];
+    } else return;
+    const links = linksOf(id);
+    props.replaceChildren(
+      ...content,
+      links.length ? el('h4', { text: 'Conexiones' }) : null,
+      links.length ? el('ul', { class: 'scope-list' }, links.map((l) => el('li', {}, el('strong', { text: labelFor(l.from === id ? l.to : l.from) }), ` · ${LINK_KIND[l.kind]}. ${l.basis}`))) : null,
+    );
+  }
+
+  /* ---------- Búsqueda ---------- */
+  function runSearch() {
+    const q = search.value.trim().toLowerCase();
+    for (const g of mapBox.querySelectorAll('.tm-match')) g.classList.remove('tm-match');
+    if (!q || !data) return (searchResult.textContent = '');
+    const hits = data.model.nodes.filter((n) => [n.ip, n.name, n.mac].some((v) => v && v.toLowerCase().includes(q)));
+    searchResult.textContent = hits.length ? `${hits.length} coincidencia(s)` : 'Sin coincidencias (revise los filtros)';
+    if (!hits.length) return;
+    for (const h of hits) mapBox.querySelector(`[data-node-id="${CSS.escape(h.id)}"]`)?.classList.add('tm-match');
+    select(hits[0].id);
+    const g = mapBox.querySelector(`[data-node-id="${CSS.escape(hits[0].id)}"]`);
+    if (g && view === 'map') {
+      const b = g.getBBox();
+      vb = { ...vb, x: b.x + b.width / 2 - vb.w / 2, y: b.y + b.height / 2 - vb.h / 2 };
+      applyVb();
+      g.focus();
+    }
+  }
+  searchBtn.addEventListener('click', runSearch);
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      runSearch();
+    }
+  });
+
+  /* ---------- Vista de tabla ---------- */
+  function renderTable() {
+    const m = data.model;
+    const parentLink = (id) => m.links.find((l) => l.to === id);
+    const rows = [];
+    if (m.hasInternet) rows.push({ id: 'internet', name: 'Internet', type: '—' });
+    for (const n of m.nodes.filter((x) => x.kind === 'gateway')) rows.push({ id: n.id, name: `${n.ip}${n.name ? ` · ${n.name}` : ''}`, type: typeText(n) });
+    for (const c of m.containers) {
+      rows.push({ id: c.id, name: c.label, type: c.kind === 'segment' ? 'Subred' : 'Grupo (subred desconocida)' });
+      for (const id of c.deviceIds) {
+        const n = nodeById(id);
+        rows.push({ id, name: `${n.ip}${n.name ? ` · ${n.name}` : ''}${n.isSelf ? ' · este equipo' : ''}`, type: typeText(n) });
+      }
+    }
+    tableSlot.replaceChildren(
+      el(
+        'div',
+        { class: 'table-wrap' },
+        el(
+          'table',
+          { class: 'data-table', id: 'topo-map-table' },
+          el('caption', { class: 'visually-hidden', text: 'Elementos del mapa de topología y sus conexiones' }),
+          el('thead', {}, el('tr', {}, ['Elemento', 'Tipo', 'Conectado a', 'Conexión'].map((h) => el('th', { scope: 'col', text: h })))),
+          el(
+            'tbody',
+            {},
+            rows.map((r) => {
+              const l = parentLink(r.id);
+              return el('tr', {}, el('th', { scope: 'row', class: 'wrap', text: r.name }), el('td', {}, r.type), el('td', { class: 'wrap', text: l ? labelFor(l.from) : '—' }), el('td', { class: 'wrap' }, l ? [el('strong', { text: LINK_KIND[l.kind] }), `. ${l.basis}`] : '—'));
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+
+  const setView = (v) => {
+    view = v;
+    mapBtn.setAttribute('aria-pressed', String(v === 'map'));
+    tableBtn.setAttribute('aria-pressed', String(v === 'table'));
+    mapArea.hidden = v !== 'map';
+    tableSlot.hidden = v !== 'table';
+    for (const b of [zoomIn, zoomOut, fitBtn]) b.disabled = v !== 'map';
+  };
+  mapBtn.addEventListener('click', () => setView('map'));
+  tableBtn.addEventListener('click', () => setView('table'));
+
+  /* ---------- Filtros ---------- */
+  function paintFilters() {
+    // Todos los tipos del inventario, también los ocultos por el filtro, para poder volver a marcarlos.
+    const types = data.model.allTypes;
+    const checks = (box, items, selectedSet, onChange) =>
+      box.replaceChildren(
+        box.querySelector('legend'),
+        ...items.map(([value, label], i) => {
+          const id = `${box === typeBox ? 'topo-ft' : 'topo-fs'}-${i}`;
+          const input = el('input', { id, type: 'checkbox', checked: !selectedSet || selectedSet.has(value), value });
+          input.addEventListener('change', onChange);
+          return el('label', { class: 'choice', for: id }, input, label);
+        }),
+      );
+    const collect = (box, all) => {
+      const on = [...box.querySelectorAll('input:checked')].map((i) => i.value);
+      return on.length === all ? null : on;
+    };
+    checks(typeBox, types.map((t) => [t, labelOf(DEVICE_TYPE, t)]), filter.types && new Set(filter.types), () => {
+      filter = { ...filter, types: collect(typeBox, types.length) };
+      reload();
+    });
+    checks(segBox, data.model.allSegments.map((s) => [s.id, s.label]), filter.segments && new Set(filter.segments), () => {
+      filter = { ...filter, segments: collect(segBox, data.model.allSegments.length) };
+      reload();
+    });
+  }
+
+  /* ---------- Exportación ---------- */
+  async function doExport(format) {
+    exportMsg.replaceChildren();
+    try {
+      const r = await api.topo.exportMap(networkId, apiFilter(), format);
+      if (r.saved) exportMsg.replaceChildren(infoAlert('Mapa exportado', el('p', { text: `Se guardó ${r.fileName}. Contiene direcciones y nombres de la red: compártalo solo con quien corresponda.` })));
+    } catch (err) {
+      exportMsg.replaceChildren(errorState(err, { title: 'No se pudo exportar el mapa' }));
+    }
+  }
+  svgBtn.addEventListener('click', () => doExport('svg'));
+  pngBtn.addEventListener('click', () => doExport('png'));
+  refreshBtn.addEventListener('click', () => reload());
+
+  const apiFilter = () => ({ types: filter.types, segments: filter.segments });
+
+  /* ---------- Carga ---------- */
+  async function reload({ keepView = true } = {}) {
+    if (!networkId) {
+      data = null;
+      body.replaceChildren(infoAlert('Sin red', el('p', { text: 'Registre o elija una red en la parte superior.' })));
+      return;
+    }
+    try {
+      const next = await api.topo.getMap(networkId, apiFilter());
+      if (signal.aborted) return;
+      const prevVb = keepView && data && vb ? vb : null;
+      data = next;
+      if (data.model.counts.devices === 0) {
+        body.replaceChildren(infoAlert('Sin datos', el('p', { text: 'Esta red todavía no tiene equipos relevados. Use la pestaña Relevamiento.' })));
+        return;
+      }
+      const svg = parseSvg(data.svg);
+      svg.setAttribute('width', '100%');
+      svg.setAttribute('height', '100%');
+      mapBox.replaceChildren(svg);
+      // La altura acompaña la proporción del mapa (entre 320 y 640 px); CSSOM, permitido por la CSP.
+      mapBox.style.aspectRatio = `${data.width} / ${data.height}`;
+      vb = prevVb && prevVb.w <= data.width * 4 ? prevVb : { x: 0, y: 0, w: data.width, h: data.height };
+      applyVb();
+      paintFilters();
+      renderTable();
+      notes.replaceChildren(el('ul', { class: 'scope-list' }, data.model.notes.map((t) => el('li', { text: t })), el('li', { text: `${data.model.counts.shown} de ${data.model.counts.devices} equipo(s) del inventario en el mapa.` })));
+      body.replaceChildren(toolbar, filters, exportMsg, mapArea, tableSlot, notes);
+      setView(view);
+      if (selected && (selected === 'internet' || container(selected) || nodeById(selected))) select(selected);
+      else props.replaceChildren(el('p', { class: 'field-hint', text: 'Seleccione un elemento del mapa (clic, o Tab y Enter) para ver sus datos y conexiones.' }));
+      runSearchSilently();
+    } catch (err) {
+      body.replaceChildren(errorState(err, { title: 'No se pudo armar el mapa' }));
+    }
+  }
+  const runSearchSilently = () => {
+    if (search.value.trim()) for (const n of data.model.nodes.filter((x) => [x.ip, x.name, x.mac].some((v) => v && v.toLowerCase().includes(search.value.trim().toLowerCase())))) mapBox.querySelector(`[data-node-id="${CSS.escape(n.id)}"]`)?.classList.add('tm-match');
+  };
+
+  return {
+    node,
+    async load(id) {
+      if (id !== networkId) {
+        networkId = id;
+        filter = { types: null, segments: null };
+        selected = null;
+        search.value = '';
+        searchResult.textContent = '';
+        data = null;
+      }
+      await reload({ keepView: Boolean(data) });
+    },
+  };
+}

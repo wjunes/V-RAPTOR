@@ -1,6 +1,6 @@
 # Limitaciones conocidas
 
-> Versión 1.1.0 (Linux) y 1.0.0 (Windows). El detalle técnico de cada medición está en [metodologia-medicion.md](metodologia-medicion.md).
+> Versión 1.1.0 (Windows y Linux). El detalle técnico de cada medición está en [metodologia-medicion.md](metodologia-medicion.md).
 
 ## Mediciones
 

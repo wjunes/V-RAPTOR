@@ -1,9 +1,10 @@
 /**
- * Topología y segmentación (fase 12). Bloque 3: relevamiento de una red autorizada.
+ * Topología y segmentación (fase 12). La red elegida arriba es común a todas las pestañas.
  *
- * Flujo: elegir o registrar la red → indicar el alcance → revisar el alcance (sin tráfico)
- * → indicar quién autorizó → relevar. El inventario muestra cada dato con su origen y cada
- * clasificación con su certeza y evidencias.
+ * Relevamiento (bloque 3): elegir o registrar la red → indicar el alcance → revisar el alcance
+ * (sin tráfico) → indicar quién autorizó → relevar. El inventario muestra cada dato con su
+ * origen y cada clasificación con su certeza y evidencias.
+ * Topología (bloque 4): mapa lógico y tabla equivalente (views/topology-map.js).
  */
 import { api } from '../api.js';
 import { el } from '../dom.js';
@@ -11,6 +12,39 @@ import { errorState, infoAlert } from '../components/states.js';
 import { metricCard, toneBadge } from '../components/metric-card.js';
 import { formatDateTime, formatMs } from '../lib/format.js';
 import { CERTAINTY, DEVICE_TYPE, DISCOVERY_STAGE, NEIGHBOR_STATE, TEST_STATUS, labelOf, toneOf } from '../lib/labels.js';
+import { createMapPanel } from './topology-map.js';
+
+const TABS = [
+  ['relevamiento', 'Relevamiento'],
+  ['topologia', 'Topología'],
+];
+
+/** Pestañas accesibles (patrón WAI-ARIA: flechas para moverse, activación al enfocar). */
+function tabs(items, onChange) {
+  const buttons = items.map(([key, label], i) =>
+    el('button', { type: 'button', role: 'tab', id: `topo-tab-${key}`, 'aria-controls': `topo-panel-${key}`, 'aria-selected': String(i === 0), tabindex: i === 0 ? '0' : '-1', class: 'tab', text: label }),
+  );
+  const panels = items.map(([key], i) => el('div', { role: 'tabpanel', id: `topo-panel-${key}`, 'aria-labelledby': `topo-tab-${key}`, hidden: i !== 0, class: 'stack' }));
+  const activate = (i, focus) => {
+    buttons.forEach((b, j) => {
+      b.setAttribute('aria-selected', String(i === j));
+      b.tabIndex = i === j ? 0 : -1;
+      panels[j].hidden = i !== j;
+    });
+    if (focus) buttons[i].focus();
+    onChange(items[i][0]);
+  };
+  buttons.forEach((b, i) => {
+    b.addEventListener('click', () => activate(i, false));
+    b.addEventListener('keydown', (e) => {
+      const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: items.length - 1 }[e.key];
+      if (next === undefined) return;
+      e.preventDefault();
+      activate((next + items.length) % items.length, true);
+    });
+  });
+  return { list: el('div', { role: 'tablist', 'aria-label': 'Secciones de topología', class: 'tabs' }, buttons), panels };
+}
 
 const LIMITATIONS = [
   'Un equipo puede estar conectado y no responder al ping: muchos sistemas y firewalls lo bloquean.',
@@ -128,6 +162,9 @@ export async function render({ signal }) {
   let networkId = state.running?.networkId ?? networks[0]?.id ?? null;
   let jobId = state.running?.jobId ?? null;
   let preview = null;
+  let activeTab = 'relevamiento';
+  const mapPanel = createMapPanel({ signal });
+  const refreshMap = () => activeTab === 'topologia' && mapPanel.load(networkId);
 
   /* Red registrada */
   const networkSelect = el('select', { id: 'topo-network', class: 'input topo-network-select' });
@@ -199,6 +236,7 @@ export async function render({ signal }) {
     resultSlot.replaceChildren();
     paintNetworks();
     loadInventory();
+    refreshMap();
   });
   newBtn.addEventListener('click', () => {
     newForm.hidden = false;
@@ -222,6 +260,7 @@ export async function render({ signal }) {
       networkMsg.replaceChildren();
       await refreshNetworks();
       loadInventory();
+      refreshMap();
     } catch (err) {
       networkMsg.replaceChildren(errorState(err, { title: 'No se pudo registrar la red' }));
     }
@@ -238,6 +277,7 @@ export async function render({ signal }) {
         resultSlot.replaceChildren();
         await refreshNetworks();
         loadInventory();
+        refreshMap();
       } catch (err) {
         networkMsg.replaceChildren(errorState(err, { title: 'No se pudo eliminar la red' }));
       }
@@ -322,7 +362,10 @@ export async function render({ signal }) {
       jobId = null;
       setRunning(false);
       resultSlot.replaceChildren(runSummary(e));
-      refreshNetworks().then(loadInventory);
+      refreshNetworks().then(() => {
+        loadInventory();
+        refreshMap();
+      });
       startBtn.focus();
     }
   });
@@ -388,11 +431,13 @@ export async function render({ signal }) {
   setRunning(Boolean(jobId));
   loadInventory();
 
-  return el(
-    'div',
-    { class: 'page' },
-    el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Topología y segmentación' }), el('p', { text: 'Relevamiento de redes autorizadas: equipos, servicios y su clasificación con evidencias. No se modifica ningún equipo.' })),
-    el('section', { class: 'panel', 'aria-labelledby': 'topo-net-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-net-title', text: 'Red' })), el('div', { class: 'form-actions' }, el('label', { for: 'topo-network', class: 'visually-hidden', text: 'Red registrada' }), networkSelect, newBtn, deleteBtn), networkInfo, newForm, networkMsg),
+  const tabSet = tabs(TABS, (key) => {
+    activeTab = key;
+    refreshMap();
+  });
+  const [discoveryPanel, mapTabPanel] = tabSet.panels;
+  mapTabPanel.append(mapPanel.node);
+  discoveryPanel.append(
     el('section', { class: 'panel', 'aria-labelledby': 'topo-scope-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-scope-title', text: 'Alcance y métodos' }), el('p', { text: 'Subredes de este equipo:' })), suggestBox, scopeField.node, el('div', { class: 'form-actions' }, previewBtn), previewSlot, routedCheck.node, methods),
     el('section', { class: 'panel', 'aria-labelledby': 'topo-auth-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-auth-title', text: 'Autorización' }), el('p', { text: 'Relevar una red sin autorización puede ser ilegal y disparar alertas de seguridad. La autorización queda registrada.' })), el('div', { class: 'form-row' }, authBy.node, authNote.node), authConfirm.node),
     el('div', { class: 'form-actions' }, startBtn, cancelBtn),
@@ -401,5 +446,14 @@ export async function render({ signal }) {
     resultSlot,
     inventorySlot,
     el('section', { class: 'panel', 'aria-labelledby': 'topo-limits-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-limits-title', text: 'Limitaciones del relevamiento' })), el('ul', { class: 'scope-list' }, LIMITATIONS.map((t) => el('li', { text: t })))),
+  );
+
+  return el(
+    'div',
+    { class: 'page' },
+    el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Topología y segmentación' }), el('p', { text: 'Relevamiento de redes autorizadas, inventario y mapa lógico, con el origen y la certeza de cada dato. No se modifica ningún equipo.' })),
+    el('section', { class: 'panel', 'aria-labelledby': 'topo-net-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-net-title', text: 'Red' })), el('div', { class: 'form-actions' }, el('label', { for: 'topo-network', class: 'visually-hidden', text: 'Red registrada' }), networkSelect, newBtn, deleteBtn), networkInfo, newForm, networkMsg),
+    tabSet.list,
+    ...tabSet.panels,
   );
 }

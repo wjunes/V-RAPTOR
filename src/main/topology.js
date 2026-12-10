@@ -10,6 +10,7 @@
  * - Eventos a la interfaz por 'topo:event' (progress / finished).
  */
 import dns from 'node:dns';
+import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { ErrorCode, VRaptorError, serializeError } from '../core/errors.js';
 import { tcpProbe as defaultTcpProbe } from '../services/connectivity.js';
@@ -19,6 +20,7 @@ import { createNeighborReader } from '../services/topology/neighbors.js';
 import { analyzeScope, suggestScopes } from '../services/topology/scope.js';
 import { DEFAULT_LIMITS, runDiscovery } from '../services/topology/discovery.js';
 import { DISCOVERY_PORTS } from '../services/topology/classify.js';
+import { buildTopologyModel, layoutTopology, renderTopologySvg } from '../services/topology/map.js';
 
 const JOB_TIMEOUT_MS = 20 * 60 * 1000;
 const OS_NAME = { win32: 'Windows', linux: 'Linux' };
@@ -70,8 +72,11 @@ export async function reverseLookup(ip, { timeoutMs }) {
  * @param {object} deps.exec, deps.jobs, deps.repo, deps.networkInfo
  * @param {(channel: string, payload: unknown) => void} deps.broadcast
  * @param {object} [deps.testOverrides]  solo la autoverificación: { allowLoopback, readNeighbors, limits }
+ * @param {(o: { defaultName: string, format: string }) => Promise<string|null>} [deps.chooseSavePath]  diálogo de guardado
+ * @param {(svg: string, size: { width: number, height: number }) => Promise<Buffer>} [deps.renderPng]
+ * @param {(file: string, data: string|Buffer) => Promise<void>} [deps.writeFile]
  */
-export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast, platform = process.platform, now = () => new Date(), tcpProbe = defaultTcpProbe, testOverrides = null }) {
+export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast, platform = process.platform, now = () => new Date(), tcpProbe = defaultTcpProbe, testOverrides = null, chooseSavePath = null, renderPng = null, writeFile = null }) {
   const readNeighbors = testOverrides?.readNeighbors ?? createNeighborReader({ exec, platform });
   const pingOnce = createPingOnce({ exec, platform });
   const allowLoopback = Boolean(testOverrides?.allowLoopback);
@@ -191,7 +196,34 @@ export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast
     return { jobId: id, addressCount: analysis.addressCount };
   }
 
+  function buildMap(networkId, filter) {
+    const network = repo.getNetwork(networkId);
+    if (!network) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La red indicada no existe.', detail: `network ${networkId}` });
+    const model = buildTopologyModel({ devices: repo.listDevices(networkId), runs: repo.listRuns(networkId) }, filter);
+    const layout = layoutTopology(model);
+    const title = `Topología lógica: ${network.name}${network.client ? ` (${network.client})` : ''}`;
+    return { network, model, layout, svg: renderTopologySvg(model, layout, { title, generatedAt: now().toISOString() }) };
+  }
+
+  async function exportMap({ networkId, filter, format }) {
+    const { network, model, layout, svg } = buildMap(networkId, filter);
+    if (!chooseSavePath || !writeFile || (format === 'png' && !renderPng)) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La exportación no está disponible.', detail: 'sin dependencias de exportación' });
+    const safe = network.name.replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'red';
+    const defaultName = `v-raptor-topologia-${safe}-${now().toISOString().slice(0, 10)}.${format}`;
+    const file = await chooseSavePath({ defaultName, format });
+    if (!file) return { saved: false };
+    const data = format === 'svg' ? `<?xml version="1.0" encoding="UTF-8"?>\n${svg}\n` : await renderPng(svg, { width: layout.width, height: layout.height });
+    await writeFile(file, data);
+    repo.logExport(networkId, { what: 'map', format, devices: model.counts.shown });
+    return { saved: true, fileName: path.basename(file) };
+  }
+
   return {
+    getMap({ networkId, filter }) {
+      const { model, layout, svg } = buildMap(networkId, filter);
+      return { model, svg, width: layout.width, height: layout.height };
+    },
+    exportMap,
     getState: () => ({ running, ports: DISCOVERY_PORTS, limits: { ...DEFAULT_LIMITS, ...testOverrides?.limits } }),
     async suggestScopes() {
       return suggestScopes(await networkInfo.getSnapshot());

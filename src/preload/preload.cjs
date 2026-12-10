@@ -79,6 +79,8 @@ const api = Object.freeze({
     deleteNetwork: invoke('topo:deleteNetwork'),
     listDevices: invoke('topo:listDevices'),
     listRuns: invoke('topo:listRuns'),
+    getMap: invoke('topo:getMap'),
+    exportMap: invoke('topo:exportMap'),
     onEvent: subscribe('topo:event'),
   }),
 });

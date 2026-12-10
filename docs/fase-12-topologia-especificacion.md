@@ -288,7 +288,7 @@ No se avanza al bloque siguiente sin validar el anterior.
 | 1 | Auditoría y esta especificación | — |
 | 2 | Modelo de datos, migración v4, cálculo CIDR. **Hecho** (2026-12-10): ver [base-de-datos.md](base-de-datos.md#topología-y-segmentación-v4-fase-12) | 1.2.0 |
 | 3 | Relevamiento. **Hecho en Windows** (2026-12-10): ver §9.1. En Linux falta validarlo: ver §11 | 1.2.0 |
-| 4 | Topología (mapa y tabla) | 1.2.0 |
+| 4 | Topología (mapa y tabla). **Hecho** (2026-12-10): ver §9.2 | 1.2.0 |
 | 5 | Segmentación | 1.2.0 |
 | 6 | Planificador | 1.2.0 |
 | 7 | Análisis de seguridad y verificación de aislamiento | 1.2.0 |
@@ -319,6 +319,35 @@ Diferencias con §3.1 y §3.2, a resolver en los bloques siguientes:
 Parámetros del relevamiento (valores de `DEFAULT_LIMITS`): 16 pings y 16 conexiones TCP simultáneas, 15 ms como mínimo entre sondas (~65 por segundo), 1 s de espera por ping, 0,8 s por conexión TCP, 1,5 s por consulta DNS; la corrida entera tiene un límite de 20 minutos. Las MAC de las subredes conectadas salen de la tabla de vecinos, que se lee antes y después del barrido.
 
 Validación en Windows 11 (2026-12-10): `npm test` (278 pruebas, 3 saltadas por ser de Linux), autoverificación de Electron con relevamiento de punta a punta contra 127.0.0.1, y `npm run test:package`. La prueba de integración compara la tabla de vecinos real con `ARP.EXE`. **Todavía no se relevó una red real** desde la app: queda para la aceptación del bloque 10.
+
+### 9.2 Bloque 4: lo implementado
+
+| Pieza | Archivo |
+| --- | --- |
+| Modelo, disposición y SVG del mapa (funciones puras) | `src/services/topology/map.js` |
+| Servicio: `getMap` y `exportMap` (SVG y PNG, con diálogo de guardado en el proceso principal) | `src/main/topology.js` |
+| PNG: el SVG se dibuja en una ventana oculta y aislada (sin JavaScript, sesión propia, sin red), como el PDF | `src/main/report-window.js` |
+| Canales `topo:getMap` y `topo:exportMap` | `src/main/ipc/handlers/topology.js` |
+| Pestañas "Relevamiento" y "Topología"; panel del mapa | `src/renderer/js/views/topology.js`, `src/renderer/js/views/topology-map.js` |
+
+Decisiones tomadas al implementarlo, dentro de §3.3:
+
+- **Segmentos del mapa:** las subredes IPv4 de las interfaces de este equipo registradas en cada relevamiento. Solo se muestran las que entraron en algún alcance o tienen equipos: una subred que nunca se relevó (por ejemplo, la de Hyper-V) no aparece como vacía.
+- **Equipos fuera de esas subredes** (relevados a través del router): se agrupan por la entrada del alcance, con la nota "la subred real no se conoce". Los que no tienen ni subred ni entrada (por ejemplo, IPv6) van a "Sin subred conocida".
+- **Enlaces y su fundamento:**
+
+  | Enlace | Tipo | Fundamento |
+  | --- | --- | --- |
+  | Internet–gateway | Inferido | Ruta predeterminada; el relevamiento no verifica la salida a Internet |
+  | Gateway–subred | Lógico confirmado | Gateway predeterminado de la interfaz (tabla de rutas) |
+  | Gateway–grupo enrutado | Inferido | Se llegó a través del router; puede haber más routers en el camino |
+  | Subred–equipo | Lógico confirmado | La IP está dentro de la subred (en el mapa, por contención) |
+  | Grupo–equipo | Desconocido | No se conocen la subred ni el camino |
+
+- **El SVG lo genera el proceso principal** y es el mismo que se exporta. La interfaz lo importa como XML (nunca como HTML). Todo el texto va escapado (los nombres DNS vienen de la red y no son confiables). Usa atributos de presentación, no estilos en línea, para respetar la CSP. En la app, la hoja de estilos adapta los colores al tema oscuro.
+- **Interacción:** zoom (botones, rueda y teclas + y −), desplazamiento (arrastre y flechas), selección con clic o con Tab y Enter, panel de propiedades con las conexiones y su fundamento, búsqueda por IP, nombre o MAC, filtros por tipo y por subred o grupo, y vista de tabla equivalente. Los gateways se muestran siempre.
+- **Filtro por VLAN:** no hay VLAN registradas todavía; llega con el bloque 5.
+- Cada exportación queda en el registro de actividad.
 
 ## 10. Riesgos
 
@@ -361,7 +390,7 @@ npm run test:electron
 npm run package:linux && npm run test:package
 ```
 
-La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología).
+La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), muestra el mapa y lo exporta a SVG y PNG. El PNG se genera en una ventana oculta fuera de pantalla (`offscreen`): confirmar que en Linux la imagen sale completa (abrirla, no solo verificar que exista).
 
 **4. Relevamiento de punta a punta en la red propia** (manual). Con la app (`npm start` o el `.deb`):
 

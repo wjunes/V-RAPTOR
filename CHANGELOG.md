@@ -10,10 +10,11 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 - **Topología y segmentación** (fase 12, en curso):
   - Modelo de datos (migración v4 de la base) y cálculo de direcciones IPv4/IPv6.
   - Sección **Topología** con el relevamiento de redes autorizadas: redes registradas, alcance validado (solo redes privadas, máximo 1024 direcciones), autorización registrada, etapas pasiva (tabla de vecinos), ping, conexión TCP a 12 puertos y DNS inverso, con límites de concurrencia y ritmo, y cancelación. Inventario con tipo y sistema estimados, cada uno con su certeza y sus evidencias. Validado en Windows; en Linux, pendiente.
+  - Pestaña **Topología**: mapa lógico (Internet, gateways, subredes y equipos) donde cada conexión indica su tipo y su fundamento. Zoom, desplazamiento, selección con panel de propiedades, búsqueda, filtros, vista de tabla equivalente y exportación a SVG y PNG.
 
 ## [1.1.0] - 2026-11-27
 
-Publicada para Linux (`.deb`). El instalador de Windows 1.1.0 queda pendiente de las pruebas automáticas e instalación en Windows: la versión validada para Windows sigue siendo 1.0.0.
+Publicada para Linux (`.deb`). El instalador de Windows 1.1.0 se validó después, el 2026-12-10, con las pruebas automáticas de instalación.
 
 ### Agregado
 

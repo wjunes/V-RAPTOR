@@ -37,7 +37,8 @@ import { registerTopologyHandlers } from './ipc/handlers/topology.js';
 import { createHistoryRepository } from '../persistence/history.js';
 import { createHistoryService } from './history.js';
 import { registerHistoryHandlers } from './ipc/handlers/history.js';
-import { renderPdf } from './report-window.js';
+import { renderPdf, renderPng } from './report-window.js';
+import { writeFile } from 'node:fs/promises';
 import { createLogger } from './logger.js';
 import { runSmokeTest } from './smoke-test.js';
 
@@ -201,7 +202,27 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     );
 
     registerDiagnosticsHandlers(router, createDiagnosticsService({ exec, jobs, repo: diagRepo, networkInfo, connectivity, broadcast }));
-    registerTopologyHandlers(router, createTopologyService({ exec, jobs, repo: topoRepo, networkInfo, broadcast, testOverrides: selfTestTargets?.topology ?? null }));
+    registerTopologyHandlers(
+      router,
+      createTopologyService({
+        exec,
+        jobs,
+        repo: topoRepo,
+        networkInfo,
+        broadcast,
+        testOverrides: selfTestTargets?.topology ?? null,
+        renderPng,
+        writeFile,
+        // En autoverificación se guarda en la carpeta temporal de la prueba, sin diálogo.
+        chooseSavePath: selfTestTargets
+          ? async ({ defaultName }) => path.join(selfTestTargets.exportDir, defaultName)
+          : async ({ defaultName, format }) => {
+              const filters = { svg: [{ name: 'Imagen SVG', extensions: ['svg'] }], png: [{ name: 'Imagen PNG', extensions: ['png'] }] }[format];
+              const r = await dialog.showSaveDialog(mainWindow, { title: 'Exportar mapa de topología', defaultPath: path.join(app.getPath('documents'), defaultName), filters });
+              return r.canceled || !r.filePath ? null : r.filePath;
+            },
+      }),
+    );
 
     let logoDataUri = null;
     try {

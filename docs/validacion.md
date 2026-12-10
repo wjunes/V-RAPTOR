@@ -76,6 +76,8 @@ El procedimiento detallado de cada prueba está en [pruebas.md](pruebas.md#prueb
 
 En A2 a A5 el usuario informó el resultado ("pruebas realizadas satisfactoriamente"), sin el detalle de equipos ni valores medidos. Respecto de 1.0.0-rc.1, la versión 1.0.0 solo cambia el número de versión, el aviso del consentimiento de la prueba de Internet y la documentación.
 
+**Instalador de Windows 1.1.0** (2026-12-10, Windows 11, equipo de desarrollo): `npm test`, `npm run test:package` y `npm run test:installer` aprobadas. Instalador `out/V-RAPTOR-Setup-1.1.0.exe`, SHA-256 `b991075c752d4604c166acefd0ac6506da98f10b301a6de2affa71533b39ffcf`. La prueba del instalador cubre la instalación silenciosa sin privilegios, archivos y metadatos, accesos directos, la prueba de humo de la app instalada y la desinstalación limpia. Las pruebas manuales A1 a A5 no se repitieron con 1.1.0.
+
 ## 6. Linux (Fase 11)
 
 Estado al 2026-11-27, en el equipo de trabajo: Ubuntu 24.04.5 LTS x64, Wi-Fi 5 GHz, sin Ethernet.

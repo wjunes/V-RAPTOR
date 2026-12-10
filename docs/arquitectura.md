@@ -166,7 +166,7 @@ Renderer ──internet:start──▶ Main (internet-test.js)
 
 ## Topología y segmentación (Fase 12, en curso)
 
-Especificación y plan por bloques: [fase-12-topologia-especificacion.md](fase-12-topologia-especificacion.md). Implementado hasta el bloque 3 (relevamiento):
+Especificación y plan por bloques: [fase-12-topologia-especificacion.md](fase-12-topologia-especificacion.md). Implementado hasta el bloque 4 (relevamiento y mapa):
 
 - `core/cidr.js`: cálculo de direcciones IPv4 e IPv6 con `BigInt`, todo puro. Incluye bloques CIDR (prefijo o máscara), rangos y su cobertura mínima en CIDR, relaciones (contener, solapar), hosts asignables (/31 y /127 incluidos), validación de gateway, rangos especiales (RFC 6890) y la condición de alcance privado del relevamiento.
 - `core/topology-model.js`: valores permitidos del modelo (tipos de equipo, certeza, orígenes, métodos, severidades…) y límites de alcance. Coinciden con los `CHECK` de la migración v4.
@@ -179,7 +179,8 @@ Especificación y plan por bloques: [fase-12-topologia-especificacion.md](fase-1
 - `main/topology.js`: valida la red, la autorización y el alcance antes de generar tráfico; registra la autorización; corre el relevamiento en el `JobManager` (una tarea a la vez, junto con las mediciones) y guarda la corrida en una transacción. El ping es de un eco por dirección con la herramienta del sistema (`PING.EXE` o `iputils`), por `safe-exec`; TCP y DNS, con Node.
 - `persistence/topology.js`: redes registradas, corridas, observaciones, inventario consolidado por identidad (MAC o, si no se conoce, IP) y registro de actividad. Nunca modifica los datos que cargó el usuario.
 - IPC: canales `topo:*` con esquemas cerrados; el alcance solo admite los caracteres de una dirección (dígitos, hexadecimales, `.`, `:`, `/`, `-`). Progreso y fin por el evento `topo:event`.
-- Vista `views/topology.js` (sección "Topología").
+- `services/topology/map.js`: modelo del mapa (capas Internet → gateways → subredes → equipos, con el tipo y el fundamento de cada enlace), disposición determinista y SVG con todo el texto escapado. El mismo SVG se muestra en la app y se exporta; el PNG se genera en una ventana oculta y aislada (`main/report-window.js`).
+- Vista `views/topology.js` (sección "Topología") con dos pestañas: Relevamiento y Topología (`views/topology-map.js`: zoom, desplazamiento, selección, filtros, búsqueda y tabla equivalente).
 
 ## Pruebas automatizadas de la app real
 
