@@ -78,6 +78,46 @@ export const TEST_PHASES = Object.freeze([
   ['upload', 'Subida'],
 ]);
 
+/* ---------- Topología y segmentación (fase 12) ---------- */
+
+export const DEVICE_TYPE = Object.freeze({
+  router: 'Router',
+  switch: 'Switch',
+  firewall: 'Firewall',
+  'access-point': 'Punto de acceso',
+  server: 'Servidor',
+  workstation: 'Estación de trabajo',
+  printer: 'Impresora',
+  'ip-camera': 'Cámara IP',
+  'voip-phone': 'Teléfono IP',
+  iot: 'Dispositivo IoT',
+  unknown: 'Desconocido',
+});
+
+/** Certeza de una clasificación o hallazgo. [texto, tono] */
+export const CERTAINTY = Object.freeze({
+  confirmed: ['Confirmado', 'ok'],
+  probable: ['Probable', 'ok'],
+  possible: ['Posible', 'warn'],
+  unverifiable: ['No verificable', 'neutral'],
+});
+
+export const DISCOVERY_STAGE = Object.freeze({
+  passive: 'Lectura pasiva: interfaces, rutas y tabla de vecinos',
+  icmp: 'Ping (ICMP), un eco por dirección',
+  neighbors: 'Segunda lectura de la tabla de vecinos',
+  tcp: 'Conexión TCP a puertos conocidos',
+  dns: 'Nombres por DNS inverso',
+});
+
+export const NEIGHBOR_STATE = Object.freeze({
+  reachable: 'Alcanzable',
+  stale: 'Sin confirmar recientemente',
+  delay: 'Verificando',
+  probe: 'Verificando',
+  permanent: 'Estática',
+});
+
 export function labelOf(table, key) {
   const v = table[key];
   return Array.isArray(v) ? v[0] : (v ?? String(key));

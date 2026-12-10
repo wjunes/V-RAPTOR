@@ -87,4 +87,211 @@ export const MIGRATIONS = Object.freeze([
       CREATE INDEX idx_diagnostics_started_at ON diagnostics (started_at);
     `,
   },
+  {
+    // Fase 12: topología y segmentación. Valores permitidos: src/core/topology-model.js.
+    // Cada dato tiene un origen: observado (observations, inmutable), inferido (columnas inferred_*,
+    // device_evidence), del usuario (columnas user_*, segments con origin 'user') o propuesto
+    // (proposal_versions, inmutable). Una simulación nunca escribe en las tablas de lo observado.
+    version: 4,
+    name: 'topology',
+    sql: `
+      CREATE TABLE networks (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT    NOT NULL COLLATE NOCASE UNIQUE CHECK (length(trim(name)) > 0),
+        client      TEXT,
+        location    TEXT,
+        notes       TEXT,
+        created_at  TEXT    NOT NULL,
+        updated_at  TEXT    NOT NULL
+      ) STRICT;
+
+      CREATE TABLE discovery_runs (
+        id                  INTEGER PRIMARY KEY,
+        network_id          INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        kind                TEXT    NOT NULL CHECK (kind IN ('discovery', 'isolation')),
+        started_at          TEXT    NOT NULL,
+        duration_ms         INTEGER NOT NULL CHECK (duration_ms >= 0),
+        status              TEXT    NOT NULL CHECK (status IN ('completed', 'partial', 'failed', 'cancelled', 'timeout')),
+        error_code          TEXT,
+        error_message       TEXT,
+        scope_json          TEXT    NOT NULL,
+        address_count       INTEGER NOT NULL CHECK (address_count >= 0),
+        methods_json        TEXT    NOT NULL,
+        authorized_by       TEXT    NOT NULL CHECK (length(trim(authorized_by)) > 0),
+        authorization_note  TEXT,
+        interface_name      TEXT,
+        details_json        TEXT    NOT NULL
+      ) STRICT;
+      CREATE INDEX idx_discovery_runs_network ON discovery_runs (network_id, started_at);
+
+      CREATE TABLE observations (
+        id           INTEGER PRIMARY KEY,
+        run_id       INTEGER NOT NULL REFERENCES discovery_runs (id) ON DELETE CASCADE,
+        observed_at  TEXT    NOT NULL,
+        method       TEXT    NOT NULL CHECK (method IN ('interface', 'route', 'neighbor', 'icmp', 'tcp', 'dns')),
+        ip           TEXT,
+        mac          TEXT,
+        hostname     TEXT,
+        data_json    TEXT    NOT NULL
+      ) STRICT;
+      CREATE INDEX idx_observations_run ON observations (run_id);
+      CREATE INDEX idx_observations_ip ON observations (ip);
+      CREATE TRIGGER observations_immutable BEFORE UPDATE ON observations
+      BEGIN SELECT RAISE(ABORT, 'las observaciones no se modifican'); END;
+
+      CREATE TABLE segments (
+        id           INTEGER PRIMARY KEY,
+        network_id   INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        cidr         TEXT    NOT NULL,
+        family       INTEGER NOT NULL CHECK (family IN (4, 6)),
+        origin       TEXT    NOT NULL CHECK (origin IN ('observed', 'user')),
+        name         TEXT,
+        gateway      TEXT,
+        vlan_id      INTEGER CHECK (vlan_id BETWEEN 1 AND 4094),
+        vlan_origin  TEXT    CHECK (vlan_origin IN ('observed', 'inferred', 'user')),
+        profile_key  TEXT,
+        notes        TEXT,
+        created_at   TEXT    NOT NULL,
+        updated_at   TEXT    NOT NULL,
+        UNIQUE (network_id, cidr),
+        CHECK ((vlan_id IS NULL) = (vlan_origin IS NULL))
+      ) STRICT;
+
+      CREATE TABLE devices (
+        id                        INTEGER PRIMARY KEY,
+        network_id                INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        identity                  TEXT    NOT NULL CHECK (identity GLOB 'mac:*' OR identity GLOB 'ip:*'),
+        ip                        TEXT,
+        mac                       TEXT,
+        mac_random                INTEGER NOT NULL DEFAULT 0 CHECK (mac_random IN (0, 1)),
+        hostname                  TEXT,
+        first_seen_at             TEXT    NOT NULL,
+        last_seen_at              TEXT    NOT NULL,
+        last_run_id               INTEGER REFERENCES discovery_runs (id) ON DELETE SET NULL,
+        inferred_type             TEXT    CHECK (inferred_type IN ('router', 'switch', 'firewall', 'access-point', 'server', 'workstation', 'printer', 'ip-camera', 'voip-phone', 'iot', 'unknown')),
+        inferred_type_certainty   TEXT    CHECK (inferred_type_certainty IN ('confirmed', 'probable', 'possible', 'unverifiable')),
+        inferred_os               TEXT,
+        inferred_os_certainty     TEXT    CHECK (inferred_os_certainty IN ('confirmed', 'probable', 'possible', 'unverifiable')),
+        user_name                 TEXT,
+        user_type                 TEXT    CHECK (user_type IN ('router', 'switch', 'firewall', 'access-point', 'server', 'workstation', 'printer', 'ip-camera', 'voip-phone', 'iot', 'unknown')),
+        user_criticality          TEXT    CHECK (user_criticality IN ('critical', 'normal', 'low')),
+        user_notes                TEXT,
+        updated_at                TEXT    NOT NULL,
+        UNIQUE (network_id, identity),
+        CHECK ((inferred_type IS NULL) = (inferred_type_certainty IS NULL)),
+        CHECK ((inferred_os IS NULL) = (inferred_os_certainty IS NULL))
+      ) STRICT;
+      CREATE INDEX idx_devices_ip ON devices (network_id, ip);
+
+      CREATE TABLE device_evidence (
+        id          INTEGER PRIMARY KEY,
+        device_id   INTEGER NOT NULL REFERENCES devices (id) ON DELETE CASCADE,
+        run_id      INTEGER NOT NULL REFERENCES discovery_runs (id) ON DELETE CASCADE,
+        kind        TEXT    NOT NULL,
+        detail      TEXT    NOT NULL,
+        supports    TEXT,
+        certainty   TEXT    NOT NULL CHECK (certainty IN ('confirmed', 'probable', 'possible', 'unverifiable'))
+      ) STRICT;
+      CREATE INDEX idx_device_evidence_device ON device_evidence (device_id);
+
+      CREATE TABLE links (
+        id           INTEGER PRIMARY KEY,
+        network_id   INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        a_device_id  INTEGER NOT NULL REFERENCES devices (id) ON DELETE CASCADE,
+        b_device_id  INTEGER NOT NULL REFERENCES devices (id) ON DELETE CASCADE,
+        kind         TEXT    NOT NULL CHECK (kind IN ('physical', 'logical', 'inferred', 'unknown')),
+        origin       TEXT    NOT NULL CHECK (origin IN ('observed', 'inferred', 'user')),
+        run_id       INTEGER REFERENCES discovery_runs (id) ON DELETE SET NULL,
+        a_port       TEXT,
+        b_port       TEXT,
+        notes        TEXT,
+        created_at   TEXT    NOT NULL,
+        CHECK (a_device_id <> b_device_id)
+      ) STRICT;
+      CREATE INDEX idx_links_network ON links (network_id);
+
+      CREATE TABLE segment_profiles (
+        id             INTEGER PRIMARY KEY,
+        key            TEXT    NOT NULL UNIQUE CHECK (key GLOB '[a-z]*' AND key NOT GLOB '*[^a-z0-9-]*'),
+        name           TEXT    NOT NULL,
+        description    TEXT,
+        builtin        INTEGER NOT NULL DEFAULT 0 CHECK (builtin IN (0, 1)),
+        defaults_json  TEXT    NOT NULL,
+        created_at     TEXT    NOT NULL,
+        updated_at     TEXT    NOT NULL
+      ) STRICT;
+
+      CREATE TABLE proposals (
+        id                INTEGER PRIMARY KEY,
+        network_id        INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        name              TEXT    NOT NULL CHECK (length(trim(name)) > 0),
+        description       TEXT,
+        accepted_version  INTEGER,
+        archived_at       TEXT,
+        created_at        TEXT    NOT NULL,
+        updated_at        TEXT    NOT NULL
+      ) STRICT;
+      CREATE INDEX idx_proposals_network ON proposals (network_id);
+
+      CREATE TABLE proposal_versions (
+        id                INTEGER PRIMARY KEY,
+        proposal_id       INTEGER NOT NULL REFERENCES proposals (id) ON DELETE CASCADE,
+        version           INTEGER NOT NULL CHECK (version >= 1),
+        created_at        TEXT    NOT NULL,
+        based_on_run_id   INTEGER REFERENCES discovery_runs (id) ON DELETE SET NULL,
+        note              TEXT,
+        document_json     TEXT    NOT NULL,
+        validation_json   TEXT    NOT NULL,
+        UNIQUE (proposal_id, version)
+      ) STRICT;
+      CREATE TRIGGER proposal_versions_immutable
+      BEFORE UPDATE OF proposal_id, version, created_at, note, document_json, validation_json ON proposal_versions
+      BEGIN SELECT RAISE(ABORT, 'las versiones de una propuesta no se modifican'); END;
+
+      CREATE TABLE findings (
+        id                   INTEGER PRIMARY KEY,
+        network_id           INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        scope                TEXT    NOT NULL CHECK (scope IN ('current', 'proposal')),
+        proposal_version_id  INTEGER REFERENCES proposal_versions (id) ON DELETE CASCADE,
+        run_id               INTEGER REFERENCES discovery_runs (id) ON DELETE SET NULL,
+        rule                 TEXT    NOT NULL,
+        fingerprint          TEXT    NOT NULL,
+        title                TEXT    NOT NULL,
+        description          TEXT    NOT NULL,
+        evidence_json        TEXT    NOT NULL,
+        severity             TEXT    NOT NULL CHECK (severity IN ('critical', 'high', 'medium', 'low', 'info')),
+        certainty            TEXT    NOT NULL CHECK (certainty IN ('confirmed', 'probable', 'possible', 'unverifiable')),
+        impact               TEXT    NOT NULL,
+        recommendation       TEXT    NOT NULL,
+        limitations          TEXT    NOT NULL,
+        status               TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'accepted', 'resolved', 'false-positive')),
+        status_note          TEXT,
+        created_at           TEXT    NOT NULL,
+        updated_at           TEXT    NOT NULL,
+        CHECK ((scope = 'proposal') = (proposal_version_id IS NOT NULL))
+      ) STRICT;
+      CREATE UNIQUE INDEX idx_findings_current ON findings (network_id, fingerprint) WHERE scope = 'current';
+      CREATE UNIQUE INDEX idx_findings_proposal ON findings (proposal_version_id, fingerprint) WHERE scope = 'proposal';
+
+      CREATE TABLE plans (
+        id                   INTEGER PRIMARY KEY,
+        proposal_version_id  INTEGER NOT NULL REFERENCES proposal_versions (id) ON DELETE CASCADE,
+        created_at           TEXT    NOT NULL,
+        app_version          TEXT    NOT NULL,
+        title                TEXT    NOT NULL,
+        document_json        TEXT    NOT NULL
+      ) STRICT;
+
+      CREATE TABLE activity_log (
+        id           INTEGER PRIMARY KEY,
+        at           TEXT    NOT NULL,
+        network_id   INTEGER REFERENCES networks (id) ON DELETE SET NULL,
+        action       TEXT    NOT NULL CHECK (action IN ('network-created', 'network-updated', 'network-deleted', 'run-authorized', 'run-finished', 'proposal-version-created', 'proposal-accepted', 'plan-generated', 'export')),
+        detail_json  TEXT    NOT NULL
+      ) STRICT;
+      CREATE INDEX idx_activity_log_at ON activity_log (at);
+      CREATE TRIGGER activity_log_immutable BEFORE UPDATE OF at, action, detail_json ON activity_log
+      BEGIN SELECT RAISE(ABORT, 'el registro de actividad no se modifica'); END;
+    `,
+  },
 ]);

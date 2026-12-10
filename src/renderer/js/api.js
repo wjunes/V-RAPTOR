@@ -68,4 +68,20 @@ export const api = Object.freeze({
     /** @param {{ theme?: 'system'|'light'|'dark', contractedDownloadMbps?: number|null, contractedUploadMbps?: number|null }} patch */
     update: (patch) => unwrap(bridge.settings.update(patch)),
   }),
+  topo: Object.freeze({
+    getState: () => unwrap(bridge.topo.getState()),
+    suggestScopes: () => unwrap(bridge.topo.suggestScopes()),
+    previewScope: (scope) => unwrap(bridge.topo.previewScope({ scope })),
+    /** @param {{ networkId: number, scope: string[], methods: { icmp: boolean, tcp: boolean, dns: boolean }, authorization: { by: string, note: string|null, confirmed: boolean }, confirmRouted: boolean }} input */
+    start: (input) => unwrap(bridge.topo.start(input)),
+    cancel: (jobId) => unwrap(bridge.topo.cancel({ jobId })),
+    listNetworks: () => unwrap(bridge.topo.listNetworks()),
+    /** @param {{ name: string, client: string|null, location: string|null, notes: string|null }} input */
+    createNetwork: (input) => unwrap(bridge.topo.createNetwork(input)),
+    updateNetwork: (input) => unwrap(bridge.topo.updateNetwork(input)),
+    deleteNetwork: (id) => unwrap(bridge.topo.deleteNetwork({ id })),
+    listDevices: (networkId) => unwrap(bridge.topo.listDevices({ networkId })),
+    listRuns: (networkId) => unwrap(bridge.topo.listRuns({ networkId })),
+    onEvent: (callback) => bridge.topo.onEvent(callback),
+  }),
 });

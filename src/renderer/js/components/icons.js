@@ -15,6 +15,7 @@ const PATHS = Object.freeze({
   info: ['M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z', 'M12 11v6', 'M12 7.5v.5'],
   alert: ['M12 3.5l9 16H3z', 'M12 10v4', 'M12 17v.5'],
   clock: ['M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z', 'M12 7v5l3 2'],
+  topology: ['M10 3h4v4h-4z', 'M3 17h4v4H3z', 'M10 17h4v4h-4z', 'M17 17h4v4h-4z', 'M12 7v10', 'M5 17v-3h14v3'],
 });
 
 export function icon(name, size = 18) {

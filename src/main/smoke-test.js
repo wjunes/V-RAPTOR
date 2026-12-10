@@ -41,12 +41,14 @@ export async function runSmokeTest({ win, outPath, rendererDir, workerPath, fork
         const wait = (ms) => new Promise((res) => setTimeout(res, ms));
         for (let i = 0; i < 100 && !document.querySelector('#main h1'); i++) await wait(50);
         const logo = document.querySelector('.brand-logo');
+        const devLogo = document.querySelector('.dev-credit-logo');
         return {
           url: location.href,
           require: typeof require,
           keys: Object.keys(window.vraptor ?? {}),
           h1: document.querySelector('#main h1')?.textContent ?? null,
           logo: logo ? logo.complete && logo.naturalWidth > 0 : false,
+          devLogo: devLogo ? devLogo.complete && devLogo.naturalWidth > 0 : false,
           info: await window.vraptor.app.getInfo(),
           snapshot: await window.vraptor.network.getSnapshot(),
           internet: await window.vraptor.internet.getState(),
@@ -59,6 +61,7 @@ export async function runSmokeTest({ win, outPath, rendererDir, workerPath, fork
     check('la interfaz no accede a Node', r.require === 'undefined');
     check('API expuesta completa', ['app', 'diag', 'history', 'internet', 'lan', 'network', 'settings'].every((k) => r.keys.includes(k)), r.keys);
     check('logo cargado', r.logo);
+    check('logo del desarrollador cargado', r.devLogo);
     check('versión de la aplicación', r.info?.ok && r.info.data.version === expectedVersion && r.info.data.isPackaged === isPackaged, r.info);
     check(process.platform === 'win32' ? 'información de red (script de PowerShell desde el paquete)' : 'información de red (ip y /sys desde el paquete)', r.snapshot?.ok && r.snapshot.data.adapters.length > 0, r.snapshot?.error);
     check('base de datos operativa', r.internet?.ok && r.history?.ok, { internet: r.internet?.error, history: r.history?.error });

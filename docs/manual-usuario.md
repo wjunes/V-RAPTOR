@@ -88,7 +88,28 @@ Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, g
 
 **En Linux:** los datos vienen de `ip`, `/sys`, `resolvectl` y NetworkManager (`nmcli`). Se agrega el canal Wi-Fi; no se muestran la señal en dBm, el estándar 802.11 ni la categoría de red, que Linux no informa sin herramientas adicionales. Sin NetworkManager no hay datos Wi-Fi, nombre de red ni conectividad según el sistema, y la vista lo indica.
 
-## 7. Historial
+## 7. Topología
+
+> En desarrollo (fase 12, versión 1.2.0). Por ahora tiene el **relevamiento**: qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno. El mapa, la segmentación y el planificador llegan en las próximas etapas.
+
+**Use el relevamiento solo en redes en las que tiene autorización.** Relevar una red ajena puede ser ilegal y disparar alertas de seguridad. V-RAPTOR solo lee y prueba: no modifica ningún equipo.
+
+1. **Red:** con **Nueva red**, registre el cliente o sitio (nombre obligatorio; cliente, ubicación y notas opcionales). El inventario y los relevamientos quedan asociados a esa red.
+2. **Alcance:** los botones muestran las subredes de este equipo; pulse uno para agregarlo. También puede escribir, una por línea, una red (`192.168.1.0/24`), un rango (`192.168.1.10-192.168.1.50` o `192.168.1.10-50`) o una dirección.
+   - Solo se aceptan redes privadas (10/8, 172.16/12, 192.168/16 y sus equivalentes IPv6) y de enlace local. En IPv6, solo direcciones individuales.
+   - Máximo 1024 direcciones por relevamiento; a partir de 256 se avisa que puede tardar.
+   - **Revisar alcance** muestra cuántas direcciones se van a recorrer, sin enviar nada. Si alguna entrada está fuera de las subredes de este equipo (se llega a través del router), hay que confirmarlo: de esos equipos no se obtiene la MAC.
+3. **Métodos**, de menor a mayor impacto. La lectura pasiva (tabla de vecinos, interfaces y rutas) se hace siempre y no genera tráfico. Se pueden desactivar el ping, la conexión TCP a 12 puertos conocidos (solo se abre la conexión, no se envían datos) y los nombres por DNS inverso.
+4. **Autorización:** indique quién autorizó el relevamiento (y, si quiere, una referencia: orden de trabajo, correo) y confirme. Queda registrado junto con la fecha y el alcance.
+5. **Iniciar relevamiento.** Se ve la etapa y el avance; se puede cancelar. Mientras corre, no se pueden hacer otras pruebas. El tiempo depende de cuántas direcciones haya y de cuántas respondan (todavía no se midió en una red real).
+
+**Inventario:** un equipo por fila, con IP, MAC (indica si es aleatoria), nombre, tipo y sistema estimados, servicios abiertos, cómo respondió y cuándo se vio por última vez. El tipo y el sistema son **estimaciones**: cada una indica su certeza (*Confirmado*, *Probable*, *Posible* o *No verificable*) y, en **Evidencias**, en qué se basa. Por ejemplo, el gateway de la tabla de rutas es un router confirmado; los puertos 9100 y 631 abiertos indican una impresora probable.
+
+**Qué no se ve:** equipos que no responden al ping ni a las conexiones y están en otra subred; equipos detrás de un firewall; la topología física (switches no administrables) y las VLAN. Un relevamiento cancelado o con errores se guarda como tal, con lo que se llegó a relevar.
+
+**En Linux:** usa `ip neigh` y el `ping` del sistema (paquetes `iproute2` e `iputils-ping`). Todavía no se validó en un equipo Linux real.
+
+## 8. Historial
 
 1. Elija el tipo (**Internet**, **Red local** o **Diagnóstico**) y, si quiere, filtre por fechas y estado.
 2. **Comparar:** marque entre 2 y 5 pruebas de Internet o LAN. Se muestran lado a lado, con la diferencia respecto de la primera (verde mejor, rojo peor).
@@ -99,14 +120,14 @@ Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, g
    - **JSON:** datos completos, para integraciones.
    - **PDF:** informe con tabla, observaciones, método y limitaciones.
 
-## 8. Configuración
+## 9. Configuración
 
 | Opción | Efecto |
 | --- | --- |
 | Tema | Según el sistema, claro u oscuro |
 | Velocidad contratada | Referencia para comparar las mediciones. Vacío = no declarada. |
 
-## 9. Problemas frecuentes
+## 10. Problemas frecuentes
 
 | Situación | Qué hacer |
 | --- | --- |
@@ -119,6 +140,6 @@ Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, g
 | Linux: "ping/traceroute no está instalado" | Instale el paquete indicado en el mensaje (`sudo apt install iputils-ping traceroute`). |
 | Algo no funciona como se espera | Envíe a soporte el archivo `%APPDATA%\V-RAPTOR\logs\v-raptor.log` (en Linux, `~/.config/V-RAPTOR/logs/v-raptor.log`). Contiene solo información técnica. |
 
-## 10. Privacidad
+## 11. Privacidad
 
 Ver la sección **Acerca de** en la aplicación y la [política de privacidad](privacidad.md).

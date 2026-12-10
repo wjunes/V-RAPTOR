@@ -4,8 +4,8 @@
 
 | Comando | Duración aprox. | Cubre |
 | --- | --- | --- |
-| `npm run test:unit` | 10 s | Lógica pura: validación, errores, intérpretes (red de Windows y de Linux, netsh, nmcli, resolvectl, ping, tracert, traceroute, iperf3, ndt7), cálculos, base de datos, reportes, contraste de colores, sintaxis |
-| `npm test` | 2–3 min | Lo anterior, más integración con procesos reales (Windows: PowerShell, ping, tracert; Linux: ip, nmcli, resolvectl, ping, traceroute e iperf3 del sistema; iperf3 simulado), servidores locales (ndt7, TCP, HTTP) y rendimiento con 20 000 pruebas. Después, sola (para no medir la fluidez con otras pruebas compitiendo por CPU), la **autoverificación** de la app real (`tests/e2e/`) |
+| `npm run test:unit` | 10 s | Lógica pura: validación, errores, intérpretes (red de Windows y de Linux, netsh, nmcli, resolvectl, ping, tracert, traceroute, iperf3, ndt7, tabla de vecinos), cálculos (incluido CIDR), relevamiento de topología con dobles, base de datos, reportes, contraste de colores, sintaxis |
+| `npm test` | 2–3 min | Lo anterior, más integración con procesos reales (Windows: PowerShell, ping, tracert, tabla de vecinos comparada con ARP.EXE; Linux: ip, nmcli, resolvectl, ping, traceroute e iperf3 del sistema, tabla de vecinos comparada con /proc/net/arp; iperf3 simulado), relevamiento de topología contra 127.0.0.1, servidores locales (ndt7, TCP, HTTP) y rendimiento con 20 000 pruebas. Después, sola (para no medir la fluidez con otras pruebas compitiendo por CPU), la **autoverificación** de la app real (`tests/e2e/`) |
 | `npm run test:package` | 1 min | App empaquetada para la plataforma actual: fuses, contenido del ASAR, prueba de humo, `RunAsNode`, metadatos (Windows). En Linux, si existe, el `.deb`: metadatos, contenido, permisos, script de instalación, perfil de AppArmor y fuses |
 | `npm run test:installer` | 2 min | Instalación desatendida, archivos y accesos directos, prueba de humo de la app instalada, desinstalación limpia |
 

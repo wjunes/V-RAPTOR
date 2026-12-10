@@ -1,0 +1,405 @@
+/**
+ * Topología y segmentación (fase 12). Bloque 3: relevamiento de una red autorizada.
+ *
+ * Flujo: elegir o registrar la red → indicar el alcance → revisar el alcance (sin tráfico)
+ * → indicar quién autorizó → relevar. El inventario muestra cada dato con su origen y cada
+ * clasificación con su certeza y evidencias.
+ */
+import { api } from '../api.js';
+import { el } from '../dom.js';
+import { errorState, infoAlert } from '../components/states.js';
+import { metricCard, toneBadge } from '../components/metric-card.js';
+import { formatDateTime, formatMs } from '../lib/format.js';
+import { CERTAINTY, DEVICE_TYPE, DISCOVERY_STAGE, NEIGHBOR_STATE, TEST_STATUS, labelOf, toneOf } from '../lib/labels.js';
+
+const LIMITATIONS = [
+  'Un equipo puede estar conectado y no responder al ping: muchos sistemas y firewalls lo bloquean.',
+  'Un firewall puede bloquear las conexiones de prueba; un puerto filtrado no aparece como abierto.',
+  'Las VLAN separan los segmentos: desde este equipo solo se ven directamente los equipos de sus propias subredes.',
+  'Los switches no administrables no se ven: la topología física no se puede deducir desde un solo equipo.',
+  'Las MAC de equipos en otras subredes no se conocen (la tabla de vecinos solo tiene los de las subredes conectadas).',
+  'Las clasificaciones son estimaciones basadas en evidencias; cada una indica su certeza.',
+];
+
+function field(id, label, { value = '', placeholder, hint, required, multiline, rows = 3, maxLength } = {}) {
+  const control = multiline
+    ? el('textarea', { id, class: 'input', rows: String(rows), placeholder, maxlength: maxLength, 'aria-describedby': `${id}-hint ${id}-error` })
+    : el('input', { id, class: 'input', type: 'text', autocomplete: 'off', value, placeholder, maxlength: maxLength, 'aria-describedby': `${id}-hint ${id}-error`, 'aria-required': required ? 'true' : null });
+  if (multiline) control.value = value;
+  const error = el('span', { id: `${id}-error`, class: 'field-error' });
+  return { node: el('div', { class: 'field' }, el('label', { for: id, text: label }), control, el('span', { id: `${id}-hint`, class: 'field-hint', text: hint ?? '' }), error), control, error };
+}
+
+function check(id, label, checked, { disabled } = {}) {
+  const control = el('input', { id, type: 'checkbox', checked, disabled });
+  return { node: el('label', { class: 'choice', for: id }, control, label), control };
+}
+
+const scopeLines = (text) => [...new Set(text.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean))];
+
+/* ---------- Inventario ---------- */
+
+function certaintyBadge(certainty) {
+  return toneBadge(labelOf(CERTAINTY, certainty), toneOf(CERTAINTY, certainty));
+}
+
+function responseText(d) {
+  const parts = [];
+  if (d.icmp?.timeMs !== undefined && d.icmp?.timeMs !== null) parts.push(`ICMP ${formatMs(d.icmp.timeMs)} ms`);
+  if (d.openPorts.length) parts.push('TCP');
+  if (d.mac && !d.icmp) parts.push('ARP/NDP');
+  return parts.join(' · ') || '—';
+}
+
+function evidenceDetails(d) {
+  if (!d.evidence.length) return el('span', { class: 'field-hint', text: 'Sin evidencias' });
+  return el(
+    'details',
+    {},
+    el('summary', { text: `${d.evidence.length} evidencia(s)` }),
+    el('ul', { class: 'scope-list' }, d.evidence.map((e) => el('li', {}, certaintyBadge(e.certainty), ' ', e.detail))),
+  );
+}
+
+function inventoryTable(devices, ports) {
+  if (!devices.length) return infoAlert('Sin equipos', el('p', { text: 'Esta red todavía no tiene equipos relevados.' }));
+  const service = new Map(ports.map((p) => [p.port, p.service]));
+  return el(
+    'div',
+    { class: 'table-wrap' },
+    el(
+      'table',
+      { class: 'data-table', id: 'topo-inventory' },
+      el('caption', { class: 'visually-hidden', text: 'Inventario de equipos relevados' }),
+      el('thead', {}, el('tr', {}, ['IP', 'MAC', 'Nombre', 'Tipo estimado', 'Sistema estimado', 'Servicios abiertos', 'Respuesta', 'Evidencias', 'Visto por última vez'].map((h) => el('th', { scope: 'col', text: h })))),
+      el(
+        'tbody',
+        {},
+        devices.map((d) =>
+          el(
+            'tr',
+            {},
+            el('td', { class: 'mono', text: d.ip ?? '—' }),
+            el('td', { class: 'mono' }, d.mac ?? '—', d.macRandom ? el('span', { class: 'field-hint', text: ' (aleatoria)' }) : null),
+            el('td', { text: d.userName ?? d.hostname ?? '—' }),
+            el('td', {}, labelOf(DEVICE_TYPE, d.userType ?? d.inferredType ?? 'unknown'), ' ', d.userType ? toneBadge('Usuario', 'neutral') : certaintyBadge(d.inferredTypeCertainty ?? 'unverifiable')),
+            el('td', {}, d.inferredOs ? [d.inferredOs, ' ', certaintyBadge(d.inferredOsCertainty)] : '—'),
+            el('td', { class: 'wrap', text: d.openPorts.length ? d.openPorts.map((p) => `${p} ${service.get(p) ?? ''}`.trim()).join(', ') : '—' }),
+            el('td', { text: responseText(d) }),
+            el('td', { class: 'wrap' }, evidenceDetails(d)),
+            el('td', { text: formatDateTime(d.lastSeenAt) }),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+function runSummary(e) {
+  const s = e.stats;
+  return el(
+    'section',
+    { class: 'section', 'aria-labelledby': 'topo-result-title' },
+    el('div', { class: 'section-header' }, el('h2', { id: 'topo-result-title', text: 'Último relevamiento' }), toneBadge(labelOf(TEST_STATUS, e.status), toneOf(TEST_STATUS, e.status))),
+    e.status !== 'completed'
+      ? infoAlert(
+          e.status === 'partial' ? 'Relevamiento parcial' : 'El relevamiento no se completó',
+          el('p', { text: e.status === 'partial' ? 'Algunas etapas no pudieron ejecutarse: el inventario puede estar incompleto.' : `${e.error?.message ?? ''} Se guardó lo relevado hasta ese momento.`.trim() }),
+        )
+      : null,
+    s
+      ? el(
+          'div',
+          { class: 'grid' },
+          metricCard({ label: 'Equipos encontrados', source: 'measured', value: String(e.deviceCount), textValue: true }),
+          metricCard({ label: 'Respondieron al ping', source: 'measured', value: `${s.icmpReplies} de ${s.addressesProbed}`, textValue: true, note: s.addressesProbed ? null : 'El ping no se usó.' }),
+          metricCard({ label: 'En la tabla de vecinos', source: 'os', value: String(s.neighborsInScope + s.neighborsAfterIcmp), textValue: true, note: s.neighborsAfterIcmp ? `${s.neighborsAfterIcmp} aparecieron después del ping.` : null }),
+          metricCard({ label: 'Puertos abiertos', source: 'measured', value: String(s.tcpOpen), textValue: true }),
+        )
+      : null,
+    e.warnings?.length ? infoAlert('Avisos', el('ul', { class: 'scope-list' }, e.warnings.slice(0, 20).map((w) => el('li', { text: w })))) : null,
+  );
+}
+
+/* ---------- Vista ---------- */
+
+export async function render({ signal }) {
+  let [state, networks, suggestions] = await Promise.all([api.topo.getState(), api.topo.listNetworks(), api.topo.suggestScopes().catch(() => [])]);
+  let networkId = state.running?.networkId ?? networks[0]?.id ?? null;
+  let jobId = state.running?.jobId ?? null;
+  let preview = null;
+
+  /* Red registrada */
+  const networkSelect = el('select', { id: 'topo-network', class: 'input topo-network-select' });
+  const networkInfo = el('p', { class: 'field-hint' });
+  const newBtn = el('button', { type: 'button', class: 'btn', text: 'Nueva red' });
+  const deleteBtn = el('button', { type: 'button', class: 'btn', text: 'Eliminar red' });
+  const nName = field('topo-n-name', 'Nombre', { placeholder: 'p. ej. Oficina central', required: true, maxLength: 80 });
+  const nClient = field('topo-n-client', 'Cliente (opcional)', { maxLength: 120 });
+  const nLocation = field('topo-n-location', 'Ubicación (opcional)', { maxLength: 120 });
+  const nNotes = field('topo-n-notes', 'Notas (opcional)', { multiline: true, rows: 2, maxLength: 2000 });
+  const nSave = el('button', { type: 'button', class: 'btn btn-primary', text: 'Guardar red' });
+  const nCancel = el('button', { type: 'button', class: 'btn', text: 'Cancelar' });
+  const newForm = el('div', { class: 'stack', hidden: true }, el('div', { class: 'form-row' }, nName.node, nClient.node, nLocation.node), nNotes.node, el('div', { class: 'form-actions' }, nSave, nCancel));
+  const networkMsg = el('div', { role: 'alert' });
+
+  /* Alcance */
+  const suggestBox = el('div', { class: 'form-actions form-actions-wrap', id: 'topo-suggestions' });
+  const scopeField = field('topo-scope', 'Alcance', { multiline: true, rows: 3, placeholder: 'Una entrada por línea: 192.168.1.0/24, 10.0.0.10-10.0.0.50 o 192.168.1.20', hint: 'Solo redes privadas. Máximo 1024 direcciones por relevamiento.' });
+  const mPassive = check('topo-m-passive', 'Tabla de vecinos, interfaces y rutas (pasivo, sin tráfico; siempre)', true, { disabled: true });
+  const mIcmp = check('topo-m-icmp', 'Ping (ICMP): un eco por dirección', true);
+  const mTcp = check('topo-m-tcp', `Conexión TCP a ${state.ports.length} puertos conocidos (${state.ports.map((p) => p.port).join(', ')}): solo se abre la conexión`, true);
+  const mDns = check('topo-m-dns', 'Nombres por DNS inverso', true);
+  const methods = el('fieldset', { class: 'choice-group' }, el('legend', { text: 'Métodos, de menor a mayor impacto' }), mPassive.node, mIcmp.node, mTcp.node, mDns.node);
+  const previewBtn = el('button', { type: 'button', class: 'btn', text: 'Revisar alcance' });
+  const previewSlot = el('div', { 'aria-live': 'polite' });
+  const routedCheck = check('topo-routed', 'Confirmo que quiero relevar redes fuera de las subredes de este equipo, a través del router.', false);
+  routedCheck.node.hidden = true;
+
+  /* Autorización */
+  const authBy = field('topo-auth-by', 'Autorizado por', { placeholder: 'Nombre y cargo de quien autorizó', required: true, maxLength: 120 });
+  const authNote = field('topo-auth-note', 'Referencia (opcional)', { placeholder: 'p. ej. orden de trabajo, correo, contrato', maxLength: 500 });
+  const authConfirm = check('topo-auth-ok', 'Confirmo que tengo autorización para relevar esta red y que el alcance es correcto.', false);
+
+  /* Ejecución */
+  const startBtn = el('button', { type: 'button', class: 'btn btn-primary btn-large', text: 'Iniciar relevamiento' });
+  const cancelBtn = el('button', { type: 'button', class: 'btn', text: 'Cancelar', hidden: true });
+  const status = el('div', { role: 'alert' });
+  const stageText = el('p', { class: 'field-hint', 'aria-live': 'polite' });
+  const bar = el('progress', { class: 'phase-progress', max: '100', value: '0', 'aria-label': 'Progreso de la etapa' });
+  const liveSection = el('section', { class: 'panel', 'aria-labelledby': 'topo-live-title', hidden: true }, el('h2', { id: 'topo-live-title', text: 'Relevamiento en curso' }), stageText, bar);
+  const resultSlot = el('div');
+  const inventorySlot = el('div');
+
+  const paintNetworks = () => {
+    networkSelect.replaceChildren(...(networks.length ? networks.map((n) => el('option', { value: String(n.id), selected: n.id === networkId, text: n.client ? `${n.name} · ${n.client}` : n.name })) : [el('option', { value: '', text: '— Registre una red —' })]));
+    const n = networks.find((x) => x.id === networkId);
+    networkInfo.textContent = n ? `${n.deviceCount} equipo(s) en el inventario · ${n.lastRunAt ? `último relevamiento: ${formatDateTime(n.lastRunAt)}` : 'sin relevamientos'}${n.location ? ` · ${n.location}` : ''}` : 'Registre la red (cliente o sitio) antes de relevarla: el inventario y los relevamientos quedan asociados a ella.';
+    deleteBtn.disabled = !n || Boolean(jobId);
+    networkSelect.disabled = Boolean(jobId);
+  };
+  const loadInventory = async () => {
+    if (!networkId) return inventorySlot.replaceChildren();
+    try {
+      const devices = await api.topo.listDevices(networkId);
+      if (signal.aborted) return;
+      inventorySlot.replaceChildren(el('section', { class: 'panel', 'aria-labelledby': 'topo-inv-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-inv-title', text: 'Inventario' }), el('p', { text: 'Datos observados en el último relevamiento de cada equipo. Tipo y sistema son estimaciones con su certeza.' })), inventoryTable(devices, state.ports)));
+    } catch (err) {
+      inventorySlot.replaceChildren(errorState(err, { title: 'No se pudo leer el inventario' }));
+    }
+  };
+  const refreshNetworks = async () => {
+    networks = await api.topo.listNetworks();
+    if (!networks.some((n) => n.id === networkId)) networkId = networks[0]?.id ?? null;
+    paintNetworks();
+  };
+
+  networkSelect.addEventListener('change', () => {
+    networkId = Number(networkSelect.value) || null;
+    resultSlot.replaceChildren();
+    paintNetworks();
+    loadInventory();
+  });
+  newBtn.addEventListener('click', () => {
+    newForm.hidden = false;
+    nName.control.focus();
+  });
+  nCancel.addEventListener('click', () => {
+    newForm.hidden = true;
+    newBtn.focus();
+  });
+  nSave.addEventListener('click', async () => {
+    const name = nName.control.value.trim();
+    nName.error.textContent = name ? '' : 'Indique el nombre.';
+    nName.control.setAttribute('aria-invalid', String(!name));
+    if (!name) return;
+    const opt = (f) => f.control.value.trim() || null;
+    try {
+      const n = await api.topo.createNetwork({ name, client: opt(nClient), location: opt(nLocation), notes: opt(nNotes) });
+      networkId = n.id;
+      for (const f of [nName, nClient, nLocation, nNotes]) f.control.value = '';
+      newForm.hidden = true;
+      networkMsg.replaceChildren();
+      await refreshNetworks();
+      loadInventory();
+    } catch (err) {
+      networkMsg.replaceChildren(errorState(err, { title: 'No se pudo registrar la red' }));
+    }
+  });
+  deleteBtn.addEventListener('click', () => {
+    const n = networks.find((x) => x.id === networkId);
+    if (!n) return;
+    const yes = el('button', { type: 'button', class: 'btn btn-danger', text: 'Eliminar red' });
+    const no = el('button', { type: 'button', class: 'btn', text: 'Cancelar', onClick: () => networkMsg.replaceChildren() });
+    yes.addEventListener('click', async () => {
+      try {
+        await api.topo.deleteNetwork(n.id);
+        networkMsg.replaceChildren(infoAlert('Red eliminada', el('p', { text: `Se eliminaron «${n.name}», su inventario y sus relevamientos. El registro de actividad se conserva.` })));
+        resultSlot.replaceChildren();
+        await refreshNetworks();
+        loadInventory();
+      } catch (err) {
+        networkMsg.replaceChildren(errorState(err, { title: 'No se pudo eliminar la red' }));
+      }
+    });
+    networkMsg.replaceChildren(el('div', { class: 'alert alert-error', role: 'alertdialog', 'aria-label': 'Confirmar eliminación' }, el('div', { class: 'alert-body' }, el('strong', { text: `¿Eliminar la red «${n.name}»?` }), el('p', { text: `Se eliminan ${n.deviceCount} equipo(s) del inventario y todos sus relevamientos. No se puede deshacer.` }), el('div', { class: 'alert-actions' }, yes, no))));
+    no.focus();
+  });
+
+  /* Sugerencias de alcance: las subredes de las interfaces activas. */
+  suggestBox.replaceChildren(
+    ...suggestions
+      .filter((s) => s.private)
+      .map((s) =>
+        el('button', {
+          type: 'button',
+          class: 'btn',
+          disabled: s.tooLarge,
+          title: s.tooLarge ? `La subred tiene ${s.addressCount} direcciones: supera el máximo. Indique una parte.` : null,
+          text: `${s.cidr} · ${s.interfaceName} (${s.addressCount} direcciones)`,
+          onClick: () => {
+            const lines = scopeLines(scopeField.control.value);
+            if (!lines.includes(s.cidr)) scopeField.control.value = [...lines, s.cidr].join('\n');
+            preview = null;
+            previewSlot.replaceChildren();
+          },
+        }),
+      ),
+  );
+  if (!suggestions.some((s) => s.private)) suggestBox.replaceChildren(el('span', { class: 'field-hint', text: 'No hay subredes privadas activas en este equipo para sugerir.' }));
+
+  const showPreview = (p) => {
+    preview = p;
+    routedCheck.node.hidden = !p.routed;
+    if (!p.routed) routedCheck.control.checked = false;
+    previewSlot.replaceChildren(
+      p.ok
+        ? infoAlert(
+            `${p.addressCount} dirección(es) a recorrer`,
+            el('ul', { class: 'scope-list' }, p.entries.map((e) => el('li', { text: `${e.text}: ${e.addressCount} dirección(es) · ${e.connected ? `subred conectada (${e.interfaceName ?? 'este equipo'})` : 'a través del router'}` }))),
+            p.warnings.length ? el('ul', { class: 'scope-list' }, p.warnings.map((w) => el('li', { text: w }))) : null,
+          )
+        : errorState({ message: p.errors.join(' ') }, { title: 'El alcance no es válido' }),
+    );
+  };
+  previewBtn.addEventListener('click', async () => {
+    const lines = scopeLines(scopeField.control.value);
+    if (!lines.length) {
+      previewSlot.replaceChildren(errorState({ message: 'Indique al menos una red, rango o dirección.' }, { title: 'El alcance no es válido' }));
+      return;
+    }
+    previewBtn.disabled = true;
+    previewSlot.replaceChildren(el('p', { class: 'field-hint', text: 'Revisando el alcance con las interfaces de este equipo…' }));
+    try {
+      showPreview(await api.topo.previewScope(lines));
+    } catch (err) {
+      previewSlot.replaceChildren(errorState(err, { title: 'No se pudo revisar el alcance' }));
+    } finally {
+      previewBtn.disabled = false;
+    }
+  });
+  scopeField.control.addEventListener('input', () => {
+    preview = null;
+    previewSlot.replaceChildren();
+    routedCheck.node.hidden = true;
+  });
+
+  const setRunning = (on) => {
+    startBtn.hidden = on;
+    cancelBtn.hidden = !on;
+    liveSection.hidden = !on;
+    for (const c of [scopeField.control, mIcmp.control, mTcp.control, mDns.control, authBy.control, authNote.control, authConfirm.control, previewBtn, newBtn]) c.disabled = on;
+    paintNetworks();
+  };
+
+  const unsubscribe = api.topo.onEvent((e) => {
+    if (signal.aborted || (jobId && e.jobId !== jobId)) return;
+    if (e.type === 'progress') {
+      const d = e.data;
+      stageText.textContent = `${DISCOVERY_STAGE[d.stage] ?? d.stage}${d.total ? ` · ${d.done} de ${d.total}` : ''}${Number.isInteger(d.found) ? ` · ${d.found} equipo(s) encontrados` : ''}`;
+      bar.value = d.total ? String(Math.round((d.done / d.total) * 100)) : '0';
+    } else if (e.type === 'finished') {
+      jobId = null;
+      setRunning(false);
+      resultSlot.replaceChildren(runSummary(e));
+      refreshNetworks().then(loadInventory);
+      startBtn.focus();
+    }
+  });
+  signal.addEventListener('abort', unsubscribe);
+
+  startBtn.addEventListener('click', async () => {
+    status.replaceChildren();
+    const lines = scopeLines(scopeField.control.value);
+    const by = authBy.control.value.trim();
+    authBy.error.textContent = by ? '' : 'Indique quién autorizó el relevamiento.';
+    authBy.control.setAttribute('aria-invalid', String(!by));
+    const problems = [];
+    if (!networkId) problems.push('Registre o elija la red.');
+    if (!lines.length) problems.push('Indique el alcance.');
+    if (!by) problems.push('Indique quién autorizó el relevamiento.');
+    if (!authConfirm.control.checked) problems.push('Confirme que tiene autorización.');
+    if (!mIcmp.control.checked && !mTcp.control.checked && !mDns.control.checked) problems.push('Con solo el método pasivo, se registran los equipos de la tabla de vecinos.');
+    const blocking = problems.filter((p) => !p.startsWith('Con solo'));
+    if (blocking.length) {
+      status.replaceChildren(errorState({ message: blocking.join(' ') }, { title: 'Faltan datos para iniciar' }));
+      return;
+    }
+    // Siempre se revisa el alcance antes de empezar, para mostrar a qué se va a enviar tráfico.
+    if (!preview) {
+      startBtn.disabled = true;
+      status.replaceChildren(el('p', { class: 'field-hint', text: 'Revisando el alcance…' }));
+      try {
+        showPreview(await api.topo.previewScope(lines));
+        status.replaceChildren();
+      } catch (err) {
+        status.replaceChildren(errorState(err, { title: 'No se pudo revisar el alcance' }));
+        return;
+      } finally {
+        startBtn.disabled = false;
+      }
+    }
+    if (!preview.ok) return;
+    if (preview.routed && !routedCheck.control.checked) {
+      status.replaceChildren(errorState({ message: 'El alcance incluye redes a las que se llega a través del router: confírmelo para continuar.' }, { title: 'Confirmación necesaria' }));
+      routedCheck.control.focus();
+      return;
+    }
+    resultSlot.replaceChildren();
+    stageText.textContent = 'Iniciando…';
+    bar.value = '0';
+    try {
+      ({ jobId } = await api.topo.start({
+        networkId,
+        scope: lines,
+        methods: { icmp: mIcmp.control.checked, tcp: mTcp.control.checked, dns: mDns.control.checked },
+        authorization: { by, note: authNote.control.value.trim() || null, confirmed: authConfirm.control.checked },
+        confirmRouted: routedCheck.control.checked,
+      }));
+      setRunning(true);
+      cancelBtn.focus();
+    } catch (err) {
+      status.replaceChildren(errorState(err, { title: 'No se pudo iniciar el relevamiento' }));
+    }
+  });
+  cancelBtn.addEventListener('click', () => jobId && api.topo.cancel(jobId));
+
+  paintNetworks();
+  setRunning(Boolean(jobId));
+  loadInventory();
+
+  return el(
+    'div',
+    { class: 'page' },
+    el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Topología y segmentación' }), el('p', { text: 'Relevamiento de redes autorizadas: equipos, servicios y su clasificación con evidencias. No se modifica ningún equipo.' })),
+    el('section', { class: 'panel', 'aria-labelledby': 'topo-net-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-net-title', text: 'Red' })), el('div', { class: 'form-actions' }, el('label', { for: 'topo-network', class: 'visually-hidden', text: 'Red registrada' }), networkSelect, newBtn, deleteBtn), networkInfo, newForm, networkMsg),
+    el('section', { class: 'panel', 'aria-labelledby': 'topo-scope-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-scope-title', text: 'Alcance y métodos' }), el('p', { text: 'Subredes de este equipo:' })), suggestBox, scopeField.node, el('div', { class: 'form-actions' }, previewBtn), previewSlot, routedCheck.node, methods),
+    el('section', { class: 'panel', 'aria-labelledby': 'topo-auth-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-auth-title', text: 'Autorización' }), el('p', { text: 'Relevar una red sin autorización puede ser ilegal y disparar alertas de seguridad. La autorización queda registrada.' })), el('div', { class: 'form-row' }, authBy.node, authNote.node), authConfirm.node),
+    el('div', { class: 'form-actions' }, startBtn, cancelBtn),
+    status,
+    liveSection,
+    resultSlot,
+    inventorySlot,
+    el('section', { class: 'panel', 'aria-labelledby': 'topo-limits-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-limits-title', text: 'Limitaciones del relevamiento' })), el('ul', { class: 'scope-list' }, LIMITATIONS.map((t) => el('li', { text: t })))),
+  );
+}

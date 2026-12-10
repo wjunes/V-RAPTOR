@@ -1,6 +1,6 @@
 # Base de datos local
 
-> Esquema vigente: versión 3 (Fase 7, 2026-11-26). Fuente: [src/persistence/migrations.js](../src/persistence/migrations.js).
+> Esquema vigente: versión 4 (Fase 12, 2026-12-10). Fuente: [src/persistence/migrations.js](../src/persistence/migrations.js).
 
 - **Motor:** SQLite mediante `node:sqlite`, integrado en el Node de Electron.
 - **Archivo:** `%APPDATA%\V-RAPTOR\v-raptor.db` (carpeta `userData` de Electron). Modo WAL y claves foráneas activadas.
@@ -87,3 +87,44 @@ Una fila por diagnóstico.
 | `summary` | TEXT | Primera observación de la interpretación |
 | `error_code`, `error_message` | TEXT | Si la prueba no pudo ejecutarse |
 | `details_json` | TEXT | Parámetros y resultado completo (ecos, saltos, registros, tiempos, pasos) |
+
+## Topología y segmentación (v4, fase 12)
+
+Esquema del módulo de topología. Los valores permitidos de cada columna con `CHECK` están en [src/core/topology-model.js](../src/core/topology-model.js); una prueba verifica que coincidan con el esquema.
+
+**Origen de los datos.** Cada dato tiene un origen y no se mezclan:
+
+| Origen | Dónde |
+| --- | --- |
+| Observado | `observations` (inmutable) y los campos observados de `devices` (IP, MAC, nombre, fechas) |
+| Inferido | `inferred_*` en `devices`, con su certeza; `device_evidence`; enlaces con `origin = 'inferred'` |
+| Usuario | `user_*` en `devices`; `segments` y `links` con `origin = 'user'`; VLAN con `vlan_origin = 'user'` |
+| Propuesto | `proposal_versions` (inmutable). Una simulación nunca escribe en las tablas de lo observado. |
+
+**Inmutabilidad.** Tres disparadores rechazan modificaciones:
+- `observations`;
+- el contenido de `proposal_versions`: cada cambio crea una versión nueva;
+- `activity_log`.
+
+Sí se permiten los borrados en cascada y que una referencia quede en `NULL` al borrar lo referido.
+
+**Borrado.**
+- Borrar una red elimina todo lo suyo: corridas, observaciones, segmentos, equipos, evidencias, enlaces, propuestas, versiones, hallazgos y planes.
+- El registro de actividad se conserva, con `network_id` en `NULL`.
+- Borrar una corrida elimina sus observaciones y evidencias. Los equipos y las versiones de propuesta que la referencian quedan sin referencia.
+
+| Tabla | Contenido | Claves y restricciones principales |
+| --- | --- | --- |
+| `networks` | Red o sitio registrado: nombre, cliente, ubicación, notas | Nombre único, sin distinguir mayúsculas |
+| `discovery_runs` | Corrida de relevamiento (`kind = 'discovery'`) o de verificación de aislamiento (`'isolation'`): alcance (`scope_json`), cantidad de direcciones, métodos, estado, duración, **autorización** (`authorized_by` obligatorio, `authorization_note`) | → `networks` en cascada |
+| `observations` | Observación cruda: fecha, método (`interface`, `route`, `neighbor`, `icmp`, `tcp`, `dns`), IP, MAC, nombre, datos | → `discovery_runs` en cascada. **Inmutable.** Índices por corrida y por IP |
+| `segments` | Segmento de la red actual: CIDR, familia, gateway, VLAN (1–4094) con su origen, perfil, notas. `origin` = `observed` (subred de una interfaz o deducida del relevamiento) o `user` | Único por red y CIDR. Una VLAN siempre lleva su origen. Una subred no implica una VLAN |
+| `devices` | Inventario consolidado por red. `identity` = `mac:<mac>` o `ip:<ip>` (sin MAC confiable). Campos observados, inferidos (`inferred_type`, `inferred_os`, cada uno con su certeza) y del usuario (`user_name`, `user_type`, `user_criticality`, `user_notes`). `mac_random` marca las MAC administradas localmente | Único por red e identidad. Un valor inferido siempre lleva su certeza |
+| `device_evidence` | Evidencia de una clasificación: tipo, detalle, qué respalda y con qué certeza | → `devices` y `discovery_runs` en cascada |
+| `links` | Enlace entre dos equipos: tipo (`physical`, `logical`, `inferred`, `unknown`), origen, puertos | Solo los que no se pueden recalcular: declarados por el usuario u observados (SNMP, 1.3.0). La pertenencia de un equipo a una subred se calcula, no se guarda. Un equipo no se enlaza consigo mismo |
+| `segment_profiles` | Perfiles de segmento: clave, nombre, descripción, valores por defecto (`defaults_json`), si es de fábrica | Clave en minúsculas, dígitos y guiones. Los de fábrica se cargan desde el código |
+| `proposals` | Propuesta de segmentación: nombre, descripción, versión aceptada, archivado | → `networks` en cascada |
+| `proposal_versions` | Versión numerada: documento (segmentos, VLAN, asignaciones, reglas), resultado de la validación, corrida en la que se basó | Única por propuesta y número. **Inmutable** |
+| `findings` | Hallazgo de la red actual (`scope = 'current'`) o de una versión de propuesta (`'proposal'`): regla, huella, título, descripción, evidencia, severidad, certeza, impacto, recomendación, limitaciones, estado (`open`, `accepted`, `resolved`, `false-positive`) | Un hallazgo actual es único por red y huella; uno de propuesta, por versión y huella. Así, al repetir el análisis se conserva el estado que asignó el usuario |
+| `plans` | Plan de implementación generado de una versión de propuesta | → `proposal_versions` en cascada |
+| `activity_log` | Actividad relevante: redes creadas o modificadas, corridas autorizadas y terminadas, versiones, aceptaciones, planes y exportaciones | **Inmutable**. Índice por fecha |

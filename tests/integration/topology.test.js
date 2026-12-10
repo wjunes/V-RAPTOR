@@ -1,0 +1,162 @@
+/**
+ * Relevamiento (fase 12, bloque 3) con las herramientas REALES del sistema:
+ *  - Tabla de vecinos: comparada con una fuente independiente del mismo sistema
+ *    (Windows: ARP.EXE, que usa GetIpNetTable; Linux: /proc/net/arp). Solo lectura, sin tráfico.
+ *  - Ping de un eco a 127.0.0.1 (PING.EXE / iputils).
+ *  - Servicio completo contra 127.0.0.1 con base en memoria: autorización, corrida guardada,
+ *    cancelación y rechazos antes de generar tráfico.
+ * Nada sale de este equipo. Los resultados de la tabla de vecinos dependen de la red en la
+ * que se ejecute la prueba: se comparan fuentes, no se esperan valores fijos.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createSafeExec, systemTools } from '../../src/platform/safe-exec.js';
+import { createNeighborReader } from '../../src/services/topology/neighbors.js';
+import { JobManager } from '../../src/main/jobs.js';
+import { createPingOnce, createTopologyService } from '../../src/main/topology.js';
+import { openDatabase } from '../../src/persistence/db.js';
+import { createTopologyRepository } from '../../src/persistence/topology.js';
+
+const isWindows = process.platform === 'win32';
+const isLinux = process.platform === 'linux';
+const realTools = isWindows || isLinux;
+const normMac = (m) => m.toUpperCase().replace(/-/g, ':');
+
+/** IPv4 → MAC según la fuente independiente del sistema. */
+function independentArpTable() {
+  const table = new Map();
+  if (isWindows) {
+    const exe = path.win32.join(process.env.SystemRoot, 'System32', 'ARP.EXE');
+    const out = execFileSync(exe, ['-a'], { encoding: 'latin1', windowsHide: true });
+    for (const m of out.matchAll(/^\s*(\d+\.\d+\.\d+\.\d+)\s+([0-9a-f]{2}(?:-[0-9a-f]{2}){5})\s/gim)) table.set(m[1], normMac(m[2]));
+  } else {
+    for (const line of readFileSync('/proc/net/arp', 'utf8').split('\n').slice(1)) {
+      const [ip, , flags, mac] = line.trim().split(/\s+/);
+      if (ip && (parseInt(flags, 16) & 0x2) !== 0) table.set(ip, normMac(mac));
+    }
+  }
+  return table;
+}
+
+test('tabla de vecinos real coincide con la fuente independiente del sistema', { skip: !realTools && 'requiere Windows o Linux', timeout: 60000 }, async () => {
+  const exec = createSafeExec({ tools: systemTools() });
+  const started = Date.now();
+  const { entries, errors } = await createNeighborReader({ exec })();
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 20000, `la lectura tardó ${elapsed} ms`);
+  assert.deepEqual(errors, []);
+  for (const e of entries) {
+    assert.match(e.mac, /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/);
+    assert.ok([4, 6].includes(e.family));
+  }
+
+  const arp = independentArpTable();
+  const v4 = entries.filter((e) => e.family === 4);
+  if (v4.length === 0) {
+    // Sin vecinos IPv4 resueltos (equipo sin red): la otra fuente tampoco debe tener entradas unicast.
+    const unicast = [...arp].filter(([ip, mac]) => !ip.endsWith('.255') && !ip.startsWith('224.') && !ip.startsWith('239.') && mac !== 'FF:FF:FF:FF:FF:FF' && (parseInt(mac.slice(0, 2), 16) & 1) === 0);
+    assert.deepEqual(unicast.filter(([, mac]) => mac !== '00:00:00:00:00:00'), [], 'ARP tiene entradas que el lector no devolvió');
+    return;
+  }
+  // La tabla cambia entre lecturas: se exige coincidencia en las IP presentes en ambas
+  // y que casi todas las del lector estén en la otra fuente.
+  const both = v4.filter((e) => arp.has(e.ip));
+  for (const e of both) assert.equal(e.mac, arp.get(e.ip), `MAC de ${e.ip}`);
+  assert.ok(both.length >= Math.ceil(v4.length * 0.8), `${both.length} de ${v4.length} vecinos IPv4 están en la fuente independiente`);
+});
+
+test('ping de un eco a 127.0.0.1 con la herramienta del sistema', { skip: !realTools && 'requiere Windows o Linux', timeout: 30000 }, async () => {
+  const pingOnce = createPingOnce({ exec: createSafeExec({ tools: systemTools() }) });
+  const r = await pingOnce('127.0.0.1', { timeoutMs: 1000 });
+  assert.equal(r.reply, true);
+  assert.ok(Number.isFinite(r.timeMs) && r.timeMs >= 0, `tiempo ${r.timeMs}`);
+  assert.ok(Number.isInteger(r.ttl) && r.ttl > 0, `TTL ${r.ttl}`);
+});
+
+function setup({ snapshot = { primaryIndex: null, adapters: [] } } = {}) {
+  const db = openDatabase(':memory:');
+  const repo = createTopologyRepository(db);
+  const events = [];
+  const service = createTopologyService({
+    exec: createSafeExec({ tools: realTools ? systemTools() : {} }),
+    jobs: new JobManager({ maxConcurrent: 1 }),
+    repo,
+    networkInfo: { getSnapshot: async () => snapshot },
+    broadcast: (channel, payload) => events.push({ channel, ...payload }),
+    // Loopback solo en pruebas; la tabla de vecinos y el DNS son dobles (127.0.0.1 no está en ARP).
+    testOverrides: { allowLoopback: true, readNeighbors: async () => ({ entries: [], errors: [] }), reverseLookup: async () => [], limits: { spacingMs: 0 } },
+  });
+  const finished = (jobId) =>
+    new Promise((resolve) => {
+      const t = setInterval(() => {
+        const f = events.find((e) => e.type === 'finished' && e.jobId === jobId);
+        if (f && !service.getState().running) {
+          clearInterval(t);
+          resolve(f);
+        }
+      }, 20);
+    });
+  return { db, repo, service, events, finished };
+}
+
+const AUTH = { by: 'Prueba de integración', note: 'sin tráfico externo', confirmed: true };
+
+test('servicio: relevamiento de 127.0.0.1 de punta a punta, con la autorización registrada', { skip: !realTools && 'requiere Windows o Linux', timeout: 60000 }, async () => {
+  const { repo, service, events, finished } = setup();
+  const net = service.createNetwork({ name: 'Integración', client: null, location: null, notes: null });
+  const { jobId, addressCount } = await service.start({ networkId: net.id, scope: ['127.0.0.1'], methods: { icmp: true, tcp: true, dns: true }, authorization: AUTH, confirmRouted: false });
+  assert.equal(addressCount, 1);
+  await assert.rejects(service.start({ networkId: net.id, scope: ['127.0.0.1'], methods: { icmp: true, tcp: false, dns: false }, authorization: AUTH, confirmRouted: false }), /en curso/);
+  assert.throws(() => service.deleteNetwork({ id: net.id }), /en curso/);
+
+  const f = await finished(jobId);
+  assert.equal(f.status, 'completed', JSON.stringify(f.error));
+  assert.equal(f.deviceCount, 1);
+  assert.ok(events.some((e) => e.type === 'progress' && e.data.stage === 'tcp'));
+
+  const [device] = service.listDevices({ networkId: net.id });
+  assert.equal(device.ip, '127.0.0.1');
+  assert.equal(device.icmp.reply, true);
+  const [run] = service.listRuns({ networkId: net.id });
+  assert.deepEqual([run.status, run.authorizedBy, run.authorizationNote, run.methods], ['completed', AUTH.by, AUTH.note, ['passive', 'icmp', 'tcp', 'dns']]);
+  assert.deepEqual(run.details.stagesDone, ['passive', 'icmp', 'neighbors', 'tcp', 'dns']);
+  assert.equal(run.details.ports.length, 12);
+  const actions = repo.listActivity(net.id).map((a) => a.action);
+  assert.deepEqual(actions.slice(0, 2), ['run-finished', 'run-authorized']);
+});
+
+test('servicio: la cancelación guarda la corrida como cancelada y libera el servicio', { skip: !realTools && 'requiere Windows o Linux', timeout: 60000 }, async () => {
+  const { service, finished } = setup();
+  const net = service.createNetwork({ name: 'Cancelación', client: null, location: null, notes: null });
+  const { jobId } = await service.start({ networkId: net.id, scope: ['127.0.0.1-127.0.0.200'], methods: { icmp: true, tcp: false, dns: false }, authorization: AUTH, confirmRouted: false });
+  assert.equal(service.cancel(jobId).cancelled, true);
+  const f = await finished(jobId);
+  assert.equal(f.status, 'cancelled');
+  const [run] = service.listRuns({ networkId: net.id });
+  assert.equal(run.status, 'cancelled');
+  assert.ok(run.details.stats.addressesProbed < 200, `se detuvo (${run.details.stats.addressesProbed} direcciones)`);
+  assert.equal(service.getState().running, null);
+});
+
+test('servicio: rechaza antes de generar tráfico (sin autorización, público, enrutado sin confirmar, red inexistente)', async () => {
+  const snapshot = { primaryIndex: 1, adapters: [{ index: 1, name: 'Wi-Fi', type: 'wifi', status: 'up', mac: null, ipv4: [{ address: '192.168.0.6', prefixLength: 24 }], gateways: { ipv4: ['192.168.0.1'] } }] };
+  const { repo, service, events } = setup({ snapshot });
+  const net = service.createNetwork({ name: 'Rechazos', client: null, location: null, notes: null });
+  const base = { networkId: net.id, scope: ['192.168.0.0/24'], methods: { icmp: true, tcp: true, dns: true }, authorization: AUTH, confirmRouted: false };
+  await assert.rejects(service.start({ ...base, authorization: { ...AUTH, confirmed: false } }), /autoriz/);
+  await assert.rejects(service.start({ ...base, authorization: { ...AUTH, by: '  ' } }), /autoriz/);
+  await assert.rejects(service.start({ ...base, scope: ['8.8.8.0/29'] }), /fuera de las redes privadas/);
+  await assert.rejects(service.start({ ...base, scope: ['10.0.0.0/21'] }), /máximo es 1024/);
+  await assert.rejects(service.start({ ...base, scope: ['10.1.1.1'] }), /confirme/);
+  await assert.rejects(service.start({ ...base, networkId: 999 }), /no existe/);
+  assert.equal(events.length, 0, 'no se emitió ningún evento');
+  assert.equal(service.getState().running, null);
+  assert.deepEqual(repo.listActivity(net.id).map((a) => a.action), ['network-created'], 'ninguna autorización registrada');
+
+  const preview = await service.previewScope({ scope: ['10.1.1.1', '192.168.0.10-20'] });
+  assert.deepEqual([preview.ok, preview.routed, preview.addressCount], [true, true, 12]);
+  assert.ok(preview.entries.every((e) => !('span' in e)));
+});

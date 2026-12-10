@@ -69,7 +69,7 @@ test(isWindows ? 'empaquetado de Windows' : 'empaquetado de Linux', { skip: !isW
     const { listPackage } = require('@electron/asar');
     const files = listPackage(path.join(OUT, 'resources', 'app.asar'), { isPack: false }).map((f) => f.replace(/\\/g, '/'));
     const has = (p) => files.includes(p);
-    for (const p of ['/package.json', '/LICENSE', '/src/main/main.js', '/src/preload/preload.cjs', '/src/renderer/index.html', '/src/renderer/vendor/chart/chart.umd.min.js', '/src/renderer/vendor/chart/LICENSE.md', '/src/platform/win32/network-info.ps1', '/src/services/network-info/linux.js', '/src/img/V-RAPTOR.png', '/src/icons/V-RAPTOR.ico', '/node_modules/ws/package.json', '/node_modules/ws/LICENSE']) {
+    for (const p of ['/package.json', '/LICENSE', '/src/main/main.js', '/src/preload/preload.cjs', '/src/renderer/index.html', '/src/renderer/vendor/chart/chart.umd.min.js', '/src/renderer/vendor/chart/LICENSE.md', '/src/platform/win32/network-info.ps1', '/src/services/network-info/linux.js', '/src/img/V-RAPTOR.png', '/src/img/logo.png', '/src/icons/V-RAPTOR.ico', '/node_modules/ws/package.json', '/node_modules/ws/LICENSE']) {
       assert.ok(has(p), `falta ${p}`);
     }
     assert.ok(!files.some((f) => f.startsWith('/tests/')), 'no incluye las pruebas');

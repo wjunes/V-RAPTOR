@@ -164,6 +164,23 @@ Renderer ──internet:start──▶ Main (internet-test.js)
 - **Logo:** `src/img/V-RAPTOR.png` se muestra en la barra lateral y en "Acerca de". El protocolo `app://` monta `src/img` en `/img/` con las mismas protecciones contra path traversal; el archivo no se duplica dentro del renderer.
 - **Ícono:** `src/icons/V-RAPTOR.ico` (256×256) es el ícono de la ventana y de la barra de tareas. El ícono del ejecutable y del instalador se configura en el empaquetado (Fase 10).
 
+## Topología y segmentación (Fase 12, en curso)
+
+Especificación y plan por bloques: [fase-12-topologia-especificacion.md](fase-12-topologia-especificacion.md). Implementado hasta el bloque 3 (relevamiento):
+
+- `core/cidr.js`: cálculo de direcciones IPv4 e IPv6 con `BigInt`, todo puro. Incluye bloques CIDR (prefijo o máscara), rangos y su cobertura mínima en CIDR, relaciones (contener, solapar), hosts asignables (/31 y /127 incluidos), validación de gateway, rangos especiales (RFC 6890) y la condición de alcance privado del relevamiento.
+- `core/topology-model.js`: valores permitidos del modelo (tipos de equipo, certeza, orígenes, métodos, severidades…) y límites de alcance. Coinciden con los `CHECK` de la migración v4.
+- Migración v4: ver [base-de-datos.md](base-de-datos.md#topología-y-segmentación-v4-fase-12).
+- `services/topology/`: el relevamiento, sin Electron ni base de datos (todo lo externo llega inyectado, para probarlo con dobles):
+  - `neighbors.js`: tabla de vecinos (ARP/NDP). Windows: `platform/win32/neighbors.ps1` por PowerShell (CIM `MSFT_NetNeighbor`). Linux: `ip -j neigh show`. Solo entradas unicast resueltas; marca las MAC administradas localmente (aleatorias).
+  - `scope.js`: valida el alcance (redes, rangos o direcciones; solo privadas; IPv6 solo direcciones individuales; máximo 1024 direcciones y 32 entradas) y separa lo conectado de lo enrutado.
+  - `classify.js`: tipo y sistema estimados, cada uno con sus evidencias y su certeza.
+  - `discovery.js`: etapas pasiva → ICMP → segunda lectura de vecinos → TCP → DNS, con concurrencia y ritmo limitados. La cancelación devuelve lo relevado hasta ese momento.
+- `main/topology.js`: valida la red, la autorización y el alcance antes de generar tráfico; registra la autorización; corre el relevamiento en el `JobManager` (una tarea a la vez, junto con las mediciones) y guarda la corrida en una transacción. El ping es de un eco por dirección con la herramienta del sistema (`PING.EXE` o `iputils`), por `safe-exec`; TCP y DNS, con Node.
+- `persistence/topology.js`: redes registradas, corridas, observaciones, inventario consolidado por identidad (MAC o, si no se conoce, IP) y registro de actividad. Nunca modifica los datos que cargó el usuario.
+- IPC: canales `topo:*` con esquemas cerrados; el alcance solo admite los caracteres de una dirección (dígitos, hexadecimales, `.`, `:`, `/`, `-`). Progreso y fin por el evento `topo:event`.
+- Vista `views/topology.js` (sección "Topología").
+
 ## Pruebas automatizadas de la app real
 
 - **Punto de entrada:** `tests/helpers/electron-entry.mjs` carga el proceso principal capturando errores de carga. Sin él, Electron muestra un diálogo modal y el proceso queda esperando.

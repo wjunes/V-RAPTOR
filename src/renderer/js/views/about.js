@@ -33,6 +33,12 @@ export async function render() {
     ),
     el(
       'section',
+      { class: 'panel', 'aria-labelledby': 'dev-title' },
+      el('div', { class: 'panel-header' }, el('h2', { id: 'dev-title', text: 'Desarrollado por' })),
+      el('img', { class: 'about-dev-logo', src: 'img/logo.png', alt: 'WJ Software', width: '120', height: '120' }),
+    ),
+    el(
+      'section',
       { class: 'panel', 'aria-labelledby': 'license-title' },
       el('div', { class: 'panel-header' }, el('h2', { id: 'license-title', text: 'Licencia' })),
       el('p', { text: 'V-RAPTOR se distribuye bajo la licencia MIT. Incluye Electron (MIT), Chromium (BSD), Chart.js (MIT) y ws (MIT), cada uno bajo su propia licencia: ver LICENSE.txt y THIRD-PARTY-NOTICES.txt en la carpeta de instalación. Las pruebas de Internet usan la plataforma M-Lab, sujeta a sus propias condiciones de uso.' }),

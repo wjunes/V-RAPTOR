@@ -31,6 +31,9 @@ import { createLanTestsRepository } from '../persistence/lan-tests.js';
 import { createDiagnosticsRepository } from '../persistence/diagnostics.js';
 import { createDiagnosticsService } from './diagnostics.js';
 import { registerDiagnosticsHandlers } from './ipc/handlers/diagnostics.js';
+import { createTopologyRepository } from '../persistence/topology.js';
+import { createTopologyService } from './topology.js';
+import { registerTopologyHandlers } from './ipc/handlers/topology.js';
 import { createHistoryRepository } from '../persistence/history.js';
 import { createHistoryService } from './history.js';
 import { registerHistoryHandlers } from './ipc/handlers/history.js';
@@ -52,7 +55,8 @@ function unavailableRepository(cause) {
   const fail = () => {
     throw new VRaptorError(ErrorCode.DB_UNAVAILABLE, { detail: cause?.detail ?? cause?.message });
   };
-  return { save: fail, recent: fail, lastValid: fail, countSince: fail, list: fail, getMany: fail, all: fail, deleteMany: fail };
+  // Cualquier método del repositorio informa que la base no está disponible.
+  return new Proxy({}, { get: (_target, prop) => (prop === 'then' ? undefined : fail) });
 }
 
 const selfTestArg = process.argv.find((a) => a === '--self-test' || a.startsWith('--self-test='));
@@ -131,6 +135,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     let lanRepo;
     let diagRepo;
     let historyRepo;
+    let topoRepo;
     try {
       const db = openDatabase(path.join(app.getPath('userData'), 'v-raptor.db'));
       app.on('will-quit', () => db.close());
@@ -138,12 +143,14 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       lanRepo = createLanTestsRepository(db);
       diagRepo = createDiagnosticsRepository(db);
       historyRepo = createHistoryRepository(db);
+      topoRepo = createTopologyRepository(db);
     } catch (err) {
       log.error('db', 'no se pudo abrir la base de datos', err);
       repo = unavailableRepository(err);
       lanRepo = unavailableRepository(err);
       diagRepo = unavailableRepository(err);
       historyRepo = unavailableRepository(err);
+      topoRepo = unavailableRepository(err);
     }
     const broadcast = (channel, payload) => {
       for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, payload);
@@ -194,6 +201,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     );
 
     registerDiagnosticsHandlers(router, createDiagnosticsService({ exec, jobs, repo: diagRepo, networkInfo, connectivity, broadcast }));
+    registerTopologyHandlers(router, createTopologyService({ exec, jobs, repo: topoRepo, networkInfo, broadcast, testOverrides: selfTestTargets?.topology ?? null }));
 
     let logoDataUri = null;
     try {

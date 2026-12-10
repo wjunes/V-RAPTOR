@@ -67,6 +67,20 @@ const api = Object.freeze({
     get: invoke('settings:get'),
     update: invoke('settings:update'),
   }),
+  topo: Object.freeze({
+    getState: invoke('topo:getState'),
+    suggestScopes: invoke('topo:suggestScopes'),
+    previewScope: invoke('topo:previewScope'),
+    start: invoke('topo:start'),
+    cancel: invoke('topo:cancel'),
+    listNetworks: invoke('topo:listNetworks'),
+    createNetwork: invoke('topo:createNetwork'),
+    updateNetwork: invoke('topo:updateNetwork'),
+    deleteNetwork: invoke('topo:deleteNetwork'),
+    listDevices: invoke('topo:listDevices'),
+    listRuns: invoke('topo:listRuns'),
+    onEvent: subscribe('topo:event'),
+  }),
 });
 
 contextBridge.exposeInMainWorld('vraptor', api);

@@ -10,6 +10,7 @@ export const ROUTES = Object.freeze([
   { path: 'lan', label: 'Red local', icon: 'lan', load: () => import('./views/lan.js') },
   { path: 'diagnostico', label: 'Diagnóstico', icon: 'activity', load: () => import('./views/diagnostics.js') },
   { path: 'adaptadores', label: 'Adaptadores', icon: 'adapter', load: () => import('./views/adapters.js') },
+  { path: 'topologia', label: 'Topología', icon: 'topology', load: () => import('./views/topology.js') },
   { path: 'historial', label: 'Historial', icon: 'history', load: () => import('./views/history.js') },
   { path: 'configuracion', label: 'Configuración', icon: 'settings', load: () => import('./views/settings.js') },
   { path: 'acerca', label: 'Acerca de', icon: 'info', load: () => import('./views/about.js') },

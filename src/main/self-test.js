@@ -30,6 +30,8 @@ export async function createSelfTestTargets() {
     ndt7ClientOptions: { uploadDurationMs: 1200, uploadCloseGraceMs: 1500, downloadMaxMs: 4000 },
     servers: [{ machine: 'local-selftest', site: null, city: 'Local', country: null }],
     exportDir: mkdtempSync(path.join(tmpdir(), 'vraptor-selftest-export-')),
+    // Topología: relevamiento de 127.0.0.1 (solo aquí se admite loopback); sin tabla de vecinos ni DNS reales.
+    topology: { allowLoopback: true, readNeighbors: async () => ({ entries: [], errors: [] }), reverseLookup: async () => [], limits: { spacingMs: 0 } },
     // iperf3 simulado, ejecutado con el propio binario de Electron en modo Node.
     iperf3: {
       path: process.execPath,
@@ -167,6 +169,34 @@ async function rendererProbe() {
   }
   r.diagBad = await window.vraptor.diag.run({ tool: 'ping', params: { host: '8.8.8.8 & calc', count: 1, timeoutMs: 1000 } });
 
+  // Topología: registrar una red, revisar el alcance y relevar 127.0.0.1 desde la interfaz.
+  location.hash = '#/topologia';
+  r.topoReady = Boolean(await waitFor(() => main.dataset.route === 'topologia' && main.querySelector('#topo-scope'), 10000));
+  const topoBtn = (text) => [...main.querySelectorAll('button')].find((b) => b.textContent === text && !b.hidden);
+  topoBtn('Nueva red')?.click();
+  main.querySelector('#topo-n-name').value = 'Autoverificación';
+  topoBtn('Guardar red')?.click();
+  r.topoNetwork = await waitFor(() => main.querySelector('#topo-network option')?.textContent === 'Autoverificación', 5000);
+  main.querySelector('#topo-scope').value = '127.0.0.1';
+  topoBtn('Revisar alcance')?.click();
+  r.topoPreview = await waitFor(() => main.querySelector('#topo-scope')?.closest('.panel')?.querySelector('.alert')?.textContent ?? null, 5000);
+  main.querySelector('#topo-auth-by').value = 'Autoverificación';
+  main.querySelector('#topo-auth-ok').click();
+  topoBtn('Iniciar relevamiento')?.click();
+  r.topoResult = await waitFor(() => {
+    const badge = main.querySelector('#topo-result-title')?.parentElement?.querySelector('.badge');
+    const rows = main.querySelectorAll('#topo-inventory tbody tr');
+    return badge && rows.length ? { status: badge.textContent, rows: rows.length, ip: rows[0].querySelector('td')?.textContent } : null;
+  }, 30000);
+  const topoNets = await window.vraptor.topo.listNetworks();
+  const topoNetId = topoNets.data?.[0]?.id ?? 1;
+  r.topoRuns = await window.vraptor.topo.listRuns({ networkId: topoNetId });
+  const topoStart = (over) => window.vraptor.topo.start({ networkId: topoNetId, scope: ['127.0.0.1'], methods: { icmp: false, tcp: false, dns: false }, authorization: { by: 'x', note: null, confirmed: true }, confirmRouted: false, ...over });
+  r.topoPublic = await topoStart({ scope: ['8.8.8.0/24'] });
+  r.topoNoAuth = await topoStart({ authorization: { by: 'x', note: null, confirmed: false } });
+  r.topoTooBig = await topoStart({ scope: ['10.0.0.0/16'] });
+  r.topoInjection = await window.vraptor.topo.previewScope({ scope: ['127.0.0.1; calc'] });
+
   // Historial: tabla, gráfico, comparación, exportación y eliminación.
   location.hash = '#/historial';
   r.histRows = await waitFor(() => main.dataset.route === 'historial' && main.querySelectorAll('.data-table tbody tr').length, 10000);
@@ -265,7 +295,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('renderer sin module', r.typeofModule === 'undefined');
     check('renderer sin Buffer', r.typeofBuffer === 'undefined');
     check('renderer sin ipcRenderer', r.typeofIpcRenderer === 'undefined');
-    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","diag","history","internet","lan","network","settings"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
+    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","diag","history","internet","lan","network","settings","topo"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
     check('API congelada', r.vraptorFrozen);
     check('origen app://vraptor', isTrustedOrigin(r.origin + '/'), r.origin);
     check('IPC app:getInfo responde datos reales', r.info?.ok === true && r.info.data.electron === process.versions.electron, r.info);
@@ -273,7 +303,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('fetch externo bloqueado', r.fetchBlocked);
     check('window.open bloqueado', r.windowOpenBlocked);
 
-    check('navegación: 8 secciones', r.routes.length === 8, r.routes);
+    check('navegación: 9 secciones', r.routes.length === 9, r.routes);
     for (const route of r.routes) {
       check(`sección ${route.path} se muestra sin errores`, route.rendered && route.h1 && route.current && !route.error, route);
     }
@@ -295,6 +325,14 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('Diagnóstico: ping real a 127.0.0.1 desde la interfaz', r.diagPing?.badge === 'Correcto' && /^2 de 2$/.test(r.diagPing.replies ?? ''), r.diagPing);
     check('Diagnóstico: TCP a un puerto cerrado se interpreta como rechazo', r.diagState?.data?.recent?.[0]?.tool === 'tcp' && r.diagState.data.recent[0].outcome === 'fail' && /rechazó/.test(r.diagState.data.recent[0].summary), r.diagState?.data?.recent?.[0]);
     check('Diagnóstico: rechaza destinos con caracteres no permitidos', r.diagBad?.error?.code === 'E_INVALID_ARG', r.diagBad);
+    check('Topología: red registrada desde la interfaz', r.topoReady && r.topoNetwork, r.topoNetwork);
+    check('Topología: revisión del alcance sin tráfico', /1 dirección/.test(r.topoPreview ?? ''), r.topoPreview);
+    check('Topología: relevamiento de punta a punta (127.0.0.1)', r.topoResult?.status === 'Completa' && r.topoResult.rows === 1 && r.topoResult.ip === '127.0.0.1', r.topoResult);
+    check('Topología: la corrida guarda quién la autorizó', r.topoRuns?.data?.[0]?.authorizedBy === 'Autoverificación', r.topoRuns?.data?.[0]);
+    check('Topología: rechaza alcances públicos', r.topoPublic?.error?.code === 'E_INVALID_ARG', r.topoPublic);
+    check('Topología: rechaza relevar sin autorización', r.topoNoAuth?.error?.code === 'E_INVALID_ARG', r.topoNoAuth);
+    check('Topología: rechaza alcances de más de 1024 direcciones', r.topoTooBig?.error?.code === 'E_INVALID_ARG', r.topoTooBig);
+    check('Topología: rechaza caracteres no permitidos en el alcance', r.topoInjection?.error?.code === 'E_INVALID_ARG', r.topoInjection);
     check('LAN: iperf3 verificado y formulario disponible', r.lanReady);
     check('LAN: prueba de cliente de punta a punta (loopback: sin comparar con un enlace ajeno)', r.lanResult?.status === 'Completa' && r.lanResult.throughput === 'ready' && r.lanResult.link === 'unavailable', r.lanResult);
     check('LAN: rechaza destinos fuera de la red local', r.lanPublic?.error?.code === 'E_INVALID_ARG', r.lanPublic);

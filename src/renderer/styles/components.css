@@ -167,6 +167,7 @@
 
 .about-header { flex-direction: row; align-items: center; gap: 20px; }
 .about-logo { width: 160px; height: 160px; object-fit: contain; }
+.about-dev-logo { width: 120px; height: 120px; object-fit: contain; }
 
 /* ---------- Paneles ---------- */
 
@@ -365,6 +366,8 @@ select.input { padding-right: 28px; }
 .field-error { color: var(--danger); font-size: 0.8rem; }
 
 .form-actions { display: flex; align-items: center; gap: 12px; }
+.form-actions-wrap { flex-wrap: wrap; }
+.topo-network-select { flex: 1 1 16rem; max-width: 28rem; }
 .form-status { color: var(--text-muted); font-size: 0.85rem; }
 .form-status[data-tone='ok'] { color: var(--ok); }
 .form-status[data-tone='danger'] { color: var(--danger); }
