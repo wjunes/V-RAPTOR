@@ -487,3 +487,5 @@ select.input { padding-right: 28px; }
 #topo-inventory td.wrap { min-width: 150px; }
 .cell-actions { margin-top: 6px; }
 .cell-actions .btn { padding: 2px 10px; font-size: 0.85rem; }
+/* Resultados de la verificación de aislamiento (bloque 7). */
+.iso-port { display: inline-block; margin: 2px 0; }

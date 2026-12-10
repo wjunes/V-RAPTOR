@@ -138,7 +138,7 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
       db
         .prepare(
           `SELECT n.*, (SELECT COUNT(*) FROM devices d WHERE d.network_id = n.id) AS device_count,
-                  (SELECT MAX(started_at) FROM discovery_runs r WHERE r.network_id = n.id) AS last_run_at
+                  (SELECT MAX(started_at) FROM discovery_runs r WHERE r.network_id = n.id AND r.kind = 'discovery') AS last_run_at
            FROM networks n WHERE n.id = ?`,
         )
         .get(id),
@@ -160,7 +160,7 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
       return db
         .prepare(
           `SELECT n.*, (SELECT COUNT(*) FROM devices d WHERE d.network_id = n.id) AS device_count,
-                  (SELECT MAX(started_at) FROM discovery_runs r WHERE r.network_id = n.id) AS last_run_at
+                  (SELECT MAX(started_at) FROM discovery_runs r WHERE r.network_id = n.id AND r.kind = 'discovery') AS last_run_at
            FROM networks n ORDER BY n.name COLLATE NOCASE`,
         )
         .all()
@@ -289,8 +289,9 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
       });
     },
 
-    listRuns(networkId, { limit = 50 } = {}) {
-      return db.prepare('SELECT * FROM discovery_runs WHERE network_id = ? ORDER BY started_at DESC, id DESC LIMIT ?').all(networkId, limit).map(toRun);
+    /** Corridas de una red. Por defecto, solo los relevamientos; las verificaciones de aislamiento con kind = 'isolation'. */
+    listRuns(networkId, { limit = 50, kind = 'discovery' } = {}) {
+      return db.prepare('SELECT * FROM discovery_runs WHERE network_id = ? AND kind = ? ORDER BY started_at DESC, id DESC LIMIT ?').all(networkId, kind, limit).map(toRun);
     },
 
     getRun(id) {
@@ -437,6 +438,61 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
 
     getVersion(proposalId, version) {
       return toVersion(db.prepare('SELECT * FROM proposal_versions WHERE proposal_id = ? AND version = ?').get(proposalId, version));
+    },
+
+    /* ---------- Hallazgos de seguridad (bloque 7) ---------- */
+
+    /**
+     * Guarda los hallazgos de un análisis y devuelve cada uno con su id y el estado que le asignó
+     * el usuario. La huella identifica al hallazgo entre análisis: si se vuelve a detectar, se
+     * actualiza el contenido y se conserva el estado. Los que ya no se detectan no se borran (su
+     * estado vuelve si reaparecen), pero tampoco se devuelven.
+     * @param {{ networkId: number, scope: 'current'|'proposal', proposalVersionId?: number|null, runId?: number|null }} where
+     */
+    syncFindings({ networkId, scope, proposalVersionId = null, runId = null }, findings) {
+      requireNetwork(networkId);
+      return tx(() => {
+        const find =
+          scope === 'current'
+            ? db.prepare("SELECT * FROM findings WHERE scope = 'current' AND network_id = ? AND fingerprint = ?")
+            : db.prepare("SELECT * FROM findings WHERE scope = 'proposal' AND proposal_version_id = ? AND fingerprint = ?");
+        const ins = db.prepare(
+          `INSERT INTO findings (network_id, scope, proposal_version_id, run_id, rule, fingerprint, title, description, evidence_json, severity, certainty, impact, recommendation, limitations, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+        const upd = db.prepare('UPDATE findings SET run_id = ?, rule = ?, title = ?, description = ?, evidence_json = ?, severity = ?, certainty = ?, impact = ?, recommendation = ?, limitations = ?, updated_at = ? WHERE id = ?');
+        return findings.map((f) => {
+          const evidence = JSON.stringify({ items: f.evidence, refs: f.refs ?? {} });
+          const prev = find.get(scope === 'current' ? networkId : proposalVersionId, f.fingerprint);
+          let id;
+          if (prev) {
+            const same = prev.title === f.title && prev.description === f.description && prev.evidence_json === evidence && prev.severity === f.severity && prev.certainty === f.certainty && prev.run_id === runId;
+            if (!same) upd.run(runId, f.rule, f.title, f.description, evidence, f.severity, f.certainty, f.impact, f.recommendation, f.limitations, ts(), prev.id);
+            id = prev.id;
+          } else {
+            id = Number(ins.run(networkId, scope, proposalVersionId, runId, f.rule, f.fingerprint, f.title, f.description, evidence, f.severity, f.certainty, f.impact, f.recommendation, f.limitations, ts(), ts()).lastInsertRowid);
+          }
+          const row = db.prepare('SELECT id, status, status_note, created_at, updated_at FROM findings WHERE id = ?').get(id);
+          return { ...f, id, status: row.status, statusNote: row.status_note, firstDetectedAt: row.created_at };
+        });
+      });
+    },
+
+    getFinding(id) {
+      const r = db.prepare('SELECT * FROM findings WHERE id = ?').get(id);
+      return r && { id: r.id, networkId: r.network_id, scope: r.scope, proposalVersionId: r.proposal_version_id, fingerprint: r.fingerprint, status: r.status, statusNote: r.status_note };
+    },
+
+    /** Estado que asigna el usuario a un hallazgo (abierto, aceptado, resuelto, falso positivo). */
+    setFindingStatus(id, status, note) {
+      const r = db.prepare('UPDATE findings SET status = ?, status_note = ?, updated_at = ? WHERE id = ?').run(status, note, ts(), id);
+      if (!r.changes) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El hallazgo indicado no existe.', detail: `finding ${id}` });
+      return this.getFinding(id);
+    },
+
+    /** Id de una versión de propuesta (para asociarle hallazgos). */
+    versionId(proposalId, version) {
+      return db.prepare('SELECT id FROM proposal_versions WHERE proposal_id = ? AND version = ?').get(proposalId, version)?.id ?? null;
     },
 
     listActivity(networkId, { limit = 100 } = {}) {

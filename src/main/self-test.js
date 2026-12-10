@@ -31,7 +31,7 @@ export async function createSelfTestTargets() {
     servers: [{ machine: 'local-selftest', site: null, city: 'Local', country: null }],
     exportDir: mkdtempSync(path.join(tmpdir(), 'vraptor-selftest-export-')),
     // Topología: relevamiento de 127.0.0.1 (solo aquí se admite loopback); sin tabla de vecinos ni DNS reales.
-    topology: { allowLoopback: true, readNeighbors: async () => ({ entries: [], errors: [] }), reverseLookup: async () => [], limits: { spacingMs: 0 } },
+    topology: { allowLoopback: true, readNeighbors: async () => ({ entries: [], errors: [] }), reverseLookup: async () => [], limits: { spacingMs: 0 }, isolationLimits: { spacingMs: 0 } },
     // iperf3 simulado, ejecutado con el propio binario de Electron en modo Node.
     iperf3: {
       path: process.execPath,
@@ -277,6 +277,36 @@ async function rendererProbe() {
   if (noJust.rules?.length) noJust.rules[0].justification = '';
   r.topoPlanNoJust = await window.vraptor.topo.validateProposal({ networkId: topoNetId, document: noJust });
 
+  // Seguridad: hallazgos, verificación de aislamiento contra 127.0.0.1 (ping y un puerto cerrado), estado de un hallazgo.
+  main.querySelector('#topo-tab-seguridad')?.click();
+  r.topoSecReady = await waitFor(() => (main.querySelector('#topo-sec-summary') && !main.querySelector('#topo-panel-seguridad').hidden ? true : null), 5000);
+  main.querySelector('#topo-iso-origin').value = 'Prueba local';
+  main.querySelector('#topo-iso-trust').value = 'untrusted';
+  main.querySelector('#topo-iso-targets').value = '127.0.0.1 9 # bucle local';
+  main.querySelector('#topo-iso-auth-by').value = 'Autoverificación';
+  main.querySelector('#topo-iso-auth-ok').checked = true;
+  main.querySelector('#topo-iso-start')?.click();
+  r.topoIsoRun = await waitFor(() => main.querySelector('#topo-iso-runs details[data-run-id] tbody tr')?.textContent ?? null, 15000);
+  r.topoIsoBreach = await waitFor(() => main.querySelector('#topo-sec-current li[data-rule="isolation-breach"]')?.dataset.fingerprint ?? null, 5000);
+  const breachLi = main.querySelector('#topo-sec-current li[data-rule="isolation-breach"]');
+  if (breachLi) {
+    breachLi.querySelector('select').value = 'accepted';
+    breachLi.querySelector('input[type="text"]').value = 'Prueba de la autoverificación';
+    [...breachLi.querySelectorAll('button')].find((b) => b.textContent === 'Guardar estado')?.click();
+  }
+  r.topoIsoAccepted = await waitFor(() => {
+    const li = main.querySelector(`#topo-sec-current li[data-fingerprint="${r.topoIsoBreach}"]`);
+    return li && li.textContent.includes('Riesgo aceptado') ? true : null;
+  }, 5000);
+  r.topoSecApi = await window.vraptor.topo.getSecurity({ networkId: topoNetId });
+  r.topoSecProp = await window.vraptor.topo.getProposalSecurity({ proposalId: planId, version: null });
+  r.topoSecPropUi = await waitFor(() => (main.querySelector('#topo-sec-prop-list, #topo-sec-prop-empty') ? true : null), 5000);
+  const iso = (o) => window.vraptor.topo.startIsolation({ networkId: topoNetId, origin: { label: 'X', trust: 'untrusted' }, targets: [{ ip: '127.0.0.1', label: null, ports: [9] }], icmp: false, authorization: { by: 'A', note: null, confirmed: true }, ...o });
+  r.topoIsoPublic = await iso({ targets: [{ ip: '8.8.8.8', label: null, ports: [53] }] });
+  r.topoIsoTrust = await iso({ origin: { label: 'X', trust: 'management' } });
+  r.topoIsoNoAuth = await iso({ authorization: { by: 'A', note: null, confirmed: false } });
+  r.topoSecFalsePos = await window.vraptor.topo.setFindingStatus({ findingId: r.topoSecApi.data?.findings[0]?.id ?? 1, status: 'false-positive', note: null });
+
   // Historial: tabla, gráfico, comparación, exportación y eliminación.
   location.hash = '#/historial';
   r.histRows = await waitFor(() => main.dataset.route === 'historial' && main.querySelectorAll('.data-table tbody tr').length, 10000);
@@ -428,6 +458,12 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('Planificador: versión 2 guardada y versión 1 sin cambios', r.topoPlanSaved === '2' && r.topoPlanV2?.data?.version.document.rules.length === (r.topoPlanV1?.data?.version.document.rules.length ?? -1) + 1 && r.topoPlanV1?.data?.version.document.segments.every((x) => !x.ipv4), { saved: r.topoPlanSaved, v1: r.topoPlanV1?.error, v2: r.topoPlanV2?.error });
     check('Planificador: rechaza un punto de partida desconocido y un documento con campos de más', r.topoPlanBadStart?.error?.code === 'E_INVALID_ARG' && r.topoPlanBadDoc?.error?.code === 'E_INVALID_ARG', { start: r.topoPlanBadStart, doc: r.topoPlanBadDoc });
     check('Planificador: una regla sin justificación es un error de validación', r.topoPlanNoJust?.data?.ok === false && r.topoPlanNoJust.data.errors.some((e) => e.code === 'rule-justification'), { errors: r.topoPlanNoJust?.data?.errors, error: r.topoPlanNoJust?.error });
+    check('Seguridad: pestaña con el resumen de hallazgos', r.topoSecReady === true, r.topoSecReady);
+    check('Seguridad: verificación de aislamiento desde la interfaz (127.0.0.1)', /127\.0\.0\.1/.test(r.topoIsoRun ?? '') && /9: /.test(r.topoIsoRun), r.topoIsoRun);
+    check('Seguridad: el ping respondido es un hallazgo confirmado de aislamiento no efectivo', /^isolation-breach:untrusted:prueba local:127\.0\.0\.1$/.test(r.topoIsoBreach ?? '') && r.topoSecApi?.data?.findings.find((f) => f.fingerprint === r.topoIsoBreach)?.certainty === 'confirmed', r.topoIsoBreach);
+    check('Seguridad: el estado asignado se conserva al repetir el análisis', r.topoIsoAccepted === true && r.topoSecApi?.data?.findings.find((f) => f.fingerprint === r.topoIsoBreach)?.status === 'accepted', r.topoIsoAccepted);
+    check('Seguridad: hallazgos de la propuesta', Array.isArray(r.topoSecProp?.data?.findings) && r.topoSecPropUi === true, r.topoSecProp?.error);
+    check('Seguridad: rechaza destinos públicos, confianza fuera de lista, sin autorización y falso positivo sin nota', [r.topoIsoPublic, r.topoIsoTrust, r.topoIsoNoAuth, r.topoSecFalsePos].every((x) => x?.error?.code === 'E_INVALID_ARG'), { pub: r.topoIsoPublic, trust: r.topoIsoTrust, auth: r.topoIsoNoAuth, fp: r.topoSecFalsePos });
     if (exportDir) {
       const files = readdirSync(exportDir);
       const svgFile = files.find((f) => f.endsWith('.svg'));

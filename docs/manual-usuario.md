@@ -90,9 +90,9 @@ Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, g
 
 ## 7. Topología
 
-> En desarrollo (fase 12, versión 1.2.0). Por ahora tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), el **mapa** de la red, el análisis de la **segmentación** y el **planificador** de propuestas. El análisis de seguridad y la simulación llegan en las próximas etapas.
+> En desarrollo (fase 12, versión 1.2.0). Por ahora tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), el **mapa** de la red, el análisis de la **segmentación**, el análisis de **seguridad** con verificación de aislamiento y el **planificador** de propuestas. La simulación y el plan de implementación llegan en las próximas etapas.
 
-La red elegida arriba (cliente o sitio) es común a las cuatro pestañas: **Relevamiento**, **Topología**, **Segmentación** y **Planificador**.
+La red elegida arriba (cliente o sitio) es común a las cinco pestañas: **Relevamiento**, **Topología**, **Segmentación**, **Seguridad** y **Planificador**.
 
 ### Relevamiento
 
@@ -140,6 +140,23 @@ Analiza cómo está dividida la red hoy. **Una subred no es necesariamente una V
 - **VLAN:** la que usted indica queda como *configurada*. V-RAPTOR no la verifica: para eso hace falta leer los switches (versión futura con SNMP).
 - **Detecciones**, cada una con su certeza (*Confirmado*, *Probable*, *Posible*), sus evidencias y sus limitaciones: segmentos que se solapan; una IP vista con más de una MAC; varios gateways o routers en un segmento; equipos críticos junto a equipos de uso general (estaciones de trabajo, IoT, equipos con MAC aleatoria). La criticidad la indica usted en el inventario; si no la indicó, un servidor se toma como *posiblemente* crítico. *Revisar* marca lo que conviene mirar; *Informativo*, lo que puede ser normal.
 - **Información que falta:** segmentos no relevados o relevados en parte, relevamientos incompletos o sin ping, segmentos sin gateway y equipos cuya subred no se conoce. Que no haya detecciones no garantiza que la segmentación sea correcta.
+
+### Seguridad
+
+- **Hallazgos de la red actual:** condiciones de riesgo según lo relevado: equipos críticos junto a equipos de uso general, conflictos de direcciones, equipos críticos sin segmento conocido, servicios expuestos (escritorio remoto, recursos compartidos, SSH, administración web sin cifrar, cámaras, telefonía) y el resultado de las verificaciones de aislamiento. Cada uno tiene:
+  - **Severidad** (crítica, alta, media, baja, informativa): qué tan grave sería.
+  - **Certeza** (confirmado, probable, posible, no verificable): cuánto está probado. Un puerto abierto está confirmado, pero eso **no es una vulnerabilidad confirmada**: V-RAPTOR no identifica el software.
+  - En **Evidencias, impacto y recomendación**: el detalle, las limitaciones y el **estado**. Márquelo como *riesgo aceptado*, *resuelto* o *falso positivo* (con una nota que diga por qué). El estado se conserva cuando el análisis se repite. Con **Mostrar** elige qué estados ver.
+- **Hallazgos de una propuesta:** los de la última versión de la propuesta elegida: invitados con acceso a segmentos internos, administración accesible desde redes no confiables o desde Internet, "Todo el tráfico" entre segmentos, administración sin cifrar, reglas repetidas, segmentos de invitados sin aislamiento, críticos sin registro de accesos o mal asignados, conflictos de direcciones.
+- **Verificación de aislamiento:** la única forma de comprobar, desde un solo equipo, que un segmento está realmente separado.
+  1. Conecte este equipo al segmento que debería estar aislado (por ejemplo, el Wi-Fi de invitados). La pantalla muestra a qué subred está conectado ahora.
+  2. Indique un nombre para ese segmento y su confianza (no confiable, restringido o interno).
+  3. Escriba los destinos internos, uno por línea: `192.168.1.10` (puertos por defecto) o `192.168.1.10 22,443 # servidor`. **Agregar destinos sugeridos** suma los gateways, servidores, equipos de infraestructura y críticos del inventario. Solo se admiten direcciones privadas.
+  4. Complete la autorización e inicie. Se hace un ping y una conexión TCP a cada puerto, sin enviar datos.
+  5. Resultado por puerto: *Abierto* (el destino es alcanzable: el aislamiento no funciona), *Cerrado (respondió)* (respondió el destino o un firewall que rechaza), *Sin respuesta* (bloqueado, o el destino estaba apagado).
+  6. Para confirmar un bloqueo, repita la verificación desde un segmento interno: si desde ahí los destinos responden, el bloqueo de la primera queda **confirmado**.
+
+  En el gateway del propio segmento, DNS y ping son normales y no se cuentan. Las verificaciones quedan guardadas con la subred desde la que se hicieron.
 
 ### Planificador
 

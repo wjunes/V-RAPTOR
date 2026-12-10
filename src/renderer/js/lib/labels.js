@@ -164,3 +164,36 @@ export const TRUST_LEVEL = Object.freeze({
   critical: 'Crítico',
   management: 'Gestión',
 });
+
+/** Severidad de un hallazgo de seguridad (fase 12, §3.6). [texto, tono] */
+export const SEVERITY = Object.freeze({
+  critical: ['Crítica', 'danger'],
+  high: ['Alta', 'danger'],
+  medium: ['Media', 'warn'],
+  low: ['Baja', 'neutral'],
+  info: ['Informativa', 'neutral'],
+});
+
+/** Estado que el usuario asigna a un hallazgo. */
+export const FINDING_STATUS = Object.freeze({
+  open: 'Abierto',
+  accepted: 'Riesgo aceptado',
+  resolved: 'Resuelto',
+  'false-positive': 'Falso positivo',
+});
+
+/** Confianza del segmento desde el que se verifica el aislamiento. */
+export const ISOLATION_TRUST = Object.freeze({
+  untrusted: 'No confiable (invitados)',
+  restricted: 'Restringido (IoT, cámaras)',
+  internal: 'Interno (usuarios)',
+});
+
+/** Resultado de una conexión TCP de la verificación de aislamiento. [texto, tono] */
+export const ISOLATION_OUTCOME = Object.freeze({
+  connected: ['Abierto', 'danger'],
+  refused: ['Cerrado (respondió)', 'warn'],
+  timeout: ['Sin respuesta', 'ok'],
+  unreachable: ['Inalcanzable', 'ok'],
+  error: ['Error', 'neutral'],
+});

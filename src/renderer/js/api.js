@@ -99,6 +99,10 @@ export const api = Object.freeze({
     saveProposalVersion: (proposalId, document, note) => unwrap(bridge.topo.saveProposalVersion({ proposalId, document, note })),
     suggestAddressing: (networkId, document, base) => unwrap(bridge.topo.suggestAddressing({ networkId, document, base })),
     suggestAssignment: (networkId, document) => unwrap(bridge.topo.suggestAssignment({ networkId, document })),
+    getSecurity: (networkId) => unwrap(bridge.topo.getSecurity({ networkId })),
+    getProposalSecurity: (proposalId, version = null) => unwrap(bridge.topo.getProposalSecurity({ proposalId, version })),
+    setFindingStatus: (findingId, status, note) => unwrap(bridge.topo.setFindingStatus({ findingId, status, note })),
+    startIsolation: (input) => unwrap(bridge.topo.startIsolation(input)),
     onEvent: (callback) => bridge.topo.onEvent(callback),
   }),
 });

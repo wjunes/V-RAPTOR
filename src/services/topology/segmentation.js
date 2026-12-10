@@ -30,7 +30,7 @@ export const inBlock = (block, ip) => {
 };
 export const effectiveType = (d) => d.userType ?? d.inferredType ?? 'unknown';
 export const isSelfDevice = (d) => (d.evidence ?? []).some((e) => e.kind === 'self');
-const deviceLabel = (d) => `${d.ip ?? d.mac ?? `equipo ${d.id}`}${d.userName ?? d.hostname ? ` (${d.userName ?? d.hostname})` : ''}`;
+export const deviceLabel = (d) => `${d.ip ?? d.mac ?? `equipo ${d.id}`}${d.userName ?? d.hostname ? ` (${d.userName ?? d.hostname})` : ''}`;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const dateOf = (iso) => (iso ? iso.slice(0, 10) : '¿?');
 

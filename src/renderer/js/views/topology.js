@@ -6,6 +6,7 @@
  * origen y cada clasificación con su certeza y evidencias.
  * Topología (bloque 4): mapa lógico y tabla equivalente (views/topology-map.js).
  * Segmentación (bloque 5): segmentos, VLAN configuradas, detecciones (views/topology-segments.js).
+ * Seguridad (bloque 7): hallazgos y verificación de aislamiento (views/topology-security.js).
  * Planificador (bloque 6): propuestas con versiones, matriz de comunicación (views/topology-planner.js).
  * En el inventario, el usuario puede indicar nombre, tipo, criticidad y notas de cada equipo:
  * quedan en campos propios y los relevamientos siguientes no los pisan.
@@ -19,12 +20,14 @@ import { CERTAINTY, CRITICALITY, DEVICE_TYPE, DISCOVERY_STAGE, TEST_STATUS, labe
 import { createMapPanel } from './topology-map.js';
 import { createSegmentsPanel } from './topology-segments.js';
 import { createPlannerPanel } from './topology-planner.js';
+import { createSecurityPanel } from './topology-security.js';
 import { check, field, selectField, setError } from './topology-forms.js';
 
 const TABS = [
   ['relevamiento', 'Relevamiento'],
   ['topologia', 'Topología'],
   ['segmentacion', 'Segmentación'],
+  ['seguridad', 'Seguridad'],
   ['planificador', 'Planificador'],
 ];
 
@@ -165,11 +168,23 @@ function runSummary(e) {
 export async function render({ signal }) {
   let [state, networks, suggestions] = await Promise.all([api.topo.getState(), api.topo.listNetworks(), api.topo.suggestScopes().catch(() => [])]);
   let networkId = state.running?.networkId ?? networks[0]?.id ?? null;
-  let jobId = state.running?.jobId ?? null;
+  // jobId es el del relevamiento; una verificación de aislamiento en curso se sigue en la pestaña Seguridad.
+  let jobId = state.running?.kind === 'isolation' ? null : (state.running?.jobId ?? null);
+  let isolationBusy = state.running?.kind === 'isolation';
   let preview = null;
   let activeTab = 'relevamiento';
   const mapPanel = createMapPanel({ signal });
   const segmentsPanel = createSegmentsPanel({ signal, onChanged: () => loadInventory() });
+  let paintNetworksLater = () => {};
+  const securityPanel = createSecurityPanel({
+    signal,
+    initialRunning: state.running,
+    // Mientras corre una verificación no se cambia de red.
+    onBusyChange: (busy) => {
+      isolationBusy = busy;
+      paintNetworksLater();
+    },
+  });
   let plannerDirty = false;
   const plannerPanel = createPlannerPanel({
     signal,
@@ -184,6 +199,7 @@ export async function render({ signal }) {
     if (activeTab === 'topologia') mapPanel.load(networkId);
     else if (activeTab === 'segmentacion') segmentsPanel.load(networkId);
     else if (activeTab === 'planificador') plannerPanel.load(networkId);
+    else if (activeTab === 'seguridad') securityPanel.load(networkId);
   };
 
   /* Red registrada */
@@ -286,9 +302,10 @@ export async function render({ signal }) {
     networkSelect.replaceChildren(...(networks.length ? networks.map((n) => el('option', { value: String(n.id), selected: n.id === networkId, text: n.client ? `${n.name} · ${n.client}` : n.name })) : [el('option', { value: '', text: '— Registre una red —' })]));
     const n = networks.find((x) => x.id === networkId);
     networkInfo.textContent = n ? `${n.deviceCount} equipo(s) en el inventario · ${n.lastRunAt ? `último relevamiento: ${formatDateTime(n.lastRunAt)}` : 'sin relevamientos'}${n.location ? ` · ${n.location}` : ''}` : 'Registre la red (cliente o sitio) antes de relevarla: el inventario y los relevamientos quedan asociados a ella.';
-    deleteBtn.disabled = !n || Boolean(jobId) || plannerDirty;
-    networkSelect.disabled = Boolean(jobId) || plannerDirty;
+    deleteBtn.disabled = !n || Boolean(jobId) || plannerDirty || isolationBusy;
+    networkSelect.disabled = Boolean(jobId) || plannerDirty || isolationBusy;
   };
+  paintNetworksLater = paintNetworks;
   const loadInventory = async () => {
     if (!networkId) return inventorySlot.replaceChildren();
     try {
@@ -428,7 +445,7 @@ export async function render({ signal }) {
   };
 
   const unsubscribe = api.topo.onEvent((e) => {
-    if (signal.aborted || (jobId && e.jobId !== jobId)) return;
+    if (signal.aborted || e.kind === 'isolation' || (jobId && e.jobId !== jobId)) return;
     if (e.type === 'progress') {
       const d = e.data;
       stageText.textContent = `${DISCOVERY_STAGE[d.stage] ?? d.stage}${d.total ? ` · ${d.done} de ${d.total}` : ''}${Number.isInteger(d.found) ? ` · ${d.found} equipo(s) encontrados` : ''}`;
@@ -510,7 +527,8 @@ export async function render({ signal }) {
     activeTab = key;
     refreshMap();
   });
-  const [discoveryPanel, mapTabPanel, segTabPanel, planTabPanel] = tabSet.panels;
+  const [discoveryPanel, mapTabPanel, segTabPanel, secTabPanel, planTabPanel] = tabSet.panels;
+  secTabPanel.append(securityPanel.node);
   planTabPanel.append(plannerPanel.node);
   mapTabPanel.append(mapPanel.node);
   segTabPanel.append(segmentsPanel.node);
@@ -529,7 +547,7 @@ export async function render({ signal }) {
   return el(
     'div',
     { class: 'page' },
-    el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Topología y segmentación' }), el('p', { text: 'Relevamiento de redes autorizadas, inventario, mapa lógico y segmentación, con el origen y la certeza de cada dato. No se modifica ningún equipo.' })),
+    el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Topología y segmentación' }), el('p', { text: 'Relevamiento de redes autorizadas, inventario, mapa lógico, segmentación, análisis de seguridad y planificación, con el origen y la certeza de cada dato. No se modifica ningún equipo.' })),
     el('section', { class: 'panel', 'aria-labelledby': 'topo-net-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-net-title', text: 'Red' })), el('div', { class: 'form-actions' }, el('label', { for: 'topo-network', class: 'visually-hidden', text: 'Red registrada' }), networkSelect, newBtn, deleteBtn), networkInfo, newForm, networkMsg),
     tabSet.list,
     ...tabSet.panels,

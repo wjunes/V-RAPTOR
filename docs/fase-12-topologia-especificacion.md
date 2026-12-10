@@ -291,7 +291,7 @@ No se avanza al bloque siguiente sin validar el anterior.
 | 4 | Topología (mapa y tabla). **Hecho** (2026-12-10): ver §9.2 | 1.2.0 |
 | 5 | Segmentación. **Hecho** (2026-12-10): ver §9.3 | 1.2.0 |
 | 6 | Planificador. **Hecho** (2026-12-10): ver §9.4 | 1.2.0 |
-| 7 | Análisis de seguridad y verificación de aislamiento | 1.2.0 |
+| 7 | Análisis de seguridad y verificación de aislamiento. **Hecho** (2026-12-10): ver §9.5 | 1.2.0 |
 | 8 | Simulación | 1.2.0 |
 | 9 | Plan de implementación y exportación | 1.2.0 |
 | 10 | Validación final y aceptación en una red propia | 1.2.0 |
@@ -417,6 +417,42 @@ Decisiones tomadas al implementarlo, dentro de §3.5:
 
 Validación en Windows 11 (2026-12-10): `npm test` (305 pruebas, 3 saltadas por ser de Linux; 10 nuevas del planificador) y autoverificación de Electron (101 verificaciones; las nuevas crean una propuesta desde la plantilla, aplican la sugerencia de direccionamiento, agregan una regla, guardan la versión 2 comprobando que la 1 no cambió, y verifican los rechazos de IPC y el error de una regla sin justificación). Las pantallas se revisaron con un perfil temporal sembrado. **No se usó ninguna red real.**
 
+### 9.5 Bloque 7: lo implementado
+
+| Pieza | Archivo |
+| --- | --- |
+| Reglas de hallazgos de la red actual y de una propuesta, interpretación y ejecución de la verificación de aislamiento, validación de destinos (funciones puras; la ejecución recibe el ping y la conexión TCP inyectados) | `src/services/topology/security.js` |
+| Servicio: `getSecurity`, `getProposalSecurity`, `setFindingStatus`, `startIsolation` (en el `JobManager`, con autorización registrada; se cancela con `topo:cancel`) | `src/main/topology.js` |
+| Repositorio: hallazgos con su estado (`syncFindings`, `setFindingStatus`); las corridas `kind = 'isolation'` quedan separadas de los relevamientos | `src/persistence/topology.js` |
+| Canales `topo:getSecurity`, `topo:getProposalSecurity`, `topo:setFindingStatus`, `topo:startIsolation` | `src/main/ipc/handlers/topology.js` |
+| Pestaña "Seguridad" (entre Segmentación y Planificador, como en §3.1) | `src/renderer/js/views/topology-security.js` |
+
+Sin migración nueva: alcanzan las tablas `findings` y `discovery_runs` (`kind = 'isolation'`) de la v4.
+
+Decisiones tomadas al implementarlo, dentro de §3.6:
+
+- **Certeza y severidad son independientes.** La certeza dice cuánto está probado el hecho; la severidad, qué tan grave sería. Un puerto abierto está *confirmado* (aceptó la conexión), pero no es una vulnerabilidad confirmada: no se identifica el software ni su versión, y así lo dicen sus limitaciones.
+- **Red actual** (de los relevamientos, la segmentación y las verificaciones):
+
+  | Regla | Origen | Severidad |
+  | --- | --- | --- |
+  | Equipos críticos en segmentos de usuarios | Detección "críticos en uso general" de la segmentación | Alta si la criticidad la indicó el usuario; media si es inferida |
+  | Direccionamiento conflictivo | Solapamientos, IP con varias MAC en un relevamiento, varios gateways | Media; baja para varios gateways |
+  | Equipos críticos sin segmento | Críticos en un grupo sin subred conocida | Baja (lo confirmado es la falta de información) |
+  | Servicios expuestos que conviene revisar | Puertos abiertos: RDP, SMB (media; baja en servidores), SSH, HTTP de administración en equipos de infraestructura, RTSP en cámaras, SIP | Media o baja; sube a media si el equipo es crítico. Este equipo no se cuenta |
+  | Aislamiento no efectivo (verificado) | Verificación de aislamiento | Ver abajo |
+
+- **Propuesta** (del documento y de la confianza de cada perfil): invitados con acceso a un segmento (alta); administración accesible desde un segmento no confiable, restringido o desde Internet, incluido el gateway con servicios de administración (crítica desde Internet, alta desde no confiable, media desde restringido); acceso desde Internet hacia adentro (alta; media hacia una DMZ con servicios concretos); "Todo el tráfico" entre segmentos (alta hacia críticos o gestión, media en otro caso); HTTP o SNMP hacia la gestión (baja); reglas repetidas o superpuestas (baja); segmento no confiable sin aislamiento entre clientes (media); gestión o críticos sin registro de accesos (baja); críticos asignados a segmentos de menor confianza (alta en no confiable, media en otro caso); críticos sin asignar (media); conflictos de direccionamiento de la validación (alta; solapamiento con la red actual, media). Lo que dice el documento está *confirmado* como diseño; si se cumple en la red, solo se sabe al implementarla. **En una matriz de solo permisos no puede haber reglas contradictorias**: la regla correspondiente detecta reglas repetidas o superpuestas.
+- **Estado de los hallazgos.** El usuario marca cada uno como abierto, riesgo aceptado, resuelto o falso positivo (este último exige una nota). La huella identifica el hallazgo entre análisis: al repetir el análisis se actualiza el contenido y se conserva el estado. Los que ya no se detectan no se muestran, pero su fila queda: si reaparecen, vuelven con su estado. Los de una propuesta se guardan por versión.
+- **Verificación de aislamiento:**
+  - El usuario indica el segmento al que está conectado este equipo (nombre y confianza: no confiable, restringido o interno) y hasta 32 destinos privados (no de enlace local), cada uno con hasta 16 puertos (por defecto 22, 53, 80, 443, 445, 3389, 8080 y 8443), con un máximo de 256 pruebas. La interfaz sugiere los gateways, servidores, equipos de infraestructura y críticos del inventario.
+  - Por destino: un ping (opcional) y una conexión TCP por puerto, sin enviar datos; concurrencia 4, 50 ms entre arranques, 2 s por conexión. Exige autorización (queda en el registro de actividad, como el relevamiento) y ocupa el `JobManager`: no corre junto con un relevamiento ni con una medición.
+  - Se guardan la subred y el gateway de este equipo en ese momento, los destinos y el resultado de cada prueba. No se modifica el inventario ni cuenta como relevamiento.
+  - Interpretación: puerto abierto o ping respondido = destino alcanzable (*confirmado*; severidad alta desde un segmento no confiable, media desde uno restringido, baja desde uno interno; un nivel menos si solo respondió el ping). Puerto que responde "cerrado" sin otra señal = *posible* (pudo responder un firewall que rechaza). En el gateway del propio segmento, DNS y ping son esperables y no cuentan.
+  - Sin respuesta de ningún destino: hallazgo informativo "aislamiento verificado", *posible* si nada lo controla, *probable* si algunos destinos respondieron desde otro segmento y *confirmado* si todos (así se descarta que estuvieran apagados). Cuenta la última verificación de cada origen.
+
+Validación en Windows 11 (2026-12-10): `npm test` (315 pruebas, 3 saltadas por ser de Linux; 10 nuevas de seguridad) y autoverificación de Electron (107 verificaciones; las nuevas abren la pestaña, hacen una verificación de aislamiento contra 127.0.0.1 desde la interfaz (el ping respondido da un hallazgo confirmado), le asignan un estado que se conserva, analizan la propuesta y comprueban los rechazos de IPC). Las pantallas se revisaron con un perfil temporal sembrado. **No se usó ninguna red real.**
+
 ## 10. Riesgos
 
 1. **Tamaño:** mayor que las fases 1 a 10 juntas. Por eso el corte en dos versiones.
@@ -458,7 +494,7 @@ npm run test:electron
 npm run package:linux && npm run test:package
 ```
 
-La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), muestra el mapa y lo exporta a SVG y PNG, declara un segmento con VLAN en la pestaña Segmentación, marca un equipo como crítico en el inventario y crea y guarda una propuesta en el Planificador. El PNG se genera en una ventana oculta fuera de pantalla (`offscreen`), esperando el primer cuadro antes de capturar (ver §9.3): confirmar que en Linux la imagen sale completa (abrirla, no solo verificar que exista).
+La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), muestra el mapa y lo exporta a SVG y PNG, declara un segmento con VLAN en la pestaña Segmentación, marca un equipo como crítico en el inventario crea y guarda una propuesta en el Planificador y hace una verificación de aislamiento contra 127.0.0.1 en la pestaña Seguridad (con el ping de iputils). El PNG se genera en una ventana oculta fuera de pantalla (`offscreen`), esperando el primer cuadro antes de capturar (ver §9.3): confirmar que en Linux la imagen sale completa (abrirla, no solo verificar que exista).
 
 **4. Relevamiento de punta a punta en la red propia** (manual). Con la app (`npm start` o el `.deb`):
 
@@ -471,7 +507,8 @@ La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), m
    - que las MAC coinciden con `ip neigh`;
    - que cancelar a mitad deja la corrida como "Cancelada" con lo relevado;
    - en la pestaña Segmentación, que la subred aparece como observada con su gateway, y que no hay detecciones sin fundamento (revisar las evidencias de cada una);
-   - el tiempo total para una /24 (anotarlo en `docs/validacion.md`).
+   - el tiempo total para una /24 (anotarlo en `docs/validacion.md`);
+   - en la pestaña Seguridad, una verificación de aislamiento hacia el gateway y otro equipo de la red, revisando que los resultados (abierto, cerrado, sin respuesta) coincidan con lo esperado.
 
 **5. Diferencias esperables con Windows**, a confirmar:
 

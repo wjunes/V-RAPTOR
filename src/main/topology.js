@@ -1,6 +1,7 @@
 /**
  * Servicio de topología del proceso principal (fase 12): relevamiento (bloque 3), mapa
- * (bloque 4), segmentación (bloque 5) y planificador (bloque 6).
+ * (bloque 4), segmentación (bloque 5), planificador (bloque 6) y seguridad (bloque 7: hallazgos
+ * y verificación de aislamiento).
  *
  * - Valida el alcance (scope.js) y exige la autorización antes de generar tráfico.
  *   La autorización queda en el registro de actividad aunque la corrida no termine.
@@ -23,6 +24,7 @@ import { DEFAULT_LIMITS, runDiscovery } from '../services/topology/discovery.js'
 import { DISCOVERY_PORTS } from '../services/topology/classify.js';
 import { buildTopologyModel, layoutTopology, renderTopologySvg } from '../services/topology/map.js';
 import { analyzeSegmentation, containerLabel, deriveSegments, validateSegmentInput } from '../services/topology/segmentation.js';
+import { ISOLATION_LIMITS, SECURITY_RULES, analyzeCurrentSecurity, analyzeProposalSecurity, runIsolation, summarize, validateIsolationTargets } from '../services/topology/security.js';
 import { BUILTIN_PROFILES, ENDPOINTS, PROFILE_DEFAULTS, SERVICES, TRUST_LEVELS, PROPOSAL_DOCUMENT, documentFromCurrent, emptyDocument, priorityTemplate, suggestAddressing, suggestAssignment, validateProposal } from '../services/topology/planner.js';
 
 const JOB_TIMEOUT_MS = 20 * 60 * 1000;
@@ -91,7 +93,7 @@ export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast
   }
 
   async function start({ networkId, scope, methods, authorization, confirmRouted }) {
-    if (running) throw new VRaptorError(ErrorCode.BUSY, { message: 'Ya hay un relevamiento en curso.' });
+    if (running) throw new VRaptorError(ErrorCode.BUSY, { message: running.kind === 'isolation' ? 'Hay una verificación de aislamiento en curso.' : 'Ya hay un relevamiento en curso.' });
     const network = repo.getNetwork(networkId);
     if (!network) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La red indicada no existe.', detail: `network ${networkId}` });
     if (!authorization.confirmed || !authorization.by.trim()) {
@@ -192,7 +194,7 @@ export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast
       { timeoutMs: JOB_TIMEOUT_MS },
     );
     // El servicio queda ocupado hasta que la corrida se guarda, aunque el job ya haya terminado por cancelación.
-    running = { jobId: id, networkId, startedAt, progress: null };
+    running = { jobId: id, kind: 'discovery', networkId, startedAt, progress: null };
     finished.then(() => {
       if (running?.jobId === id) running = null;
     });
@@ -224,6 +226,145 @@ export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast
     await writeFile(file, data);
     repo.logExport(networkId, { what: 'map', format, devices: model.counts.shown });
     return { saved: true, fileName: path.basename(file) };
+  }
+
+  /* ---------- Seguridad (bloque 7) ---------- */
+
+  /** Subredes y gateways IPv4 de las interfaces activas de este equipo (origen de una verificación). */
+  const originOf = (snapshot) => {
+    const up = (snapshot?.adapters ?? []).filter((a) => a.status === 'up' && a.ipv4.length);
+    return {
+      interfaces: up.map((a) => a.name),
+      subnets: up.flatMap((a) => a.ipv4.map((x) => `${x.address}/${x.prefixLength}`)),
+      gateways: up.flatMap((a) => a.gateways?.ipv4 ?? []),
+    };
+  };
+
+  function getSecurity({ networkId }) {
+    requireNetwork(networkId);
+    const devices = repo.listDevices(networkId);
+    const runs = repo.listRuns(networkId);
+    const isolationRuns = repo.listRuns(networkId, { kind: 'isolation', limit: 100 });
+    const segmentation = analyzeSegmentation({ devices, runs, stored: repo.listSegments(networkId), ipMacs: repo.listIpMacs(networkId) });
+    const findings = repo.syncFindings({ networkId, scope: 'current', runId: runs[0]?.id ?? null }, analyzeCurrentSecurity({ devices, segmentation, isolationRuns, runs }));
+    const active = findings.filter((f) => f.status === 'open' || f.status === 'accepted');
+    // Destinos sugeridos para la verificación: gateways, equipos críticos y de infraestructura del inventario.
+    const suggestions = devices
+      .filter((d) => d.ip && !d.ip.includes(':') && !(d.evidence ?? []).some((e) => e.kind === 'self'))
+      .map((d) => ({ d, type: d.userType ?? d.inferredType ?? 'unknown', crit: d.userCriticality === 'critical' }))
+      .filter((x) => x.crit || ['router', 'switch', 'firewall', 'access-point', 'server'].includes(x.type))
+      .map((x) => ({ ip: x.d.ip, label: x.d.userName ?? x.d.hostname ?? null, type: x.type, critical: x.crit }));
+    return {
+      findings,
+      summary: { ...summarize(findings), active: summarize(active).bySeverity },
+      analyzedRuns: runs.length,
+      isolationRuns: isolationRuns.map((r) => ({ id: r.id, startedAt: r.startedAt, status: r.status, durationMs: r.durationMs, authorizedBy: r.authorizedBy, origin: r.details.origin, results: r.details.results ?? [], probes: r.details.probes ?? 0, total: r.details.total ?? 0 })),
+      suggestions,
+      rules: SECURITY_RULES,
+      defaults: { ports: [22, 53, 80, 443, 445, 3389, 8080, 8443], limits: ISOLATION_LIMITS },
+      limitations: [
+        'Los hallazgos de la red actual se basan en lo que se ve desde este equipo: relevamientos, segmentación y verificaciones de aislamiento.',
+        'Un puerto abierto o una subred compartida es una condición de riesgo, no una vulnerabilidad confirmada: no se identifica el software ni su versión.',
+        'El filtrado entre segmentos solo se confirma con la verificación de aislamiento, desde el segmento que debería estar aislado.',
+        runs.length ? null : 'No hay relevamientos de esta red: el análisis está vacío porque no hay datos, no porque no haya riesgos.',
+      ].filter(Boolean),
+    };
+  }
+
+  function getProposalSecurity({ proposalId, version = null }) {
+    const proposal = requireProposal(proposalId);
+    const n = version ?? proposal.lastVersion;
+    const v = repo.getVersion(proposalId, n);
+    if (!v) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: `La versión ${n} no existe.`, detail: `proposal ${proposalId} v${n}` });
+    const ctx = planningContext(proposal.networkId);
+    const validation = validateProposal(v.document, ctx);
+    const findings = repo.syncFindings({ networkId: proposal.networkId, scope: 'proposal', proposalVersionId: v.id }, analyzeProposalSecurity(v.document, { devices: ctx.devices, profiles: ctx.profiles, validation }));
+    return { proposal: { id: proposal.id, name: proposal.name, lastVersion: proposal.lastVersion }, version: n, rules: SECURITY_RULES, findings, summary: summarize(findings), validationOk: validation.ok };
+  }
+
+  function setFindingStatus({ findingId, status, note }) {
+    if (!repo.getFinding(findingId)) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El hallazgo indicado no existe.', detail: `finding ${findingId}` });
+    const clean = note?.trim() || null;
+    if (status === 'false-positive' && !clean) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Indique por qué es un falso positivo.', detail: 'sin nota' });
+    return repo.setFindingStatus(findingId, status, clean);
+  }
+
+  /**
+   * Verificación de aislamiento (§3.6): desde el segmento al que está conectado este equipo, un
+   * ping y una conexión TCP (sin enviar datos) a cada destino interno que indica el usuario.
+   */
+  async function startIsolation({ networkId, origin, targets, icmp, authorization }) {
+    if (running) throw new VRaptorError(ErrorCode.BUSY, { message: running.kind === 'isolation' ? 'Ya hay una verificación en curso.' : 'Hay un relevamiento en curso.' });
+    requireNetwork(networkId);
+    if (!authorization.confirmed || !authorization.by.trim()) {
+      throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Indique quién autorizó la verificación y confirme que tiene autorización.', detail: 'sin autorización' });
+    }
+    if (!origin.label.trim()) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Indique a qué segmento está conectado este equipo.', detail: 'sin origen' });
+    const v = validateIsolationTargets(targets, { allowLoopback });
+    if (!v.ok) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: v.errors[0], detail: v.errors.join(' | ') });
+    const where = originOf(await networkInfo.getSnapshot());
+    const originData = { label: origin.label.trim(), trust: origin.trust, ...where };
+    const methodList = [...(icmp ? ['icmp'] : []), 'tcp'];
+    repo.logRunAuthorized(networkId, { kind: 'isolation', origin: originData, targets: v.targets.map((t) => t.ip), methods: methodList, authorizedBy: authorization.by.trim(), note: authorization.note || null });
+
+    const startedAt = now().toISOString();
+    const t0 = performance.now();
+    const limits = { ...ISOLATION_LIMITS, ...testOverrides?.isolationLimits };
+    let release;
+    const finished = new Promise((r) => (release = r));
+    const { id } = jobs.start(
+      'topology-isolation',
+      async ({ id: jobId, signal }) => {
+        const emit = (event) => broadcast('topo:event', { jobId, kind: 'isolation', networkId, ...event });
+        let result = null;
+        let error = null;
+        let status = 'completed';
+        try {
+          result = await runIsolation({ targets: v.targets, icmp }, { tcpProbe, pingOnce, signal, limits, progress: (data) => {
+            if (running) running.progress = data;
+            emit({ type: 'progress', data });
+          } });
+          if (signal.aborted) {
+            error = serializeError(signal.reason);
+            status = error.code === ErrorCode.TIMEOUT ? 'timeout' : 'cancelled';
+          } else if (result.results.some((t) => t.ping?.error)) status = 'partial';
+        } catch (err) {
+          error = serializeError(err);
+          status = error.code === ErrorCode.CANCELLED ? 'cancelled' : error.code === ErrorCode.TIMEOUT ? 'timeout' : 'failed';
+        }
+        let saved = null;
+        try {
+          saved = repo.saveRun({
+            networkId,
+            kind: 'isolation',
+            startedAt,
+            durationMs: performance.now() - t0,
+            status,
+            errorCode: error?.code ?? null,
+            errorMessage: error?.message ?? null,
+            scope: v.targets,
+            addressCount: v.targets.length,
+            methods: methodList,
+            authorizedBy: authorization.by.trim(),
+            authorizationNote: authorization.note || null,
+            interfaceName: where.interfaces[0] ?? null,
+            details: { platform, origin: originData, limits, results: result?.results ?? [], probes: result?.probes ?? 0, total: result?.total ?? 0 },
+          });
+        } catch (err) {
+          error ??= serializeError(new VRaptorError(ErrorCode.DB_UNAVAILABLE, { detail: err?.message }));
+        }
+        emit({ type: 'finished', status, error, runId: saved?.runId ?? null });
+        release();
+        if (error && !result) throw new VRaptorError(error.code, { message: error.message, detail: error.detail });
+        return saved;
+      },
+      { timeoutMs: 10 * 60 * 1000 },
+    );
+    running = { jobId: id, kind: 'isolation', networkId, startedAt, progress: null };
+    finished.then(() => {
+      if (running?.jobId === id) running = null;
+    });
+    return { jobId: id, probes: v.targets.reduce((n, t) => n + t.ports.length + (icmp ? 1 : 0), 0), origin: originData };
   }
 
   /* ---------- Segmentación (bloque 5) ---------- */
@@ -384,6 +525,10 @@ export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast
       const r = suggestAssignment(document, { devices: ctx.devices, profiles: ctx.profiles });
       return { ...r, validation: validateProposal(r.document, ctx) };
     },
+    getSecurity,
+    getProposalSecurity,
+    setFindingStatus,
+    startIsolation,
     getSegmentation,
     saveSegment,
     deleteSegment: ({ networkId, cidr }) => {

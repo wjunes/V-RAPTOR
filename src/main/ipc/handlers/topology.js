@@ -20,10 +20,16 @@
  *  topo:getProposal { proposalId, version } · topo:updateProposal { proposalId, name?, description?, archived? }
  *  topo:validateProposal { networkId, document } · topo:saveProposalVersion { proposalId, document, note }
  *  topo:suggestAddressing { networkId, document, base } · topo:suggestAssignment { networkId, document }
- * Eventos: 'topo:event' (ver preload).
+ *  Seguridad (bloque 7):
+ *  topo:getSecurity { networkId } → hallazgos de la red actual, verificaciones y destinos sugeridos
+ *  topo:getProposalSecurity { proposalId, version } → hallazgos de una versión de propuesta
+ *  topo:setFindingStatus { findingId, status, note } → estado que asigna el usuario
+ *  topo:startIsolation { networkId, origin, targets, icmp, authorization } → { jobId } (se cancela con topo:cancel)
+ * Eventos: 'topo:event' (ver preload); los de la verificación llevan kind = 'isolation'.
  */
 import { arrayOf, boolean, integer, none, nullable, object, oneOf, optional, string } from '../../../core/validation.js';
-import { CRITICALITY, DEVICE_TYPES } from '../../../core/topology-model.js';
+import { CRITICALITY, DEVICE_TYPES, FINDING_STATUS } from '../../../core/topology-model.js';
+import { ISOLATION_LIMITS } from '../../../services/topology/security.js';
 import { PROFILE_DEFAULTS, PROPOSAL_DOCUMENT } from '../../../services/topology/planner.js';
 import { MAX_ENTRIES } from '../../../services/topology/scope.js';
 
@@ -46,6 +52,7 @@ const mapFilter = object({
 // Subred en notación CIDR (la validación completa está en segmentation.validateSegmentInput).
 const cidr = string({ minLength: 3, maxLength: 50, pattern: /^[0-9A-Fa-f.:]+\/\d{1,3}$/ });
 const ipText = string({ minLength: 2, maxLength: 45, pattern: /^[0-9A-Fa-f.:]+$/ });
+const authorization = object({ by: string({ minLength: 1, maxLength: 120, pattern: /\S/ }), note: nullable(string({ maxLength: 500 })), confirmed: boolean() });
 
 export const SCHEMAS = Object.freeze({
   previewScope: object({ scope }),
@@ -53,7 +60,7 @@ export const SCHEMAS = Object.freeze({
     networkId: id,
     scope,
     methods: object({ icmp: boolean(), tcp: boolean(), dns: boolean() }),
-    authorization: object({ by: string({ minLength: 1, maxLength: 120, pattern: /\S/ }), note: nullable(string({ maxLength: 500 })), confirmed: boolean() }),
+    authorization,
     confirmRouted: boolean(),
   }),
   createNetwork: object({ name, client: shortText, location: shortText, notes }),
@@ -73,6 +80,15 @@ export const SCHEMAS = Object.freeze({
   saveProposalVersion: object({ proposalId: id, document: PROPOSAL_DOCUMENT, note: nullable(string({ maxLength: 500 })) }),
   suggestAddressing: object({ networkId: id, document: PROPOSAL_DOCUMENT, base: cidr }),
   suggestAssignment: object({ networkId: id, document: PROPOSAL_DOCUMENT }),
+  getProposalSecurity: object({ proposalId: id, version: nullable(integer({ min: 1 })) }),
+  setFindingStatus: object({ findingId: id, status: oneOf(FINDING_STATUS), note: nullable(string({ maxLength: 500 })) }),
+  startIsolation: object({
+    networkId: id,
+    origin: object({ label: string({ minLength: 1, maxLength: 80, pattern: /\S/ }), trust: oneOf(['untrusted', 'restricted', 'internal']) }),
+    targets: arrayOf(object({ ip: ipText, label: nullable(string({ maxLength: 80 })), ports: arrayOf(integer({ min: 1, max: 65535 }), { minLength: 1, maxLength: ISOLATION_LIMITS.maxPortsPerTarget }) }), { minLength: 1, maxLength: ISOLATION_LIMITS.maxTargets }),
+    icmp: boolean(),
+    authorization,
+  }),
   updateDevice: object({
     id,
     userName: optional(nullable(string({ maxLength: 80 }))),
@@ -110,5 +126,9 @@ export function registerTopologyHandlers(router, service) {
   router.register('topo:validateProposal', { validate: SCHEMAS.validateProposal, handler: (input) => service.validateProposal(input) });
   router.register('topo:saveProposalVersion', { validate: SCHEMAS.saveProposalVersion, handler: (input) => service.saveProposalVersion(input) });
   router.register('topo:suggestAddressing', { validate: SCHEMAS.suggestAddressing, handler: (input) => service.suggestAddressing(input) });
+  router.register('topo:getSecurity', { validate: SCHEMAS.byNetwork, handler: (input) => service.getSecurity(input) });
+  router.register('topo:getProposalSecurity', { validate: SCHEMAS.getProposalSecurity, handler: (input) => service.getProposalSecurity(input) });
+  router.register('topo:setFindingStatus', { validate: SCHEMAS.setFindingStatus, handler: (input) => service.setFindingStatus(input) });
+  router.register('topo:startIsolation', { validate: SCHEMAS.startIsolation, handler: (input) => service.startIsolation(input) });
   router.register('topo:suggestAssignment', { validate: SCHEMAS.suggestAssignment, handler: (input) => service.suggestAssignment(input) });
 }

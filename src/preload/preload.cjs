@@ -96,6 +96,10 @@ const api = Object.freeze({
     saveProposalVersion: invoke('topo:saveProposalVersion'),
     suggestAddressing: invoke('topo:suggestAddressing'),
     suggestAssignment: invoke('topo:suggestAssignment'),
+    getSecurity: invoke('topo:getSecurity'),
+    getProposalSecurity: invoke('topo:getProposalSecurity'),
+    setFindingStatus: invoke('topo:setFindingStatus'),
+    startIsolation: invoke('topo:startIsolation'),
     onEvent: subscribe('topo:event'),
   }),
 });
