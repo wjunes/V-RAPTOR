@@ -1,7 +1,7 @@
 /**
  * Servicio de topología del proceso principal (fase 12): relevamiento (bloque 3), mapa
- * (bloque 4), segmentación (bloque 5), planificador (bloque 6) y seguridad (bloque 7: hallazgos
- * y verificación de aislamiento).
+ * (bloque 4), segmentación (bloque 5), planificador (bloque 6), seguridad (bloque 7: hallazgos
+ * y verificación de aislamiento) y simulación (bloque 8: comparación y aceptación de una propuesta).
  *
  * - Valida el alcance (scope.js) y exige la autorización antes de generar tráfico.
  *   La autorización queda en el registro de actividad aunque la corrida no termine.
@@ -25,6 +25,7 @@ import { DISCOVERY_PORTS } from '../services/topology/classify.js';
 import { buildTopologyModel, layoutTopology, renderTopologySvg } from '../services/topology/map.js';
 import { analyzeSegmentation, containerLabel, deriveSegments, validateSegmentInput } from '../services/topology/segmentation.js';
 import { ISOLATION_LIMITS, SECURITY_RULES, analyzeCurrentSecurity, analyzeProposalSecurity, runIsolation, summarize, validateIsolationTargets } from '../services/topology/security.js';
+import { simulateProposal } from '../services/topology/simulation.js';
 import { BUILTIN_PROFILES, ENDPOINTS, PROFILE_DEFAULTS, SERVICES, TRUST_LEVELS, PROPOSAL_DOCUMENT, documentFromCurrent, emptyDocument, priorityTemplate, suggestAddressing, suggestAssignment, validateProposal } from '../services/topology/planner.js';
 
 const JOB_TIMEOUT_MS = 20 * 60 * 1000;
@@ -481,6 +482,57 @@ export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast
     return { version, validation };
   }
 
+  /* ---------- Simulación (bloque 8) ---------- */
+
+  /**
+   * Simula una versión guardada o, si se pasa `document`, la copia de trabajo sin guardar.
+   * No escribe nada: ni en los datos observados ni en la propuesta.
+   */
+  function simulate({ proposalId, version = null, document = null }) {
+    const proposal = requireProposal(proposalId);
+    let doc;
+    let n = null;
+    if (document) doc = PROPOSAL_DOCUMENT(document);
+    else {
+      n = version ?? proposal.lastVersion;
+      const v = repo.getVersion(proposalId, n);
+      if (!v) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: `La versión ${n} no existe.`, detail: `proposal ${proposalId} v${n}` });
+      doc = v.document;
+    }
+    const ctx = planningContext(proposal.networkId);
+    const validation = validateProposal(doc, ctx);
+    const segmentation = analyzeSegmentation({ devices: ctx.devices, runs: ctx.runs, stored: ctx.stored, ipMacs: repo.listIpMacs(proposal.networkId) });
+    const result = simulateProposal(doc, { devices: ctx.devices, segmentation, profiles: ctx.profiles, validation, basedOnRun: ctx.runs[0] ?? null });
+    return { proposalId, version: n, unsaved: Boolean(document), acceptedVersion: proposal.acceptedVersion, ...result };
+  }
+
+  /**
+   * Acepta una versión guardada: exige que la simulación no tenga errores y que el usuario
+   * reconozca los avisos. Solo marca la versión en la propuesta y lo anota en el registro de
+   * actividad; no toca la red ni los datos observados.
+   */
+  function acceptProposal({ proposalId, version, acknowledgeWarnings }) {
+    const proposal = requireProposal(proposalId);
+    if (proposal.archivedAt) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La propuesta está archivada: desarchívela para aceptarla.', detail: 'archivada' });
+    const sim = simulate({ proposalId, version });
+    if (!sim.summary.canAccept) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: `La versión ${version} tiene ${sim.summary.blockers} error(es): corríjalos antes de aceptarla.`, detail: 'errores en la simulación' });
+    if (sim.summary.warnings && !acknowledgeWarnings) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: `La simulación tiene ${sim.summary.warnings} aviso(s): revíselos y confirme que los conoce.`, detail: 'avisos sin reconocer' });
+    const p = repo.acceptVersion(proposalId, version, {
+      warnings: sim.summary.warnings,
+      basedOnRunId: sim.basis.runId,
+      devicesMoving: sim.devices.moves.length,
+      readdress: sim.devices.moves.filter((m) => m.readdress).length,
+      unassigned: sim.devices.unassigned.length,
+    });
+    return { proposal: p, simulation: sim };
+  }
+
+  function withdrawAcceptance({ proposalId }) {
+    const proposal = requireProposal(proposalId);
+    if (!proposal.acceptedVersion) return { proposal };
+    return { proposal: repo.acceptVersion(proposalId, null, { withdrawn: proposal.acceptedVersion }) };
+  }
+
   return {
     listProfiles,
     updateProfile: ({ key, name, description, defaults }) => {
@@ -525,6 +577,9 @@ export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast
       const r = suggestAssignment(document, { devices: ctx.devices, profiles: ctx.profiles });
       return { ...r, validation: validateProposal(r.document, ctx) };
     },
+    simulate,
+    acceptProposal,
+    withdrawAcceptance,
     getSecurity,
     getProposalSecurity,
     setFindingStatus,

@@ -30,7 +30,7 @@ export const LINK_STYLE = Object.freeze({
   proposed: { label: 'Propuesto', width: 2, dash: '10 4 2 4' },
 });
 
-const TYPE_LABEL = {
+export const TYPE_LABEL = {
   router: 'Router',
   switch: 'Switch',
   firewall: 'Firewall',

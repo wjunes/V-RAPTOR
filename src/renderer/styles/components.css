@@ -472,6 +472,7 @@ select.input { padding-right: 28px; }
 /* Segmentación (bloque 5) */
 .finding-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .finding { padding: 10px 14px; border: 1px solid var(--border); border-left-width: 4px; border-radius: var(--radius-sm); }
+.finding[data-level='blocker'] { border-left-color: var(--danger); }
 .finding[data-level='warning'] { border-left-color: var(--warn); }
 .finding[data-level='info'] { border-left-color: var(--border-strong); }
 .finding-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

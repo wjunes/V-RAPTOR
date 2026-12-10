@@ -6,6 +6,7 @@
  * nueva e inmutable. La matriz es de denegación por defecto: solo se permite lo que una regla
  * permite, y cada regla lleva una justificación escrita. Las sugerencias (direccionamiento y
  * asignación de equipos) se muestran primero y se aplican solo si el usuario las confirma.
+ * Debajo de la matriz, la simulación y la aceptación (bloque 8, topology-simulation.js).
  * Nada de esto modifica la red.
  */
 import { api } from '../api.js';
@@ -15,12 +16,15 @@ import { toneBadge } from '../components/metric-card.js';
 import { formatDateTime } from '../lib/format.js';
 import { CERTAINTY, CRITICALITY, DEVICE_TYPE, TRUST_LEVEL, labelOf, toneOf } from '../lib/labels.js';
 import { check, field, selectField, setError } from './topology-forms.js';
+import { createSimulationPanel } from './topology-simulation.js';
 
 const CIDR_RE = /^[0-9A-Fa-f.:]+\/\d{1,3}$/;
 const IP_RE = /^[0-9A-Fa-f.:]+$/;
 const nextKey = (prefix, used) => {
   for (let i = 1; ; i++) if (!used.includes(`${prefix}-${i}`)) return `${prefix}-${i}`;
 };
+
+const proposalOptionText = (p) => `${p.name}${p.acceptedVersion ? ` (aceptada: v${p.acceptedVersion})` : ''}${p.archivedAt ? ' (archivada)' : ''}`;
 
 function messageList(items, tone) {
   return el('ul', { class: 'scope-list' }, items.map((m) => el('li', {}, toneBadge(tone === 'danger' ? 'Error' : tone === 'warn' ? 'Aviso' : 'Info', tone), ' ', m.message)));
@@ -102,7 +106,21 @@ export function createPlannerPanel({ signal, onDirtyChange = () => {} }) {
     el('div', { class: 'form-actions' }, saveBtn, discardBtn),
     saveMsg,
   );
-  const editor = el('div', { class: 'stack', hidden: true }, validationSlot, segmentsSlot, devicesSlot, matrixSlot, saveSection);
+  const sim = createSimulationPanel({
+    signal,
+    getState: () => ({ proposal: data.proposal, version: data.version.version, document: doc, dirty, readOnly: readOnly() }),
+    onAccepted: async () => {
+      const fresh = await api.topo.getProposal(data.proposal.id, data.version.version);
+      if (signal.aborted) return;
+      data.proposal = fresh.proposal;
+      data.versions = fresh.versions;
+      const opt = [...proposalSelect.options].find((o) => o.value === String(fresh.proposal.id));
+      if (opt) opt.textContent = proposalOptionText(fresh.proposal);
+      paintVersionInfo();
+      sim.refresh();
+    },
+  });
+  const editor = el('div', { class: 'stack', hidden: true }, validationSlot, segmentsSlot, devicesSlot, matrixSlot, sim.node, saveSection);
   const profilesSection = el('details', { class: 'panel', id: 'topo-plan-profiles' }, el('summary', { text: 'Perfiles de segmento' }));
 
   const node = el('div', { class: 'stack' }, header, editor, profilesSection);
@@ -490,6 +508,7 @@ export function createPlannerPanel({ signal, onDirtyChange = () => {} }) {
     discardBtn.disabled = false;
     proposalSelect.disabled = versionSelect.disabled = newBtn.disabled = archiveBtn.disabled = true;
     dirtyHint.hidden = false;
+    sim.markStale();
   });
 
   /* ---------- Guardar ---------- */
@@ -525,17 +544,24 @@ export function createPlannerPanel({ signal, onDirtyChange = () => {} }) {
     notesField.control.value = doc.notes ?? '';
     versionSelect.replaceChildren(...data.versions.map((v) => el('option', { value: String(v.version), selected: v.version === data.version.version, text: `v${v.version} · ${formatDateTime(v.createdAt)} · ${v.ok ? 'sin errores' : `${v.errorCount} error(es)`}` })));
     const p = data.proposal;
-    versionInfo.textContent = `Versión ${data.version.version} de ${p.lastVersion}${data.version.note ? ` · ${data.version.note}` : ''}${p.archivedAt ? ' · Archivada: solo lectura' : ''}${data.version.version !== p.lastVersion ? ' · Al guardar, se crea una versión nueva a partir de esta.' : ''} · La aceptación de una propuesta llega con la simulación.`;
+    paintVersionInfo();
     archiveBtn.textContent = p.archivedAt ? 'Desarchivar' : 'Archivar';
     editor.hidden = false;
     paintAll();
     paintValidation();
+    sim.reset();
+  }
+
+  function paintVersionInfo() {
+    const p = data.proposal;
+    const n = data.version.version;
+    versionInfo.textContent = `Versión ${n} de ${p.lastVersion}${data.version.note ? ` · ${data.version.note}` : ''}${p.archivedAt ? ' · Archivada: solo lectura' : ''}${n !== p.lastVersion ? ' · Al guardar, se crea una versión nueva a partir de esta.' : ''}${p.acceptedVersion ? ` · Versión aceptada: ${p.acceptedVersion}${p.acceptedVersion === n ? ' (esta)' : ''}` : ''}`;
   }
 
   async function reloadList(selectId = null) {
     proposals = await api.topo.listProposals(networkId);
     if (signal.aborted) return;
-    proposalSelect.replaceChildren(...(proposals.length ? proposals.map((p) => el('option', { value: String(p.id), text: `${p.name}${p.archivedAt ? ' (archivada)' : ''}` })) : [el('option', { value: '', text: '— Sin propuestas —' })]));
+    proposalSelect.replaceChildren(...(proposals.length ? proposals.map((p) => el('option', { value: String(p.id), text: proposalOptionText(p) })) : [el('option', { value: '', text: '— Sin propuestas —' })]));
     const id = selectId ?? proposals[0]?.id ?? null;
     if (id) {
       proposalSelect.value = String(id);

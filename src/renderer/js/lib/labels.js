@@ -189,6 +189,25 @@ export const ISOLATION_TRUST = Object.freeze({
   internal: 'Interno (usuarios)',
 });
 
+/** Áreas de las verificaciones y del impacto de una simulación (fase 12, §3.7). Igual que SIMULATION_AREAS en services/topology/simulation.js. */
+export const SIMULATION_AREA = Object.freeze({
+  vlan: 'Conflictos de VLAN',
+  overlap: 'Solapamientos',
+  gateway: 'Gateways',
+  'no-exit': 'Segmentos sin salida',
+  rules: 'Reglas',
+  'critical-unassigned': 'Equipos críticos sin asignar',
+  dependencies: 'Dependencias de servicios',
+  addressing: 'Direccionamiento',
+  other: 'Otros errores del plan',
+  dhcp: 'DHCP',
+  'dns-ad': 'DNS y Active Directory',
+  voip: 'VoIP',
+  cctv: 'Cámaras y NVR',
+  control: 'Sistemas de control',
+  'remote-admin': 'Administración remota',
+});
+
 /** Resultado de una conexión TCP de la verificación de aislamiento. [texto, tono] */
 export const ISOLATION_OUTCOME = Object.freeze({
   connected: ['Abierto', 'danger'],

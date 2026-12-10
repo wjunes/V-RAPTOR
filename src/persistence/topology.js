@@ -432,6 +432,21 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
       });
     },
 
+    /**
+     * Versión aceptada de una propuesta (null la retira). Se anota en el registro de actividad
+     * ('proposal-accepted'; al retirarla, con `withdrawn` en el detalle).
+     */
+    acceptVersion(proposalId, version, detail = {}) {
+      const p = this.getProposal(proposalId);
+      if (!p) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La propuesta indicada no existe.', detail: `proposal ${proposalId}` });
+      if (version !== null && !this.getVersion(proposalId, version)) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: `La versión ${version} no existe.`, detail: `proposal ${proposalId} v${version}` });
+      tx(() => {
+        db.prepare('UPDATE proposals SET accepted_version = ?, updated_at = ? WHERE id = ?').run(version, ts(), proposalId);
+        logActivity('proposal-accepted', p.networkId, { proposalId, version, ...detail });
+      });
+      return this.getProposal(proposalId);
+    },
+
     listVersions(proposalId) {
       return db.prepare('SELECT * FROM proposal_versions WHERE proposal_id = ? ORDER BY version DESC').all(proposalId).map((r) => toVersion(r, { withDocument: false }));
     },

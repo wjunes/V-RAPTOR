@@ -90,7 +90,7 @@ Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, g
 
 ## 7. Topología
 
-> En desarrollo (fase 12, versión 1.2.0). Por ahora tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), el **mapa** de la red, el análisis de la **segmentación**, el análisis de **seguridad** con verificación de aislamiento y el **planificador** de propuestas. La simulación y el plan de implementación llegan en las próximas etapas.
+> En desarrollo (fase 12, versión 1.2.0). Por ahora tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), el **mapa** de la red, el análisis de la **segmentación**, el análisis de **seguridad** con verificación de aislamiento y el **planificador** de propuestas con su **simulación**. El plan de implementación llega en la próxima etapa.
 
 La red elegida arriba (cliente o sitio) es común a las cinco pestañas: **Relevamiento**, **Topología**, **Segmentación**, **Seguridad** y **Planificador**.
 
@@ -172,6 +172,14 @@ Sirve para diseñar cómo debería quedar la red. **Una propuesta no modifica na
 5. **Validación:** a cada cambio se revisa el plan completo. Los *errores* (subredes que se solapan, gateway fuera de la subred, VLAN repetidas, rangos chicos, reglas sin justificación…) impiden aceptar la propuesta; los *avisos* (sin VLAN, VLAN 1, rango justo, un equipo crítico sin asignar…) conviene entenderlos.
 6. **Guardar como versión N:** cada vez se crea una versión nueva; las anteriores no cambian y se pueden abrir desde **Versión**. Puede guardar con errores para no perder el trabajo. Mientras haya cambios sin guardar no se puede cambiar de propuesta, de versión ni de red; **Descartar cambios** vuelve a la versión abierta.
 7. **Archivar** deja la propuesta en solo lectura (se puede desarchivar).
+8. **Simulación y aceptación** (debajo de la matriz): **Simular** compara la red actual (último relevamiento y segmentación) con la versión abierta, o con los cambios sin guardar si los hay. Solo calcula: no cambia la red ni lo relevado. Muestra:
+   - **Segmentos:** cuáles son nuevos, cuáles conservan una subred actual (con los cambios de gateway o VLAN) y cuáles la cambian; qué subredes actuales dejan de usarse.
+   - **Equipos:** cuántos quedan en su subred, cuáles cambian de segmento o de dirección y cuáles quedan sin asignar.
+   - **Reglas:** un resumen de las propuestas. Las reglas que aplica hoy la red no se ven desde un solo equipo.
+   - **Verificaciones antes de aceptar:** los *errores* del plan (impiden aceptar) y avisos como una VLAN que hoy usa otra subred, un gateway propuesto que hoy tiene otro equipo, segmentos sin ninguna regla de salida, equipos que podrían ser críticos sin asignar o **dependencias de servicios** (por ejemplo, una impresora o un servidor DNS que deja de estar al alcance de los equipos que hoy comparten su segmento).
+   - **Impacto:** DHCP (ámbitos nuevos o relay), DNS y Active Directory, VoIP (VLAN de voz, LLDP-MED), cámaras y grabador, sistemas de control, administración remota (incluido si este equipo perdería el acceso al router) y equipos que cambian de dirección.
+
+   Cada punto indica su certeza: lo que depende de quién usa cada servicio o de qué equipos usan DHCP es *posible*, no confirmado. Para **aceptar** una versión, tiene que estar guardada, sin errores, recién simulada y con la casilla *Revisé los avisos* marcada. Aceptar solo marca la versión (aparece en la lista de propuestas) y queda en el registro de actividad; **Retirar la aceptación** la desmarca.
 
 **Perfiles de segmento** (al pie): los 10 perfiles (Administración, Servidores críticos, Invitados, Usuarios, Gestión de infraestructura, IoT, CCTV, VoIP, Laboratorio, DMZ) con sus valores por defecto. Puede editarlos o restablecer los de fábrica; los cambios no alteran las propuestas existentes.
 

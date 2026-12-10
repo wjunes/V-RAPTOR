@@ -292,7 +292,7 @@ No se avanza al bloque siguiente sin validar el anterior.
 | 5 | Segmentación. **Hecho** (2026-12-10): ver §9.3 | 1.2.0 |
 | 6 | Planificador. **Hecho** (2026-12-10): ver §9.4 | 1.2.0 |
 | 7 | Análisis de seguridad y verificación de aislamiento. **Hecho** (2026-12-10): ver §9.5 | 1.2.0 |
-| 8 | Simulación | 1.2.0 |
+| 8 | Simulación. **Hecho** (2026-12-10): ver §9.6 | 1.2.0 |
 | 9 | Plan de implementación y exportación | 1.2.0 |
 | 10 | Validación final y aceptación en una red propia | 1.2.0 |
 | 11 | SNMP | 1.3.0 |
@@ -453,6 +453,35 @@ Decisiones tomadas al implementarlo, dentro de §3.6:
 
 Validación en Windows 11 (2026-12-10): `npm test` (315 pruebas, 3 saltadas por ser de Linux; 10 nuevas de seguridad) y autoverificación de Electron (107 verificaciones; las nuevas abren la pestaña, hacen una verificación de aislamiento contra 127.0.0.1 desde la interfaz (el ping respondido da un hallazgo confirmado), le asignan un estado que se conserva, analizan la propuesta y comprueban los rechazos de IPC). Las pantallas se revisaron con un perfil temporal sembrado. **No se usó ninguna red real.**
 
+### 9.6 Bloque 8: lo implementado
+
+| Pieza | Archivo |
+| --- | --- |
+| Diferencias entre la red actual y una propuesta, verificaciones previas a la aceptación e impacto (funciones puras; no guardan nada) | `src/services/topology/simulation.js` |
+| Servicio: `simulate` (versión guardada o copia sin guardar), `acceptProposal`, `withdrawAcceptance` | `src/main/topology.js` |
+| Repositorio: `acceptVersion` (marca `proposals.accepted_version` y anota `proposal-accepted` en el registro de actividad, en una transacción) | `src/persistence/topology.js` |
+| Canales `topo:simulate`, `topo:acceptProposal`, `topo:withdrawAcceptance` | `src/main/ipc/handlers/topology.js` |
+| Sección "Simulación y aceptación" del Planificador, debajo de la matriz (como en §3.1) | `src/renderer/js/views/topology-simulation.js` |
+
+Sin migración nueva: alcanzan `proposals.accepted_version` y la acción `proposal-accepted` de la v4.
+
+Decisiones tomadas al implementarlo, dentro de §3.7:
+
+- **Qué es "la red actual":** la segmentación del bloque 5 (segmentos observados y declarados, con su VLAN configurada y su gateway) y el inventario, con los puertos abiertos del último relevamiento de cada equipo. **Las reglas actuales no se conocen** (no se ven desde un solo equipo): la comparación de reglas es un resumen de las propuestas, y así lo dice la pantalla.
+- **Diferencias:** cada segmento propuesto es *nuevo*, *se conserva* (misma subred que uno actual; se señalan los cambios de gateway y de VLAN) o *cambia la subred* (se solapa con una actual sin ser igual); las subredes actuales que ningún segmento usa *dejan de usarse*, y las que se solapan *se reemplazan*. Cada equipo queda en su subred, cambia de segmento (con o sin cambio de dirección; si el segmento todavía no tiene subred, "no se sabe") o queda sin asignar.
+- **Verificaciones previas.** Todos los errores de la validación del plan completo (bloque 6) **bloquean** la aceptación; sus avisos se muestran agrupados por área. Además, como avisos:
+  - *VLAN*: una VLAN propuesta que hoy está indicada en otra subred (*probable*: la VLAN actual es la que indicó el usuario).
+  - *Gateways*: un gateway propuesto que hoy usa un equipo que no es de infraestructura ni gateway.
+  - *Segmentos sin salida*: sin ninguna regla de salida, o sin salida a Internet cuando su perfil la sugiere.
+  - *Reglas contradictorias*: en una matriz de solo permisos no las hay (§9.5); se muestran las repetidas o superpuestas de la validación.
+  - *Críticos sin asignar*: los indicados por el usuario (validación) y los servidores, cuya criticidad es inferida (*posible*).
+  - *Dependencias de servicios*: un equipo con un puerto de DNS, SMB, impresión, RTSP o SIP abierto (o web, si es servidor) y los equipos que hoy comparten su segmento; si en la propuesta quedan en otro segmento sin una regla que permita ese servicio, o en el mismo con aislamiento entre clientes, es un aviso *posible* (no se sabe quién usa cada servicio).
+- **Impacto** (§3.7), cada punto con su certeza y sus evidencias: DHCP (segmentos nuevos con equipos: ámbito o relay; segmentos sin regla de DHCP hacia el gateway), DNS y Active Directory (segmentos sin ninguna vía de DNS; equipos con DNS abierto que podrían ser servidores DNS o, con SMB, controladores de dominio, *posible*), VoIP (teléfonos o perfil VoIP: VLAN de voz, LLDP-MED, QoS), cámaras y NVR (cámaras que cambian de dirección; segmentos de cámaras sin RTSP desde otro segmento), sistemas de control (equipos IoT o críticos de tipo desconocido que cambian de subred), administración remota (este equipo sin acceso de administración al gateway; equipos de infraestructura a los que no llega ningún segmento de administración; equipos con SSH o RDP que cambian de dirección) y cambio de direccionamiento (cuántos equipos y cuáles son de tipos que suelen tener dirección fija).
+- **Aceptación:** solo de una versión **guardada**, de una propuesta no archivada. El proceso principal vuelve a simularla con el inventario del momento y exige cero errores y, si hay avisos, la confirmación explícita del usuario. Marca `accepted_version` y anota `proposal-accepted` con un resumen; retirar la aceptación la deja vacía y anota la misma acción con `withdrawn`. Una propuesta tiene a lo sumo una versión aceptada; aceptar otra la reemplaza. El plan de implementación (bloque 9) partirá de la versión aceptada.
+- **No escribe en los datos observados**: la simulación no guarda nada (ni siquiera su resultado: se recalcula). Una prueba compara el inventario, las corridas, los segmentos y las observaciones antes y después de simular, aceptar y retirar.
+
+Validación en Windows 11 (2026-12-10): `npm test` (323 pruebas, 3 saltadas por ser de Linux; 8 nuevas de simulación) y autoverificación de Electron (110 verificaciones; las nuevas simulan la versión 2 desde el Planificador, la aceptan desde la interfaz comprobando que el inventario y las corridas no cambian, y verifican que IPC rechace aceptar una versión con errores y los argumentos fuera de esquema). Las pantallas se revisaron con un perfil temporal sembrado. **No se usó ninguna red real.**
+
 ## 10. Riesgos
 
 1. **Tamaño:** mayor que las fases 1 a 10 juntas. Por eso el corte en dos versiones.
@@ -494,7 +523,7 @@ npm run test:electron
 npm run package:linux && npm run test:package
 ```
 
-La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), muestra el mapa y lo exporta a SVG y PNG, declara un segmento con VLAN en la pestaña Segmentación, marca un equipo como crítico en el inventario crea y guarda una propuesta en el Planificador y hace una verificación de aislamiento contra 127.0.0.1 en la pestaña Seguridad (con el ping de iputils). El PNG se genera en una ventana oculta fuera de pantalla (`offscreen`), esperando el primer cuadro antes de capturar (ver §9.3): confirmar que en Linux la imagen sale completa (abrirla, no solo verificar que exista).
+La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), muestra el mapa y lo exporta a SVG y PNG, declara un segmento con VLAN en la pestaña Segmentación, marca un equipo como crítico en el inventario crea y guarda una propuesta en el Planificador hace una verificación de aislamiento contra 127.0.0.1 en la pestaña Seguridad (con el ping de iputils) y simula y acepta la propuesta en el Planificador. El PNG se genera en una ventana oculta fuera de pantalla (`offscreen`), esperando el primer cuadro antes de capturar (ver §9.3): confirmar que en Linux la imagen sale completa (abrirla, no solo verificar que exista).
 
 **4. Relevamiento de punta a punta en la red propia** (manual). Con la app (`npm start` o el `.deb`):
 
@@ -508,7 +537,8 @@ La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), m
    - que cancelar a mitad deja la corrida como "Cancelada" con lo relevado;
    - en la pestaña Segmentación, que la subred aparece como observada con su gateway, y que no hay detecciones sin fundamento (revisar las evidencias de cada una);
    - el tiempo total para una /24 (anotarlo en `docs/validacion.md`);
-   - en la pestaña Seguridad, una verificación de aislamiento hacia el gateway y otro equipo de la red, revisando que los resultados (abierto, cerrado, sin respuesta) coincidan con lo esperado.
+   - en la pestaña Seguridad, una verificación de aislamiento hacia el gateway y otro equipo de la red, revisando que los resultados (abierto, cerrado, sin respuesta) coincidan con lo esperado;
+   - en el Planificador, una propuesta desde la plantilla con direccionamiento y equipos asignados: simularla y revisar que los equipos que cambian de dirección, este equipo y las dependencias detectadas correspondan a la red.
 
 **5. Diferencias esperables con Windows**, a confirmar:
 

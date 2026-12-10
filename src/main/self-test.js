@@ -307,6 +307,27 @@ async function rendererProbe() {
   r.topoIsoNoAuth = await iso({ authorization: { by: 'A', note: null, confirmed: false } });
   r.topoSecFalsePos = await window.vraptor.topo.setFindingStatus({ findingId: r.topoSecApi.data?.findings[0]?.id ?? 1, status: 'false-positive', note: null });
 
+  // Simulación y aceptación (bloque 8): simula la versión 2 desde el Planificador y la acepta; lo observado no cambia.
+  main.querySelector('#topo-tab-planificador')?.click();
+  await waitFor(() => (!main.querySelector('#topo-panel-planificador').hidden && main.querySelector('#topo-sim-run') ? true : null), 5000);
+  const observedNow = async () => JSON.stringify([(await window.vraptor.topo.listDevices({ networkId: topoNetId })).data, (await window.vraptor.topo.listRuns({ networkId: topoNetId })).data]);
+  const observedBefore = await observedNow();
+  main.querySelector('#topo-sim-run')?.click();
+  r.topoSimResult = await waitFor(() => (main.querySelector('#topo-sim-summary') ? { title: main.querySelector('#topo-sim-summary h3')?.textContent, segs: main.querySelectorAll('#topo-sim-segments tbody tr').length, checks: Boolean(main.querySelector('#topo-sim-checks, #topo-sim-checks-empty')), impacts: Boolean(main.querySelector('#topo-sim-impacts, #topo-sim-impacts-empty')), devices: main.querySelector('#topo-sim-devices-summary')?.textContent } : null), 5000);
+  const simAck = main.querySelector('#topo-sim-ack');
+  if (simAck && !simAck.disabled) {
+    simAck.checked = true;
+    simAck.dispatchEvent(new Event('change'));
+  }
+  r.topoSimAcceptEnabled = main.querySelector('#topo-sim-accept')?.disabled === false;
+  main.querySelector('#topo-sim-accept')?.click();
+  r.topoSimAccepted = await waitFor(() => (main.querySelector('#topo-sim-accepted')?.textContent === 'Versión aceptada: 2.' ? true : null), 5000);
+  r.topoSimList = (await window.vraptor.topo.listProposals({ networkId: topoNetId })).data?.find((p) => p.id === planId)?.acceptedVersion ?? null;
+  r.topoSimObservedSame = (await observedNow()) === observedBefore;
+  r.topoSimBadAccept = await window.vraptor.topo.acceptProposal({ proposalId: planId, version: 1, acknowledgeWarnings: true });
+  r.topoSimBadSchema = await window.vraptor.topo.simulate({ proposalId: planId, version: 0, document: null });
+  r.topoSimBadAck = await window.vraptor.topo.acceptProposal({ proposalId: planId, version: 2, acknowledgeWarnings: 'sí' });
+
   // Historial: tabla, gráfico, comparación, exportación y eliminación.
   location.hash = '#/historial';
   r.histRows = await waitFor(() => main.dataset.route === 'historial' && main.querySelectorAll('.data-table tbody tr').length, 10000);
@@ -464,6 +485,9 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('Seguridad: el estado asignado se conserva al repetir el análisis', r.topoIsoAccepted === true && r.topoSecApi?.data?.findings.find((f) => f.fingerprint === r.topoIsoBreach)?.status === 'accepted', r.topoIsoAccepted);
     check('Seguridad: hallazgos de la propuesta', Array.isArray(r.topoSecProp?.data?.findings) && r.topoSecPropUi === true, r.topoSecProp?.error);
     check('Seguridad: rechaza destinos públicos, confianza fuera de lista, sin autorización y falso positivo sin nota', [r.topoIsoPublic, r.topoIsoTrust, r.topoIsoNoAuth, r.topoSecFalsePos].every((x) => x?.error?.code === 'E_INVALID_ARG'), { pub: r.topoIsoPublic, trust: r.topoIsoTrust, auth: r.topoIsoNoAuth, fp: r.topoSecFalsePos });
+    check('Simulación: resultado en el Planificador (segmentos, equipos, verificaciones e impacto)', r.topoSimResult?.title === 'Resultado (versión 2)' && r.topoSimResult.segs > 0 && r.topoSimResult.checks && r.topoSimResult.impacts && Boolean(r.topoSimResult.devices), r.topoSimResult);
+    check('Simulación: versión 2 aceptada desde la interfaz sin cambiar lo observado', r.topoSimAcceptEnabled === true && r.topoSimAccepted === true && r.topoSimList === 2 && r.topoSimObservedSame === true, { enabled: r.topoSimAcceptEnabled, accepted: r.topoSimAccepted, list: r.topoSimList, same: r.topoSimObservedSame });
+    check('Simulación: rechaza aceptar una versión con errores y argumentos fuera de esquema', [r.topoSimBadAccept, r.topoSimBadSchema, r.topoSimBadAck].every((x) => x?.error?.code === 'E_INVALID_ARG'), { accept: r.topoSimBadAccept, schema: r.topoSimBadSchema, ack: r.topoSimBadAck });
     if (exportDir) {
       const files = readdirSync(exportDir);
       const svgFile = files.find((f) => f.endsWith('.svg'));

@@ -23,6 +23,9 @@
  *  Seguridad (bloque 7):
  *  topo:getSecurity { networkId } → hallazgos de la red actual, verificaciones y destinos sugeridos
  *  topo:getProposalSecurity { proposalId, version } → hallazgos de una versión de propuesta
+ *  Simulación (bloque 8). No escribe en los datos observados; aceptar solo marca la versión:
+ *  topo:simulate { proposalId, version, document } (document: copia sin guardar, o null)
+ *  topo:acceptProposal { proposalId, version, acknowledgeWarnings } · topo:withdrawAcceptance { proposalId }
  *  topo:setFindingStatus { findingId, status, note } → estado que asigna el usuario
  *  topo:startIsolation { networkId, origin, targets, icmp, authorization } → { jobId } (se cancela con topo:cancel)
  * Eventos: 'topo:event' (ver preload); los de la verificación llevan kind = 'isolation'.
@@ -81,6 +84,9 @@ export const SCHEMAS = Object.freeze({
   suggestAddressing: object({ networkId: id, document: PROPOSAL_DOCUMENT, base: cidr }),
   suggestAssignment: object({ networkId: id, document: PROPOSAL_DOCUMENT }),
   getProposalSecurity: object({ proposalId: id, version: nullable(integer({ min: 1 })) }),
+  simulate: object({ proposalId: id, version: nullable(integer({ min: 1 })), document: nullable(PROPOSAL_DOCUMENT) }),
+  acceptProposal: object({ proposalId: id, version: integer({ min: 1 }), acknowledgeWarnings: boolean() }),
+  withdrawAcceptance: object({ proposalId: id }),
   setFindingStatus: object({ findingId: id, status: oneOf(FINDING_STATUS), note: nullable(string({ maxLength: 500 })) }),
   startIsolation: object({
     networkId: id,
@@ -128,6 +134,9 @@ export function registerTopologyHandlers(router, service) {
   router.register('topo:suggestAddressing', { validate: SCHEMAS.suggestAddressing, handler: (input) => service.suggestAddressing(input) });
   router.register('topo:getSecurity', { validate: SCHEMAS.byNetwork, handler: (input) => service.getSecurity(input) });
   router.register('topo:getProposalSecurity', { validate: SCHEMAS.getProposalSecurity, handler: (input) => service.getProposalSecurity(input) });
+  router.register('topo:simulate', { validate: SCHEMAS.simulate, handler: (input) => service.simulate(input) });
+  router.register('topo:acceptProposal', { validate: SCHEMAS.acceptProposal, handler: (input) => service.acceptProposal(input) });
+  router.register('topo:withdrawAcceptance', { validate: SCHEMAS.withdrawAcceptance, handler: (input) => service.withdrawAcceptance(input) });
   router.register('topo:setFindingStatus', { validate: SCHEMAS.setFindingStatus, handler: (input) => service.setFindingStatus(input) });
   router.register('topo:startIsolation', { validate: SCHEMAS.startIsolation, handler: (input) => service.startIsolation(input) });
   router.register('topo:suggestAssignment', { validate: SCHEMAS.suggestAssignment, handler: (input) => service.suggestAssignment(input) });
