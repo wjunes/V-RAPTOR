@@ -1,9 +1,10 @@
 /**
- * Mapa de topología (fase 12, bloque 4). Funciones puras: modelo, disposición y SVG.
+ * Mapa de topología (fase 12, bloques 4 y 5). Funciones puras: modelo, disposición y SVG.
  *
  * Modelo (§3.3): capas Internet → gateways → segmentos → equipos.
- * - Segmentos: las subredes IPv4 de las interfaces de este equipo registradas en cada
- *   relevamiento. Una subred NO se trata como VLAN.
+ * - Segmentos (segmentation.js, los mismos que en la pestaña Segmentación): las subredes IPv4 de
+ *   las interfaces de este equipo registradas en cada relevamiento, más las que declaró el
+ *   usuario, con su nombre y VLAN configurada. Una subred NO se trata como VLAN.
  * - Equipos fuera de esas subredes (alcanzados a través del router): se agrupan por la entrada
  *   del alcance con la que se relevaron; su subred real no se conoce y así se indica.
  * - Enlaces, cada uno con su fundamento:
@@ -12,12 +13,14 @@
  *     gateway–grupo      inferido (se llegó a través del router; puede haber más routers)
  *     segmento–equipo    lógico confirmado (la IP está dentro de la subred)
  *     grupo–equipo       desconocido (no se conoce la subred ni el camino)
+ *     gateway–declarado  inferido si se relevó a través del router; si no, desconocido
+ *     declarado–equipo   inferido (la IP está en una subred que indicó el usuario)
  *   Sin enlaces físicos: requieren SNMP (1.3.0).
  *
  * El SVG usa atributos de presentación (no estilos en línea) para respetar la CSP de la
  * interfaz; la hoja de estilos de la app los reemplaza en el tema oscuro. Todo el texto va escapado.
  */
-import { cidrOf, parseCidr, parseIp, relation } from '../../core/cidr.js';
+import { containerLabel, deriveSegments, effectiveType, isSelfDevice } from './segmentation.js';
 
 export const LINK_STYLE = Object.freeze({
   physical: { label: 'Físico confirmado', width: 3, dash: null },
@@ -42,66 +45,25 @@ const TYPE_LABEL = {
 };
 const CERTAINTY_LABEL = { confirmed: 'confirmado', probable: 'probable', possible: 'posible', unverifiable: 'no verificable' };
 
-const ipValue = (ip) => parseIp(ip ?? '');
-const inBlock = (block, ip) => {
-  const p = ipValue(ip);
-  return Boolean(p && p.family === block.family && p.value >= block.first && p.value <= block.last);
-};
-const effectiveType = (d) => d.userType ?? d.inferredType ?? 'unknown';
-const isSelfDevice = (d) => (d.evidence ?? []).some((e) => e.kind === 'self');
-
 /**
- * @param {{ devices: object[], runs: object[] }} input  repo.listDevices y repo.listRuns (más reciente primero)
- * @param {{ types?: string[]|null, segments?: string[]|null }} [filter]  null = todos; [] = ninguno
+ * @param {{ devices: object[], runs: object[], segments?: object[] }} input
+ *   repo.listDevices, repo.listRuns (más reciente primero) y repo.listSegments (datos del usuario)
+ * @param {{ types?: string[]|null, segments?: string[]|null, vlans?: number[]|null }} [filter]
+ *   null = todos; [] = ninguno. En vlans, 0 = sin VLAN indicada.
  */
-export function buildTopologyModel({ devices, runs }, filter = {}) {
-  // 1. Segmentos observados: subredes de las interfaces de este equipo en cada corrida.
-  const segments = new Map();
-  for (const run of runs ?? []) {
-    for (const s of run.details?.subnets ?? []) {
-      for (const cidr of s.ipv4 ?? []) {
-        const [addr, prefix] = cidr.split('/');
-        const block = cidrOf(addr, Number(prefix));
-        if (!block || block.prefix >= 31) continue;
-        const id = `s:${block.text}`;
-        const seg = segments.get(id) ?? { id, kind: 'segment', cidr: block.text, block, interfaces: new Set(), gateways: new Set(), scanned: false, deviceIds: [] };
-        seg.interfaces.add(s.interfaceName);
-        if ((run.scope ?? []).some((e) => { const sp = scopeSpan(e.text); return sp && relation(block, sp) !== 'disjoint'; })) seg.scanned = true;
-        for (const gw of s.gateways ?? []) if (inBlock(block, gw)) seg.gateways.add(gw);
-        segments.set(id, seg);
-      }
-    }
-  }
-  // Grupos por entrada del alcance (equipos alcanzados a través del router).
-  const scopeEntries = [];
-  for (const run of runs ?? []) {
-    for (const e of run.scope ?? []) {
-      if (e.connected) continue;
-      const span = scopeSpan(e.text);
-      if (span && !scopeEntries.some((x) => x.text === e.text)) scopeEntries.push({ text: e.text, span });
-    }
-  }
-
-  // 2. Asignación de cada equipo a su segmento (el más específico) o grupo.
-  const groups = new Map();
-  const gatewayIps = new Set([...segments.values()].flatMap((s) => [...s.gateways]));
+export function buildTopologyModel({ devices, runs, segments: stored = [] }, filter = {}) {
+  // 1. Segmentos (observados y declarados), grupos y pertenencia: los mismos que en la pestaña Segmentación.
+  const derived = deriveSegments({ devices: devices ?? [], runs: runs ?? [], stored });
+  const segments = derived.segments;
+  const groups = derived.groups;
+  const gatewayIps = derived.gatewayIps;
   const deviceNodes = [];
   for (const d of devices ?? []) {
-    const candidates = [...segments.values()].filter((s) => inBlock(s.block, d.ip)).sort((a, b) => b.block.prefix - a.block.prefix);
-    let groupId;
-    if (candidates.length) groupId = candidates[0].id;
-    else {
-      const entry = scopeEntries.find((e) => inBlock(e.span, d.ip));
-      groupId = entry ? `g:${entry.text}` : 'g:unknown';
-      if (!groups.has(groupId)) {
-        groups.set(groupId, entry ? { id: groupId, kind: 'scope-group', cidr: entry.text, deviceIds: [] } : { id: groupId, kind: 'unknown-group', cidr: null, deviceIds: [] });
-      }
-    }
     deviceNodes.push({
       id: `d:${d.id}`,
       kind: gatewayIps.has(d.ip) ? 'gateway' : 'device',
       deviceId: d.id,
-      groupId,
+      groupId: derived.assignment.get(d.id),
       ip: d.ip,
       mac: d.mac,
       macRandom: d.macRandom,
@@ -111,6 +73,7 @@ export function buildTopologyModel({ devices, runs }, filter = {}) {
       typeCertainty: d.userType ? null : d.inferredTypeCertainty ?? 'unverifiable',
       os: d.inferredOs ?? null,
       osCertainty: d.inferredOsCertainty ?? null,
+      criticality: d.userCriticality ?? null,
       openPorts: d.openPorts ?? [],
       isSelf: isSelfDevice(d),
       lastSeenAt: d.lastSeenAt,
@@ -121,23 +84,28 @@ export function buildTopologyModel({ devices, runs }, filter = {}) {
   for (const ip of gatewayIps) {
     if (deviceNodes.some((n) => n.ip === ip)) continue;
     const seg = [...segments.values()].find((s) => s.gateways.has(ip));
-    deviceNodes.push({ id: `r:${ip}`, kind: 'gateway', deviceId: null, groupId: seg.id, ip, mac: null, macRandom: false, name: null, type: 'router', typeOrigin: 'route', typeCertainty: 'confirmed', os: null, osCertainty: null, openPorts: [], isSelf: false, lastSeenAt: null });
+    deviceNodes.push({ id: `r:${ip}`, kind: 'gateway', deviceId: null, groupId: seg.id, ip, mac: null, macRandom: false, name: null, type: 'router', typeOrigin: 'route', typeCertainty: 'confirmed', os: null, osCertainty: null, criticality: null, openPorts: [], isSelf: false, lastSeenAt: null });
   }
 
-  // 3. Filtros: por tipo (los gateways se muestran siempre: sostienen la estructura) y por segmento.
+  // 2. Filtros: por tipo (los gateways se muestran siempre: sostienen la estructura), por segmento y por VLAN.
   // null = sin filtro; una lista vacía = ninguno.
   const typeFilter = Array.isArray(filter.types) ? new Set(filter.types) : null;
   const segFilter = Array.isArray(filter.segments) ? new Set(filter.segments) : null;
-  const allContainers = [...segments.values()].filter((s) => s.scanned || deviceNodes.some((n) => n.groupId === s.id)).concat([...groups.values()]);
-  const containers = allContainers.filter((c) => !segFilter || segFilter.has(c.id));
+  const vlanFilter = Array.isArray(filter.vlans) ? new Set(filter.vlans) : null;
+  const vlanOf = (c) => c.vlanId ?? 0;
+  const allContainers = [...segments.values()]
+    .map((s) => ({ ...s, kind: 'segment', scanned: s.scannedBy.length > 0 }))
+    .filter((s) => s.scanned || s.declared || deviceNodes.some((n) => n.groupId === s.id))
+    .concat([...groups.values()].map((g) => ({ ...g, vlanId: null })));
+  const containers = allContainers.filter((c) => (!segFilter || segFilter.has(c.id)) && (!vlanFilter || vlanFilter.has(vlanOf(c))));
   const shownContainerIds = new Set(containers.map((c) => c.id));
   const nodes = deviceNodes.filter((n) => shownContainerIds.has(n.groupId) && (n.kind === 'gateway' || !typeFilter || typeFilter.has(n.type)));
   for (const c of containers) c.deviceIds = nodes.filter((n) => n.groupId === c.id && n.kind === 'device').map((n) => n.id);
-  // Un segmento sin equipos se muestra solo si se relevó (entró en algún alcance): así "0 equipos" significa
-  // "relevado sin resultados" y no "subred de otra interfaz que nunca se relevó".
-  const visibleContainers = containers.filter((c) => c.deviceIds.length > 0 || (c.kind === 'segment' && c.scanned));
+  // Un segmento sin equipos se muestra solo si se relevó (entró en algún alcance) o lo declaró el usuario:
+  // así "0 equipos" no significa "subred de otra interfaz que nunca se relevó".
+  const visibleContainers = containers.filter((c) => c.deviceIds.length > 0 || (c.kind === 'segment' && (c.scanned || c.declared)));
 
-  // 4. Enlaces.
+  // 3. Enlaces.
   const links = [];
   const gatewayNodes = nodes.filter((n) => n.kind === 'gateway');
   const hasInternet = gatewayNodes.length > 0;
@@ -147,7 +115,7 @@ export function buildTopologyModel({ devices, runs }, filter = {}) {
     links.push({ from: 'internet', to: g.id, kind: 'inferred', basis: `Ruta predeterminada de ${ifaces || 'este equipo'}. El relevamiento no verifica la salida a Internet.` });
   }
   for (const c of visibleContainers) {
-    if (c.kind === 'segment') {
+    if (c.kind === 'segment' && c.observed) {
       for (const ip of c.gateways) {
         const g = gatewayNodes.find((n) => n.ip === ip);
         if (g) links.push({ from: g.id, to: c.id, kind: 'logical', basis: `Gateway predeterminado de ${[...c.interfaces].join(', ')} en ${c.cidr} (tabla de rutas de este equipo).` });
@@ -155,6 +123,15 @@ export function buildTopologyModel({ devices, runs }, filter = {}) {
       for (const id of c.deviceIds) {
         const n = nodes.find((x) => x.id === id);
         links.push({ from: c.id, to: id, kind: 'logical', basis: n.isSelf ? `Dirección de este equipo en ${c.cidr}.` : `La IP ${n.ip} está dentro de ${c.cidr}.` });
+      }
+    } else if (c.kind === 'segment') {
+      // Declarado por el usuario y no observado desde este equipo.
+      for (const g of gatewayNodes) {
+        links.push(c.scanned ? { from: g.id, to: c.id, kind: 'inferred', basis: `Se llegó a ${c.cidr} a través del router; puede haber más routers en el camino.` } : { from: g.id, to: c.id, kind: 'unknown', basis: `${c.cidr} es una subred declarada por el usuario; no se relevó y no se conoce el camino.` });
+      }
+      for (const id of c.deviceIds) {
+        const n = nodes.find((x) => x.id === id);
+        links.push({ from: c.id, to: id, kind: 'inferred', basis: `La IP ${n.ip} está dentro de ${c.cidr}, subred declarada por el usuario (no observada desde este equipo).` });
       }
     } else {
       if (c.kind === 'scope-group') {
@@ -164,19 +141,25 @@ export function buildTopologyModel({ devices, runs }, filter = {}) {
     }
   }
 
+  const vlanText = (c) => (c.vlanId ? `VLAN ${c.vlanId} (configurada por el usuario, no verificada).` : 'No se sabe si es una VLAN.');
   const containerOut = visibleContainers.map((c) => ({
     id: c.id,
     kind: c.kind,
     cidr: c.cidr,
-    label: c.kind === 'segment' ? c.cidr : c.kind === 'scope-group' ? `${c.cidr} (a través del router)` : 'Sin subred conocida',
+    name: c.name ?? null,
+    vlanId: c.vlanId ?? null,
+    origin: c.kind === 'segment' ? (c.observed ? 'observed' : 'user') : null,
+    label: containerLabel(c),
     note:
       c.kind === 'segment'
-        ? `Subred de ${[...c.interfaces].join(', ')}. No se sabe si es una VLAN.`
+        ? c.observed
+          ? `Subred de ${[...c.interfaces].join(', ')}. ${vlanText(c)}`
+          : `Subred declarada por el usuario; no se observó desde este equipo. ${vlanText(c)}`
         : c.kind === 'scope-group'
           ? 'Entrada del alcance relevada a través del router: la subred real no se conoce.'
           : 'Equipos sin subred ni entrada de alcance conocidas (por ejemplo, IPv6).',
     interfaces: c.kind === 'segment' ? [...c.interfaces] : [],
-    gateways: c.kind === 'segment' ? [...c.gateways] : [],
+    gateways: c.kind === 'segment' ? (c.observed ? [...c.gateways] : c.userGateway ? [c.userGateway] : []) : [],
     deviceIds: c.deviceIds,
   }));
 
@@ -186,24 +169,14 @@ export function buildTopologyModel({ devices, runs }, filter = {}) {
     nodes,
     links,
     allTypes: [...new Set(deviceNodes.filter((n) => n.kind === 'device').map((n) => n.type))].sort(),
-    allSegments: allContainers.map((c) => ({ id: c.id, label: c.kind === 'segment' ? c.cidr : c.kind === 'scope-group' ? `${c.cidr} (a través del router)` : 'Sin subred conocida' })),
+    allSegments: allContainers.map((c) => ({ id: c.id, label: containerLabel(c) })),
+    allVlans: [...new Set(allContainers.map(vlanOf))].sort((a, b) => a - b),
     counts: { devices: deviceNodes.filter((n) => n.deviceId !== null).length, shown: nodes.filter((n) => n.deviceId !== null).length },
     notes: [
       'No hay enlaces físicos: requieren leer los switches por SNMP (versión 1.3.0).',
-      'Las subredes son las de las interfaces de este equipo en cada relevamiento; una subred no equivale a una VLAN.',
+      'Las subredes son las de las interfaces de este equipo en cada relevamiento, más las que declaró el usuario; una subred no equivale a una VLAN.',
     ],
   };
-}
-
-function scopeSpan(text) {
-  if (text.includes('-')) {
-    const [a, b] = text.split('-');
-    const pa = ipValue(a);
-    const pb = ipValue(b);
-    return pa && pb && pa.family === pb.family ? { family: pa.family, first: pa.value, last: pb.value } : null;
-  }
-  const c = parseCidr(text);
-  return c ? { family: c.family, first: c.first, last: c.last } : null;
 }
 
 /* ---------- Disposición ---------- */
@@ -213,6 +186,8 @@ export const LAYOUT = Object.freeze({ margin: 24, nodeW: 168, nodeH: 58, gap: 14
 /** Posiciones de cada elemento. Determinista: el mismo modelo da el mismo mapa. */
 export function layoutTopology(model, L = LAYOUT) {
   const pos = new Map();
+  // Encabezado de tres líneas si algún segmento tiene nombre o VLAN (el mismo para todos, para alinear las filas).
+  const header = model.containers.some((c) => headerLines(c).length > 2) ? L.header + 14 : L.header;
   let x = L.margin;
   let maxBottom = L.segmentY;
   for (const c of model.containers) {
@@ -220,10 +195,10 @@ export function layoutTopology(model, L = LAYOUT) {
     const cols = Math.max(1, Math.min(L.maxCols, n));
     const rows = Math.max(1, Math.ceil(n / cols));
     const w = cols * L.nodeW + (cols - 1) * L.gap + 2 * L.pad;
-    const h = L.header + rows * L.nodeH + (rows - 1) * L.gap + L.pad;
+    const h = header + rows * L.nodeH + (rows - 1) * L.gap + L.pad;
     pos.set(c.id, { x, y: L.segmentY, w, h });
     c.deviceIds.forEach((id, i) => {
-      pos.set(id, { x: x + L.pad + (i % cols) * (L.nodeW + L.gap), y: L.segmentY + L.header + Math.floor(i / cols) * (L.nodeH + L.gap), w: L.nodeW, h: L.nodeH });
+      pos.set(id, { x: x + L.pad + (i % cols) * (L.nodeW + L.gap), y: L.segmentY + header + Math.floor(i / cols) * (L.nodeH + L.gap), w: L.nodeW, h: L.nodeH });
     });
     x += w + L.groupGap;
     maxBottom = Math.max(maxBottom, L.segmentY + h);
@@ -252,6 +227,16 @@ export function layoutTopology(model, L = LAYOUT) {
   }
   const height = maxBottom + L.margin + L.legendH;
   return { width: Math.ceil(width), height: Math.ceil(height), positions: pos };
+}
+
+/** Líneas del encabezado de un segmento o grupo: [título, ...subtítulos]. */
+function headerLines(c) {
+  const count = `${c.deviceIds.length} equipo(s)`;
+  if (c.kind === 'unknown-group') return [c.label, count];
+  if (c.kind === 'scope-group') return [c.cidr, `Vía router · ${count}`];
+  const second = [c.name ? c.cidr : null, c.vlanId ? `VLAN ${c.vlanId}` : null].filter(Boolean).join(' · ');
+  const last = `${c.origin === 'user' ? 'Declarada' : c.interfaces.join(', ')} · ${count}`;
+  return second ? [c.name ?? c.cidr, second, last] : [c.cidr, last];
 }
 
 /* ---------- SVG ---------- */
@@ -294,14 +279,13 @@ export function renderTopologySvg(model, layout, { title, generatedAt = null }) 
   // Segmentos y grupos.
   for (const c of model.containers) {
     const p = P.get(c.id);
-    const dash = c.kind === 'segment' ? '' : ` stroke-dasharray="${LINK_STYLE.unknown.dash}"`;
+    const dash = c.kind === 'segment' && c.origin === 'observed' ? '' : ` stroke-dasharray="${LINK_STYLE.unknown.dash}"`;
     out.push(`<g class="tm-container tm-${c.kind}" data-node-id="${esc(c.id)}" tabindex="0" aria-label="${esc(`${c.label}. ${c.note} ${c.deviceIds.length} equipo(s).`)}">`);
-    out.push(`<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="10" fill="none" stroke="${c.kind === 'segment' ? COLORS.border : COLORS.unknown}" stroke-width="1.5"${dash}/>`);
+    out.push(`<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="10" fill="none" stroke="${c.kind === 'segment' && c.origin === 'observed' ? COLORS.border : COLORS.unknown}" stroke-width="1.5"${dash}/>`);
     // Recorte según el ancho del recuadro (~7,5 px por carácter a 13 px; ~6,2 px a 11 px).
-    const title = c.kind === 'unknown-group' ? c.label : c.cidr;
+    const [title, ...subs] = headerLines(c);
     out.push(`<text class="tm-title" x="${p.x + 14}" y="${p.y + 20}" font-size="13" font-weight="600" fill="${COLORS.text}">${esc(cut(title, Math.floor((p.w - 28) / 7.5)))}</text>`);
-    const sub = c.kind === 'segment' ? `${c.interfaces.join(', ')} · ${c.deviceIds.length} equipo(s)` : c.kind === 'scope-group' ? `Vía router · ${c.deviceIds.length} equipo(s)` : `${c.deviceIds.length} equipo(s)`;
-    out.push(`<text class="tm-sub" x="${p.x + 14}" y="${p.y + 36}" font-size="11" fill="${COLORS.muted}">${esc(cut(sub, Math.floor((p.w - 28) / 6.2)))}</text>`);
+    subs.forEach((sub, i) => out.push(`<text class="tm-sub" x="${p.x + 14}" y="${p.y + 36 + i * 14}" font-size="11" fill="${COLORS.muted}">${esc(cut(sub, Math.floor((p.w - 28) / 6.2)))}</text>`));
     out.push('</g>');
   }
 

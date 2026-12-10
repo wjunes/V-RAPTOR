@@ -186,7 +186,7 @@ async function rendererProbe() {
   r.topoResult = await waitFor(() => {
     const badge = main.querySelector('#topo-result-title')?.parentElement?.querySelector('.badge');
     const rows = main.querySelectorAll('#topo-inventory tbody tr');
-    return badge && rows.length ? { status: badge.textContent, rows: rows.length, ip: rows[0].querySelector('td')?.textContent } : null;
+    return badge && rows.length ? { status: badge.textContent, rows: rows.length, ip: rows[0].querySelector('td .mono')?.textContent } : null;
   }, 30000);
   const topoNets = await window.vraptor.topo.listNetworks();
   const topoNetId = topoNets.data?.[0]?.id ?? 1;
@@ -210,7 +210,72 @@ async function rendererProbe() {
   r.topoExportSvg = await window.vraptor.topo.exportMap({ networkId: topoNetId, filter: { types: null, segments: null }, format: 'svg' });
   r.topoExportPng = await window.vraptor.topo.exportMap({ networkId: topoNetId, filter: { types: null, segments: null }, format: 'png' });
   r.topoBadFilter = await window.vraptor.topo.getMap({ networkId: topoNetId, filter: { types: ['<script>'], segments: null } });
+
+  // Segmentación: declarar un segmento con VLAN desde la interfaz, filtro por VLAN del mapa, rechazos.
+  main.querySelector('#topo-tab-segmentacion')?.click();
+  r.topoSegReady = await waitFor(() => (main.querySelector('#topo-seg-gaps, #topo-seg-issues') && !main.querySelector('#topo-panel-segmentacion').hidden ? true : null), 5000);
+  topoBtn('Declarar segmento')?.click();
+  main.querySelector('#topo-seg-cidr').value = '127.0.0.0/8';
+  main.querySelector('#topo-seg-name').value = 'Bucle local';
+  main.querySelector('#topo-seg-vlan').value = '10';
+  main.querySelector('#topo-seg-form .btn-primary')?.click();
+  r.topoSegRow = await waitFor(() => main.querySelector('#topo-seg-table tbody tr[data-segment-id="s:127.0.0.0/8"]')?.textContent ?? null, 5000);
+  r.topoSegBadVlan = await window.vraptor.topo.saveSegment({ networkId: topoNetId, cidr: '127.0.0.0/8', name: null, gateway: null, vlanId: 5000, notes: null });
+  r.topoSegHostBits = await window.vraptor.topo.saveSegment({ networkId: topoNetId, cidr: '127.0.0.1/8', name: null, gateway: null, vlanId: null, notes: null });
+  r.topoMapVlan10 = await window.vraptor.topo.getMap({ networkId: topoNetId, filter: { types: null, segments: null, vlans: [10] } });
+  r.topoMapVlan20 = await window.vraptor.topo.getMap({ networkId: topoNetId, filter: { types: null, segments: null, vlans: [20] } });
+
+  // Inventario: datos del usuario de un equipo (criticidad) y su segmento.
   main.querySelector('#topo-tab-relevamiento')?.click();
+  await waitFor(() => main.querySelector('#topo-inventory tbody tr td:nth-child(6)')?.textContent.includes('Bucle local') || null, 5000);
+  main.querySelector('#topo-inventory tbody tr .cell-actions button')?.click();
+  main.querySelector('#topo-d-crit').value = 'critical';
+  main.querySelector('#topo-device-form .btn-primary')?.click();
+  r.topoDeviceRow = await waitFor(() => {
+    const tr = main.querySelector('#topo-inventory tbody tr');
+    return tr && tr.textContent.includes('Crítico') && main.querySelector('#topo-device-form').hidden ? tr.textContent : null;
+  }, 5000);
+  r.topoDeviceBad = await window.vraptor.topo.updateDevice({ id: 1, ip: '10.0.0.1' });
+
+  // Planificador: propuesta desde la plantilla, sugerencia de direccionamiento confirmada, regla nueva, versión 2.
+  main.querySelector('#topo-tab-planificador')?.click();
+  r.topoPlanReady = await waitFor(() => (topoBtn('Nueva propuesta') && !main.querySelector('#topo-panel-planificador').hidden ? true : null), 5000);
+  topoBtn('Nueva propuesta')?.click();
+  main.querySelector('#topo-plan-name').value = 'Separar invitados';
+  main.querySelector('#topo-plan-start-template').checked = true;
+  topoBtn('Crear propuesta')?.click();
+  r.topoPlanSegs = await waitFor(() => {
+    const rows = main.querySelectorAll('#topo-plan-segments tbody tr');
+    return rows.length && main.querySelector('#topo-plan-matrix') ? rows.length : null;
+  }, 5000);
+  topoBtn('Sugerir direccionamiento')?.click();
+  await waitFor(() => topoBtn('Aplicar sugerencia') || null, 5000);
+  topoBtn('Aplicar sugerencia')?.click();
+  r.topoPlanAddressed = await waitFor(() => {
+    const cells = [...main.querySelectorAll('#topo-plan-segments tbody tr td:nth-child(3)')].map((td) => td.textContent);
+    return cells.length && cells.every((t) => /^10\.20\./.test(t)) ? cells : null;
+  }, 5000);
+  const planKeys = [...main.querySelectorAll('#topo-plan-segments tbody tr')].map((tr) => tr.dataset.segKey);
+  main.querySelector('#topo-plan-r-from').value = planKeys[0];
+  main.querySelector('#topo-plan-r-to').value = planKeys[1];
+  main.querySelector('#topo-plan-svc-ssh').checked = true;
+  main.querySelector('#topo-plan-r-just').value = 'Administración remota de los servidores';
+  const rulesBefore = main.querySelectorAll('#topo-plan-rules > li').length;
+  [...main.querySelectorAll('button')].find((b) => b.textContent === 'Agregar regla' && b.classList.contains('btn-primary'))?.click();
+  r.topoPlanRuleAdded = await waitFor(() => (main.querySelectorAll('#topo-plan-rules > li').length === rulesBefore + 1 ? true : null), 3000);
+  r.topoPlanDirtyLock = main.querySelector('#topo-network').disabled && main.querySelector('#topo-plan-select').disabled;
+  main.querySelector('#topo-plan-save')?.click();
+  r.topoPlanSaved = await waitFor(() => (main.querySelectorAll('#topo-plan-version option').length === 2 && !main.querySelector('#topo-network').disabled ? main.querySelector('#topo-plan-version').value : null), 5000);
+  r.topoPlanMatrixAllow = main.querySelectorAll('#topo-plan-matrix td.matrix-allow').length;
+  const planList = await window.vraptor.topo.listProposals({ networkId: topoNetId });
+  const planId = planList.data?.[0]?.id;
+  r.topoPlanV2 = await window.vraptor.topo.getProposal({ proposalId: planId, version: 2 });
+  r.topoPlanV1 = await window.vraptor.topo.getProposal({ proposalId: planId, version: 1 });
+  r.topoPlanBadStart = await window.vraptor.topo.createProposal({ networkId: topoNetId, name: 'x', description: null, start: 'copiar-todo' });
+  r.topoPlanBadDoc = await window.vraptor.topo.saveProposalVersion({ proposalId: planId, document: { ...r.topoPlanV2.data?.version.document, extra: 1 }, note: null });
+  const noJust = structuredClone(r.topoPlanV2.data?.version.document ?? {});
+  if (noJust.rules?.length) noJust.rules[0].justification = '';
+  r.topoPlanNoJust = await window.vraptor.topo.validateProposal({ networkId: topoNetId, document: noJust });
 
   // Historial: tabla, gráfico, comparación, exportación y eliminación.
   location.hash = '#/historial';
@@ -351,6 +416,18 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('Topología: panel de propiedades al seleccionar', r.topoProps === '127.0.0.1', r.topoProps);
     check('Topología: vista de tabla equivalente', r.topoTable?.some((t) => t.startsWith('127.0.0.1')), r.topoTable);
     check('Topología: rechaza filtros fuera de esquema', r.topoBadFilter?.error?.code === 'E_INVALID_ARG', r.topoBadFilter);
+    check('Segmentación: pestaña con detecciones e información faltante', r.topoSegReady === true, r.topoSegReady);
+    check('Segmentación: segmento declarado con nombre y VLAN desde la interfaz', /Bucle local/.test(r.topoSegRow ?? '') && /127\.0\.0\.0\/8/.test(r.topoSegRow) && /10\s*Configurada/.test(r.topoSegRow) && /Declarado por el usuario/.test(r.topoSegRow), r.topoSegRow);
+    check('Segmentación: rechaza VLAN fuera de rango y subredes con bits de host', r.topoSegBadVlan?.error?.code === 'E_INVALID_ARG' && r.topoSegHostBits?.error?.code === 'E_INVALID_ARG', { vlan: r.topoSegBadVlan, bits: r.topoSegHostBits });
+    check('Segmentación: filtro por VLAN del mapa', r.topoMapVlan10?.data?.model.containers.map((c) => c.id).join() === 's:127.0.0.0/8' && r.topoMapVlan10.data.model.counts.shown === 1 && r.topoMapVlan20?.data?.model.counts.shown === 0, { v10: r.topoMapVlan10?.data?.model.containers, v20: r.topoMapVlan20?.data?.model.counts });
+    check('Inventario: criticidad indicada por el usuario y segmento del equipo', /Crítico/.test(r.topoDeviceRow ?? '') && /Bucle local · 127\.0\.0\.0\/8/.test(r.topoDeviceRow), r.topoDeviceRow);
+    check('Inventario: la edición no acepta campos observados', r.topoDeviceBad?.error?.code === 'E_INVALID_ARG', r.topoDeviceBad);
+    check('Planificador: propuesta creada desde la plantilla', r.topoPlanReady === true && r.topoPlanSegs >= 4, { ready: r.topoPlanReady, segs: r.topoPlanSegs });
+    check('Planificador: sugerencia de direccionamiento confirmada', Array.isArray(r.topoPlanAddressed), r.topoPlanAddressed);
+    check('Planificador: regla agregada y cambio de red bloqueado con cambios sin guardar', r.topoPlanRuleAdded === true && r.topoPlanDirtyLock === true && r.topoPlanMatrixAllow > 0, { added: r.topoPlanRuleAdded, lock: r.topoPlanDirtyLock, allow: r.topoPlanMatrixAllow });
+    check('Planificador: versión 2 guardada y versión 1 sin cambios', r.topoPlanSaved === '2' && r.topoPlanV2?.data?.version.document.rules.length === (r.topoPlanV1?.data?.version.document.rules.length ?? -1) + 1 && r.topoPlanV1?.data?.version.document.segments.every((x) => !x.ipv4), { saved: r.topoPlanSaved, v1: r.topoPlanV1?.error, v2: r.topoPlanV2?.error });
+    check('Planificador: rechaza un punto de partida desconocido y un documento con campos de más', r.topoPlanBadStart?.error?.code === 'E_INVALID_ARG' && r.topoPlanBadDoc?.error?.code === 'E_INVALID_ARG', { start: r.topoPlanBadStart, doc: r.topoPlanBadDoc });
+    check('Planificador: una regla sin justificación es un error de validación', r.topoPlanNoJust?.data?.ok === false && r.topoPlanNoJust.data.errors.some((e) => e.code === 'rule-justification'), { errors: r.topoPlanNoJust?.data?.errors, error: r.topoPlanNoJust?.error });
     if (exportDir) {
       const files = readdirSync(exportDir);
       const svgFile = files.find((f) => f.endsWith('.svg'));

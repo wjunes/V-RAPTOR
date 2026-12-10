@@ -63,12 +63,18 @@ export async function renderPng(svg, { width, height }) {
     enableLargerThanScreen: true,
     webPreferences: { javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false, session: getSession(), zoomFactor: 1, offscreen: true },
   });
+  // Sin un primer cuadro del compositor fuera de pantalla, capturePage puede fallar con
+  // "UnknownVizError" (visto en Windows 11 con aceleración por GPU, 2026-12-10).
+  const firstPaint = new Promise((resolve) => win.webContents.once('paint', resolve));
+  let timer;
   try {
     win.setContentSize(w, h);
     await win.loadURL(`data:text/html;charset=utf-8;base64,${Buffer.from(html, 'utf8').toString('base64')}`);
+    await Promise.race([firstPaint, new Promise((resolve) => (timer = setTimeout(resolve, 5000)))]);
     const image = await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h });
     return image.toPNG();
   } finally {
+    clearTimeout(timer);
     win.destroy();
   }
 }

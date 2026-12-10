@@ -141,3 +141,26 @@ export function toneOf(table, key) {
 export function primaryAdapter(snapshot) {
   return snapshot?.adapters?.find((a) => a.index === snapshot.primaryIndex) ?? null;
 }
+
+/** Criticidad de un equipo (la indica el usuario). [texto, tono] */
+export const CRITICALITY = Object.freeze({
+  critical: ['Crítico', 'danger'],
+  normal: ['Normal', 'neutral'],
+  low: ['Baja', 'neutral'],
+});
+
+/** Origen de un segmento (fase 12, §3.4). */
+export const SEGMENT_ORIGIN = Object.freeze({
+  observed: 'Observado',
+  user: 'Declarado por el usuario',
+});
+
+
+/** Nivel de confianza de un perfil de segmento (fase 12, §3.5). */
+export const TRUST_LEVEL = Object.freeze({
+  untrusted: 'No confiable',
+  restricted: 'Restringido',
+  internal: 'Interno',
+  critical: 'Crítico',
+  management: 'Gestión',
+});

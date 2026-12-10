@@ -16,7 +16,7 @@ V-RAPTOR es una aplicación de escritorio para Windows y Linux que mide y diagno
 | Dato | Para qué | Dónde |
 | --- | --- | --- |
 | Resultados de pruebas de Internet, LAN y diagnósticos (fecha, valores medidos, servidor, destino indicado, nombre y tipo del adaptador de red usado) | Historial, comparación y exportación | Base de datos local `%APPDATA%\V-RAPTOR\v-raptor.db` (Linux: `~/.config/V-RAPTOR/v-raptor.db`) |
-| Topología: redes registradas (nombre, cliente, ubicación, notas), relevamientos (alcance, quién los autorizó, fecha), inventario de equipos (IP, MAC, nombres, servicios abiertos, clasificación) y registro de actividad | Inventario, comparación entre relevamientos y constancia de la autorización | La misma base de datos local |
+| Topología: redes registradas (nombre, cliente, ubicación, notas), relevamientos (alcance, quién los autorizó, fecha), inventario de equipos (IP, MAC, nombres, servicios abiertos, clasificación), los datos que usted agrega (nombre, tipo, criticidad y notas de un equipo; nombre, VLAN, gateway y notas de un segmento), propuestas de segmentación con sus versiones, perfiles de segmento y registro de actividad | Inventario, comparación entre relevamientos y constancia de la autorización | La misma base de datos local |
 | Configuración (tema, velocidad contratada que usted declara, fecha de aceptación de las condiciones de M-Lab, ubicación de iperf3) | Funcionamiento de la app | `%APPDATA%\V-RAPTOR\settings.json` (Linux: `~/.config/V-RAPTOR/settings.json`) |
 | Registro técnico de errores | Diagnóstico de fallas de la aplicación | `%APPDATA%\V-RAPTOR\logs\` (Linux: `~/.config/V-RAPTOR/logs/`) |
 

@@ -289,8 +289,8 @@ No se avanza al bloque siguiente sin validar el anterior.
 | 2 | Modelo de datos, migración v4, cálculo CIDR. **Hecho** (2026-12-10): ver [base-de-datos.md](base-de-datos.md#topología-y-segmentación-v4-fase-12) | 1.2.0 |
 | 3 | Relevamiento. **Hecho en Windows** (2026-12-10): ver §9.1. En Linux falta validarlo: ver §11 | 1.2.0 |
 | 4 | Topología (mapa y tabla). **Hecho** (2026-12-10): ver §9.2 | 1.2.0 |
-| 5 | Segmentación | 1.2.0 |
-| 6 | Planificador | 1.2.0 |
+| 5 | Segmentación. **Hecho** (2026-12-10): ver §9.3 | 1.2.0 |
+| 6 | Planificador. **Hecho** (2026-12-10): ver §9.4 | 1.2.0 |
 | 7 | Análisis de seguridad y verificación de aislamiento | 1.2.0 |
 | 8 | Simulación | 1.2.0 |
 | 9 | Plan de implementación y exportación | 1.2.0 |
@@ -312,9 +312,9 @@ No se avanza al bloque siguiente sin validar el anterior.
 
 Diferencias con §3.1 y §3.2, a resolver en los bloques siguientes:
 
-- La vista es una sola página (red, alcance, autorización, inventario). Las pestañas llegan con el bloque 4, cuando haya más de una.
-- El inventario todavía no permite editar nombre, tipo ni criticidad (columnas `user_*`): bloque 5.
-- El "segmento" de cada equipo llega con el bloque 5.
+- La vista era una sola página (red, alcance, autorización, inventario). Las pestañas llegaron con el bloque 4.
+- El inventario no permitía editar nombre, tipo ni criticidad (columnas `user_*`): resuelto en el bloque 5.
+- El "segmento" de cada equipo: resuelto en el bloque 5.
 
 Parámetros del relevamiento (valores de `DEFAULT_LIMITS`): 16 pings y 16 conexiones TCP simultáneas, 15 ms como mínimo entre sondas (~65 por segundo), 1 s de espera por ping, 0,8 s por conexión TCP, 1,5 s por consulta DNS; la corrida entera tiene un límite de 20 minutos. Las MAC de las subredes conectadas salen de la tabla de vecinos, que se lee antes y después del barrido.
 
@@ -348,6 +348,74 @@ Decisiones tomadas al implementarlo, dentro de §3.3:
 - **Interacción:** zoom (botones, rueda y teclas + y −), desplazamiento (arrastre y flechas), selección con clic o con Tab y Enter, panel de propiedades con las conexiones y su fundamento, búsqueda por IP, nombre o MAC, filtros por tipo y por subred o grupo, y vista de tabla equivalente. Los gateways se muestran siempre.
 - **Filtro por VLAN:** no hay VLAN registradas todavía; llega con el bloque 5.
 - Cada exportación queda en el registro de actividad.
+
+### 9.3 Bloque 5: lo implementado
+
+| Pieza | Archivo |
+| --- | --- |
+| Segmentos (observados y declarados), pertenencia de cada equipo, detecciones e información que falta (funciones puras) | `src/services/topology/segmentation.js` |
+| El mapa usa la misma derivación de segmentos: nombre, VLAN configurada, segmentos declarados, filtro por VLAN | `src/services/topology/map.js` |
+| Servicio: `getSegmentation`, `saveSegment`, `deleteSegment`, `updateDevice`; el inventario informa el segmento de cada equipo | `src/main/topology.js` |
+| Repositorio: segmentos del usuario, datos del usuario de un equipo, pares IP–MAC de la tabla de vecinos | `src/persistence/topology.js` |
+| Canales `topo:getSegmentation`, `topo:saveSegment`, `topo:deleteSegment`, `topo:updateDevice` | `src/main/ipc/handlers/topology.js` |
+| Pestaña "Segmentación"; edición de equipos en el inventario | `src/renderer/js/views/topology-segments.js`, `src/renderer/js/views/topology.js` |
+
+Sin migración nueva: alcanzan las tablas `segments` y `devices` (columnas `user_*`) de la v4. Las ediciones del usuario no se anotan en el registro de actividad: la v4 no tiene esas acciones y agregarlas exigiría una migración; el registro sigue cubriendo relevamientos, autorizaciones y exportaciones (§4).
+
+Decisiones tomadas al implementarlo, dentro de §3.4:
+
+- **Origen de los segmentos.** *Observado*: subred IPv4 de una interfaz de este equipo en algún relevamiento, con los gateways de su tabla de rutas. *Declarado por el usuario*: una subred que el usuario conoce y no se observa desde este equipo (por ejemplo, una a la que se llega a través del router); los equipos del inventario que caen dentro pasan a ese segmento. Sobre un segmento observado, el usuario solo agrega nombre, VLAN y notas; la subred, el gateway y los equipos salen de los relevamientos.
+- **Validación de un segmento declarado:** notación CIDR sin bits de host, prefijo /8–/30 (IPv4) o /16–/64 (IPv6), gateway dentro de la subred y distinto de la red y del broadcast.
+- **VLAN.** La que indica el usuario queda como *configurada* (`vlan_origin = 'user'`) y se muestra como no verificada. En 1.2.0 no hay ningún dato del que inferir una VLAN, así que ninguna se marca como *inferida*. Las *observadas* llegan con SNMP (1.3.0).
+- **Criticidad.** La indica el usuario en el inventario. Si no la indicó, un equipo de tipo servidor se considera *posiblemente* crítico.
+- **Equipo de uso general:** estación de trabajo, IoT, o tipo desconocido con MAC aleatoria (habitual en teléfonos y portátiles personales). Este equipo y el gateway del segmento no se cuentan.
+- **Detecciones**, cada una con certeza, evidencias y limitaciones:
+
+  | Detección | Certeza |
+  | --- | --- |
+  | Dos segmentos se solapan | Confirmado (dato observado o declarado; si es declarado, puede ser un error de carga) |
+  | Una IP con dos MAC en el mismo relevamiento | Probable (conflicto de direcciones; también lo producen el proxy ARP y los pares de alta disponibilidad) |
+  | Una IP con otra MAC en otro relevamiento | Posible, informativa (reasignación de DHCP o equipo reemplazado) |
+  | Dos gateways en la tabla de rutas para un segmento | Confirmado |
+  | El gateway cambió entre relevamientos | Posible, informativa |
+  | Otro equipo clasificado como router en el segmento | Posible; probable si el tipo lo indicó el usuario |
+  | Equipos críticos con equipos de uso general en el mismo segmento | Probable si la criticidad la indicó el usuario; posible si es inferida. Estar en la misma subred no prueba que se comuniquen (aislamiento de clientes) |
+  | La misma VLAN en varios segmentos | Confirmado, informativa (puede ser válido) |
+
+- **Información que falta**, por segmento: no relevado, relevado en parte (direcciones cubiertas por los alcances), ningún relevamiento completo, relevado sin ping, sin gateway, segmento declarado relevado a través del router (sin MAC). Y por grupo: equipos relevados a través del router sin segmento declarado, equipos sin subred conocida.
+- **Pares IP–MAC:** salen de las observaciones de la tabla de vecinos (`method = 'neighbor'`), no del inventario consolidado, para no perder los cambios entre relevamientos.
+
+Corrección en el PNG del mapa (bloque 4): en Windows 11 con aceleración por GPU, `capturePage` en la ventana fuera de pantalla empezó a fallar con `UnknownVizError` (también con el código del bloque 4). Se espera el primer cuadro (`paint`) antes de capturar, con un máximo de 5 s.
+
+Validación en Windows 11 (2026-12-10): `npm test` (298 pruebas, 3 saltadas por ser de Linux; 8 nuevas de segmentación) y autoverificación de Electron (95 verificaciones; las nuevas declaran un segmento con VLAN desde la interfaz, filtran el mapa por VLAN, marcan un equipo como crítico y comprueban los rechazos de IPC). Las pantallas se revisaron con un perfil temporal sembrado con la muestra de vecinos de las pruebas. **No se usó ninguna red real.**
+
+### 9.4 Bloque 6: lo implementado
+
+| Pieza | Archivo |
+| --- | --- |
+| Perfiles de fábrica, servicios de la matriz, esquema del documento de una propuesta, plantilla, validación del plan completo, sugerencias de direccionamiento y de asignación de equipos, matriz de comunicación (funciones puras) | `src/services/topology/planner.js` |
+| Servicio: perfiles (`listProfiles`, `updateProfile`, `resetProfile`), propuestas (`listProposals`, `createProposal`, `getProposal`, `updateProposal`, `saveProposalVersion`), `validateProposal`, `suggestAddressing`, `suggestAssignment` | `src/main/topology.js` |
+| Repositorio: perfiles, propuestas y versiones; cada versión anota `proposal-version-created` en el registro de actividad | `src/persistence/topology.js` |
+| 11 canales `topo:*` nuevos con esquemas cerrados; el documento de la propuesta se valida con su propio esquema (`PROPOSAL_DOCUMENT`) | `src/main/ipc/handlers/topology.js` |
+| Pestaña "Planificador" | `src/renderer/js/views/topology-planner.js` |
+
+Sin migración nueva: alcanzan las tablas `segment_profiles`, `proposals` y `proposal_versions` de la v4.
+
+Decisiones tomadas al implementarlo, dentro de §3.5:
+
+- **Documento de una propuesta** (versión de esquema 1): segmentos (clave, nombre, perfil, VLAN, subred IPv4, gateway, prefijo IPv6, descripción, aislamiento entre clientes, registro de accesos, equipos asignados), reglas (origen, destino, servicios, justificación) y notas. Se guarda entero en cada versión.
+- **Versiones inmutables.** "Guardar" crea siempre una versión nueva (un *trigger* impide modificar las anteriores). Se puede partir de una versión vieja: el resultado es una versión nueva. Se puede guardar un plan con errores para no perder el trabajo; la aceptación (que exigirá un plan sin errores) llega con la simulación (bloque 8). Una propuesta archivada queda de solo lectura hasta desarchivarla.
+- **Punto de partida:** vacía, la plantilla del caso prioritario (Administración, Servidores críticos, Usuarios e Invitados, con 9 reglas mínimas, cada una marcada "revise si corresponde a esta red") o una copia de la segmentación actual (subredes, VLAN configuradas y equipos de la pestaña Segmentación).
+- **Matriz de denegación por defecto.** Origen: un segmento o Internet. Destino: un segmento, Internet o *Gateway del segmento* (los servicios del propio router, como DHCP y DNS). 15 servicios con sus puertos (de "Todo el tráfico" a LDAP). Cada regla exige una justificación de al menos 10 caracteres. El tráfico dentro de un segmento se controla con la opción de aislamiento entre clientes, no con reglas.
+- **Validación del plan completo**, en el proceso principal, a cada cambio:
+  - *Errores* (impiden aceptar): claves o nombres repetidos, sin segmentos, VLAN repetida, subred IPv4 faltante, inválida, con bits de host o fuera de /16–/30, rango chico para los equipos asignados, gateway faltante, fuera de la subred o igual a la red o al broadcast, IPv6 inválida o distinta de /64, solapamientos entre segmentos, rangos reservados (loopback, multicast, 169.254/16…), un equipo en dos segmentos, reglas con extremos inexistentes, desde el gateway, de un segmento a sí mismo o sin justificación.
+  - *Avisos*: perfil desconocido, sin VLAN, VLAN 1 o 1002–1005, rango justo (menos de 25 % libre), 100.64/10 u otros rangos especiales, subred pública, solapamiento con una subred actual distinta, equipo que ya no está en el inventario, equipo crítico sin asignar, reglas desde Internet hacia adentro, reglas repetidas.
+  - *Información*: subredes actuales reutilizadas, equipos sin asignar, "Todo el tráfico" junto con otros servicios.
+- **Sugerencias.** *Direccionamiento*: dentro de un bloque privado que indica el usuario (por defecto 10.20.0.0/16), asigna a los segmentos sin subred el prefijo del perfil o el que alcance para sus equipos con margen, evitando las subredes actuales y las ya asignadas; gateway = primera dirección asignable; VLAN = la del perfil o la siguiente decena libre. *Asignación*: cada equipo sin asignar va al segmento cuyo perfil incluye su tipo; si el tipo es desconocido, no se asigna. Las dos se muestran antes y se aplican solo si el usuario las confirma; nunca se aplican sin validar el resultado.
+- **Perfiles:** los 10 de §3.5, editables (nombre, descripción, confianza, prefijo, VLAN, aislamiento, registro, acceso a Internet, tipos de equipo). "Restablecer" vuelve a los valores de fábrica. Editar un perfil no cambia las propuestas existentes.
+- **Nada de esto toca la red.** Mientras haya cambios sin guardar, no se puede cambiar de propuesta, de versión ni de red.
+
+Validación en Windows 11 (2026-12-10): `npm test` (305 pruebas, 3 saltadas por ser de Linux; 10 nuevas del planificador) y autoverificación de Electron (101 verificaciones; las nuevas crean una propuesta desde la plantilla, aplican la sugerencia de direccionamiento, agregan una regla, guardan la versión 2 comprobando que la 1 no cambió, y verifican los rechazos de IPC y el error de una regla sin justificación). Las pantallas se revisaron con un perfil temporal sembrado. **No se usó ninguna red real.**
 
 ## 10. Riesgos
 
@@ -390,7 +458,7 @@ npm run test:electron
 npm run package:linux && npm run test:package
 ```
 
-La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), muestra el mapa y lo exporta a SVG y PNG. El PNG se genera en una ventana oculta fuera de pantalla (`offscreen`): confirmar que en Linux la imagen sale completa (abrirla, no solo verificar que exista).
+La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), muestra el mapa y lo exporta a SVG y PNG, declara un segmento con VLAN en la pestaña Segmentación, marca un equipo como crítico en el inventario y crea y guarda una propuesta en el Planificador. El PNG se genera en una ventana oculta fuera de pantalla (`offscreen`), esperando el primer cuadro antes de capturar (ver §9.3): confirmar que en Linux la imagen sale completa (abrirla, no solo verificar que exista).
 
 **4. Relevamiento de punta a punta en la red propia** (manual). Con la app (`npm start` o el `.deb`):
 
@@ -402,6 +470,7 @@ La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), m
    - que los equipos que no responden al ping aparecen igual si están en la tabla de vecinos (comparar con `ip neigh`);
    - que las MAC coinciden con `ip neigh`;
    - que cancelar a mitad deja la corrida como "Cancelada" con lo relevado;
+   - en la pestaña Segmentación, que la subred aparece como observada con su gateway, y que no hay detecciones sin fundamento (revisar las evidencias de cada una);
    - el tiempo total para una /24 (anotarlo en `docs/validacion.md`).
 
 **5. Diferencias esperables con Windows**, a confirmar:

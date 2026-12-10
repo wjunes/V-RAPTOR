@@ -166,7 +166,7 @@ Renderer ──internet:start──▶ Main (internet-test.js)
 
 ## Topología y segmentación (Fase 12, en curso)
 
-Especificación y plan por bloques: [fase-12-topologia-especificacion.md](fase-12-topologia-especificacion.md). Implementado hasta el bloque 4 (relevamiento y mapa):
+Especificación y plan por bloques: [fase-12-topologia-especificacion.md](fase-12-topologia-especificacion.md). Implementado hasta el bloque 6 (relevamiento, mapa, segmentación y planificador):
 
 - `core/cidr.js`: cálculo de direcciones IPv4 e IPv6 con `BigInt`, todo puro. Incluye bloques CIDR (prefijo o máscara), rangos y su cobertura mínima en CIDR, relaciones (contener, solapar), hosts asignables (/31 y /127 incluidos), validación de gateway, rangos especiales (RFC 6890) y la condición de alcance privado del relevamiento.
 - `core/topology-model.js`: valores permitidos del modelo (tipos de equipo, certeza, orígenes, métodos, severidades…) y límites de alcance. Coinciden con los `CHECK` de la migración v4.
@@ -180,7 +180,11 @@ Especificación y plan por bloques: [fase-12-topologia-especificacion.md](fase-1
 - `persistence/topology.js`: redes registradas, corridas, observaciones, inventario consolidado por identidad (MAC o, si no se conoce, IP) y registro de actividad. Nunca modifica los datos que cargó el usuario.
 - IPC: canales `topo:*` con esquemas cerrados; el alcance solo admite los caracteres de una dirección (dígitos, hexadecimales, `.`, `:`, `/`, `-`). Progreso y fin por el evento `topo:event`.
 - `services/topology/map.js`: modelo del mapa (capas Internet → gateways → subredes → equipos, con el tipo y el fundamento de cada enlace), disposición determinista y SVG con todo el texto escapado. El mismo SVG se muestra en la app y se exporta; el PNG se genera en una ventana oculta y aislada (`main/report-window.js`).
-- Vista `views/topology.js` (sección "Topología") con dos pestañas: Relevamiento y Topología (`views/topology-map.js`: zoom, desplazamiento, selección, filtros, búsqueda y tabla equivalente).
+- `services/topology/segmentation.js`: segmentos de la red actual (observados en los relevamientos y declarados por el usuario), a cuál pertenece cada equipo, detecciones con certeza y evidencias (solapamientos, IP con varias MAC, varios gateways, críticos en segmentos de uso general, VLAN repetida) y la información que falta. El mapa usa la misma derivación, para que mapa y pestaña coincidan.
+- `persistence/topology.js` guarda además los datos del usuario: nombre, VLAN configurada y notas de un segmento (tabla `segments`) y nombre, tipo, criticidad y notas de un equipo (columnas `user_*`). Los relevamientos nunca los pisan.
+- `services/topology/planner.js`: el planificador, todo puro. Perfiles de fábrica, servicios de la matriz, esquema cerrado del documento de una propuesta, plantilla del caso prioritario, validación del plan completo (errores, avisos e información, cada uno con su código), sugerencias de direccionamiento y de asignación de equipos, y matriz de comunicación con denegación por defecto. El proceso principal valida; el renderer recibe los catálogos dentro del contexto de `getProposal` (no puede importar fuera de `src/renderer`).
+- `persistence/topology.js` guarda los perfiles (`segment_profiles`, los de fábrica con `INSERT OR IGNORE`) y las propuestas con sus versiones (`proposals`, `proposal_versions`, inmutables). Cada versión guarda el documento y el resultado de la validación, y se anota en el registro de actividad.
+- Vista `views/topology.js` (sección "Topología") con cuatro pestañas: Relevamiento (con edición de equipos en el inventario), Topología (`views/topology-map.js`: zoom, desplazamiento, selección, filtros por tipo, subred y VLAN, búsqueda y tabla equivalente), Segmentación (`views/topology-segments.js`) y Planificador (`views/topology-planner.js`: copia de trabajo validada a cada cambio; con cambios sin guardar se bloquea el cambio de propuesta, de versión y de red).
 
 ## Pruebas automatizadas de la app real
 

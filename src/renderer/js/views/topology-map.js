@@ -1,5 +1,6 @@
 /**
- * Pestaña "Topología" (fase 12, bloque 4): mapa lógico y su tabla equivalente.
+ * Pestaña "Topología" (fase 12, bloques 4 y 5): mapa lógico y su tabla equivalente; filtros por
+ * tipo, subred y VLAN configurada.
  *
  * El proceso principal arma el modelo, la disposición y el SVG (src/services/topology/map.js):
  * la misma imagen que se exporta. Aquí solo se agrega la interacción: zoom, desplazamiento,
@@ -37,7 +38,7 @@ function typeText(n) {
 export function createMapPanel({ signal }) {
   let networkId = null;
   let data = null;
-  let filter = { types: null, segments: null };
+  let filter = { types: null, segments: null, vlans: null };
   let view = 'map';
   let vb = null;
   let selected = null;
@@ -65,13 +66,15 @@ export function createMapPanel({ signal }) {
   /* Filtros */
   const typeBox = el('fieldset', { class: 'choice-group' }, el('legend', { text: 'Tipos de equipo' }));
   const segBox = el('fieldset', { class: 'choice-group' }, el('legend', { text: 'Subredes y grupos' }));
+  const vlanBox = el('fieldset', { class: 'choice-group' }, el('legend', { text: 'VLAN (configuradas por el usuario)' }));
   const filters = el(
     'details',
     { class: 'topo-map-filters' },
     el('summary', { text: 'Filtros' }),
     typeBox,
     segBox,
-    el('p', { class: 'field-hint', text: 'Los gateways se muestran siempre. Las VLAN todavía no se registran: el filtro por VLAN llega con la segmentación.' }),
+    vlanBox,
+    el('p', { class: 'field-hint', text: 'Los gateways se muestran siempre. Las VLAN son las que indicó el usuario en la pestaña Segmentación; V-RAPTOR no las verifica.' }),
   );
 
   /* Mapa, propiedades y tabla */
@@ -184,7 +187,15 @@ export function createMapPanel({ signal }) {
       content = [
         el('h3', { text: c.label }),
         el('p', { class: 'field-hint', text: c.note }),
-        el('dl', { class: 'kv' }, row('Equipos', String(c.deviceIds.length)), c.interfaces.length ? row('Interfaz de este equipo', c.interfaces.join(', ')) : null, c.gateways.length ? row('Gateway', c.gateways.join(', ')) : null),
+        el(
+          'dl',
+          { class: 'kv' },
+          c.kind === 'segment' ? row('Origen', c.origin === 'observed' ? 'Observado' : 'Declarado por el usuario') : null,
+          c.kind === 'segment' ? row('VLAN', c.vlanId ? `${c.vlanId} (configurada, no verificada)` : 'Sin datos') : null,
+          row('Equipos', String(c.deviceIds.length)),
+          c.interfaces.length ? row('Interfaz de este equipo', c.interfaces.join(', ')) : null,
+          c.gateways.length ? row('Gateway', `${c.gateways.join(', ')}${c.origin === 'user' ? ' (indicado por el usuario)' : ''}`) : null,
+        ),
       ];
     } else if (n) {
       content = [
@@ -245,7 +256,7 @@ export function createMapPanel({ signal }) {
     if (m.hasInternet) rows.push({ id: 'internet', name: 'Internet', type: '—' });
     for (const n of m.nodes.filter((x) => x.kind === 'gateway')) rows.push({ id: n.id, name: `${n.ip}${n.name ? ` · ${n.name}` : ''}`, type: typeText(n) });
     for (const c of m.containers) {
-      rows.push({ id: c.id, name: c.label, type: c.kind === 'segment' ? 'Subred' : 'Grupo (subred desconocida)' });
+      rows.push({ id: c.id, name: c.label, type: c.kind === 'segment' ? `${c.origin === 'user' ? 'Subred declarada' : 'Subred'}${c.vlanId ? ` · VLAN ${c.vlanId}` : ''}` : 'Grupo (subred desconocida)' });
       for (const id of c.deviceIds) {
         const n = nodeById(id);
         rows.push({ id, name: `${n.ip}${n.name ? ` · ${n.name}` : ''}${n.isSelf ? ' · este equipo' : ''}`, type: typeText(n) });
@@ -292,7 +303,7 @@ export function createMapPanel({ signal }) {
       box.replaceChildren(
         box.querySelector('legend'),
         ...items.map(([value, label], i) => {
-          const id = `${box === typeBox ? 'topo-ft' : 'topo-fs'}-${i}`;
+          const id = `${box === typeBox ? 'topo-ft' : box === segBox ? 'topo-fs' : 'topo-fv'}-${i}`;
           const input = el('input', { id, type: 'checkbox', checked: !selectedSet || selectedSet.has(value), value });
           input.addEventListener('change', onChange);
           return el('label', { class: 'choice', for: id }, input, label);
@@ -308,6 +319,14 @@ export function createMapPanel({ signal }) {
     });
     checks(segBox, data.model.allSegments.map((s) => [s.id, s.label]), filter.segments && new Set(filter.segments), () => {
       filter = { ...filter, segments: collect(segBox, data.model.allSegments.length) };
+      reload();
+    });
+    const vlans = data.model.allVlans;
+    // Con una sola opción (por ejemplo, ninguna VLAN indicada) el filtro no sirve.
+    vlanBox.hidden = vlans.length < 2;
+    checks(vlanBox, vlans.map((v) => [String(v), v === 0 ? 'Sin VLAN indicada' : `VLAN ${v}`]), filter.vlans && new Set(filter.vlans.map(String)), () => {
+      const on = collect(vlanBox, vlans.length);
+      filter = { ...filter, vlans: on && on.map(Number) };
       reload();
     });
   }
@@ -326,7 +345,7 @@ export function createMapPanel({ signal }) {
   pngBtn.addEventListener('click', () => doExport('png'));
   refreshBtn.addEventListener('click', () => reload());
 
-  const apiFilter = () => ({ types: filter.types, segments: filter.segments });
+  const apiFilter = () => ({ types: filter.types, segments: filter.segments, vlans: filter.vlans });
 
   /* ---------- Carga ---------- */
   async function reload({ keepView = true } = {}) {
@@ -373,7 +392,7 @@ export function createMapPanel({ signal }) {
     async load(id) {
       if (id !== networkId) {
         networkId = id;
-        filter = { types: null, segments: null };
+        filter = { types: null, segments: null, vlans: null };
         selected = null;
         search.value = '';
         searchResult.textContent = '';

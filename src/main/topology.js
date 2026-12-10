@@ -1,5 +1,6 @@
 /**
- * Servicio de topología del proceso principal (fase 12, bloque 3: relevamiento).
+ * Servicio de topología del proceso principal (fase 12): relevamiento (bloque 3), mapa
+ * (bloque 4), segmentación (bloque 5) y planificador (bloque 6).
  *
  * - Valida el alcance (scope.js) y exige la autorización antes de generar tráfico.
  *   La autorización queda en el registro de actividad aunque la corrida no termine.
@@ -21,6 +22,8 @@ import { analyzeScope, suggestScopes } from '../services/topology/scope.js';
 import { DEFAULT_LIMITS, runDiscovery } from '../services/topology/discovery.js';
 import { DISCOVERY_PORTS } from '../services/topology/classify.js';
 import { buildTopologyModel, layoutTopology, renderTopologySvg } from '../services/topology/map.js';
+import { analyzeSegmentation, containerLabel, deriveSegments, validateSegmentInput } from '../services/topology/segmentation.js';
+import { BUILTIN_PROFILES, ENDPOINTS, PROFILE_DEFAULTS, SERVICES, TRUST_LEVELS, PROPOSAL_DOCUMENT, documentFromCurrent, emptyDocument, priorityTemplate, suggestAddressing, suggestAssignment, validateProposal } from '../services/topology/planner.js';
 
 const JOB_TIMEOUT_MS = 20 * 60 * 1000;
 const OS_NAME = { win32: 'Windows', linux: 'Linux' };
@@ -196,10 +199,15 @@ export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast
     return { jobId: id, addressCount: analysis.addressCount };
   }
 
-  function buildMap(networkId, filter) {
+  function requireNetwork(networkId) {
     const network = repo.getNetwork(networkId);
     if (!network) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La red indicada no existe.', detail: `network ${networkId}` });
-    const model = buildTopologyModel({ devices: repo.listDevices(networkId), runs: repo.listRuns(networkId) }, filter);
+    return network;
+  }
+
+  function buildMap(networkId, filter) {
+    const network = requireNetwork(networkId);
+    const model = buildTopologyModel({ devices: repo.listDevices(networkId), runs: repo.listRuns(networkId), segments: repo.listSegments(networkId) }, filter);
     const layout = layoutTopology(model);
     const title = `Topología lógica: ${network.name}${network.client ? ` (${network.client})` : ''}`;
     return { network, model, layout, svg: renderTopologySvg(model, layout, { title, generatedAt: now().toISOString() }) };
@@ -218,7 +226,173 @@ export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast
     return { saved: true, fileName: path.basename(file) };
   }
 
+  /* ---------- Segmentación (bloque 5) ---------- */
+
+  function getSegmentation({ networkId }) {
+    requireNetwork(networkId);
+    const devices = repo.listDevices(networkId);
+    const result = analyzeSegmentation({ devices, runs: repo.listRuns(networkId), stored: repo.listSegments(networkId), ipMacs: repo.listIpMacs(networkId) });
+    const byId = new Map(devices.map((d) => [d.id, d]));
+    const brief = (id) => {
+      const d = byId.get(id);
+      return { id, ip: d.ip, name: d.userName ?? d.hostname ?? null, type: d.userType ?? d.inferredType ?? 'unknown', typeOrigin: d.userType ? 'user' : 'inferred', criticality: d.userCriticality ?? null };
+    };
+    return { ...result, segments: result.segments.map((s) => ({ ...s, devices: s.deviceIds.map(brief) })), groups: result.groups.map((g) => ({ ...g, devices: g.deviceIds.map(brief) })) };
+  }
+
+  /** Guarda los datos del usuario de un segmento: anotación de uno observado o segmento declarado. */
+  function saveSegment({ networkId, cidr, name, gateway, vlanId, notes }) {
+    requireNetwork(networkId);
+    const derived = deriveSegments({ runs: repo.listRuns(networkId), stored: [] });
+    const pre = validateSegmentInput({ cidr });
+    const observed = pre.ok && derived.segments.get(`s:${pre.cidr}`)?.observed === true;
+    const v = validateSegmentInput({ cidr, gateway, observed });
+    if (!v.ok) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: v.error, detail: 'segmento no válido' });
+    const clean = (t) => (t && t.trim() ? t.trim() : null);
+    const data = { name: clean(name), gateway: observed ? null : clean(gateway), vlanId: vlanId ?? null, notes: clean(notes) };
+    // Un observado sin datos del usuario no necesita fila.
+    if (observed && !data.name && !data.vlanId && !data.notes) {
+      repo.deleteSegment(networkId, v.cidr);
+      return { cidr: v.cidr, origin: 'observed', saved: false };
+    }
+    const row = repo.saveSegment(networkId, { cidr: v.cidr, family: v.family, origin: observed ? 'observed' : 'user', ...data });
+    return { cidr: row.cidr, origin: row.origin, saved: true };
+  }
+
+  function listDevicesWithSegment({ networkId }) {
+    const devices = repo.listDevices(networkId);
+    const derived = deriveSegments({ devices, runs: repo.listRuns(networkId), stored: repo.listSegments(networkId) });
+    const containers = new Map([...derived.segments.values()].map((s) => [s.id, { ...s, kind: 'segment' }]).concat([...derived.groups.values()].map((g) => [g.id, g])));
+    return devices.map((d) => {
+      const c = containers.get(derived.assignment.get(d.id));
+      return { ...d, segmentId: c?.id ?? null, segmentLabel: c ? containerLabel(c) : null, vlanId: c?.vlanId ?? null };
+    });
+  }
+
+  function updateDevice({ id, ...patch }) {
+    const d = repo.getDevice(id);
+    if (!d) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El equipo indicado no existe.', detail: `device ${id}` });
+    const clean = (t) => (typeof t === 'string' ? t.trim() || null : t);
+    return repo.updateDevice(id, Object.fromEntries(Object.entries(patch).map(([k, val]) => [k, clean(val)])));
+  }
+
+  /* ---------- Planificador (bloque 6) ---------- */
+
+  let profilesLoaded = false;
+  const listProfiles = () => {
+    if (!profilesLoaded) {
+      repo.ensureProfiles(BUILTIN_PROFILES);
+      profilesLoaded = true;
+    }
+    return repo.listProfiles();
+  };
+
+  /** Lo que la validación y las sugerencias necesitan de la red actual. */
+  function planningContext(networkId) {
+    const devices = repo.listDevices(networkId);
+    const runs = repo.listRuns(networkId);
+    const stored = repo.listSegments(networkId);
+    const derived = deriveSegments({ devices, runs, stored });
+    return { devices, runs, stored, current: [...derived.segments.values()].map((x) => ({ cidr: x.cidr, name: x.name })), profiles: listProfiles() };
+  }
+
+  const briefDevice = (d) => ({ id: d.id, ip: d.ip, mac: d.mac, name: d.userName ?? d.hostname ?? null, type: d.userType ?? d.inferredType ?? 'unknown', typeOrigin: d.userType ? 'user' : 'inferred', certainty: d.userType ? null : d.inferredTypeCertainty ?? 'unverifiable', criticality: d.userCriticality ?? null });
+
+  function requireProposal(id) {
+    const p = repo.getProposal(id);
+    if (!p) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La propuesta indicada no existe.', detail: `proposal ${id}` });
+    return p;
+  }
+
+  function getProposal({ proposalId, version = null }) {
+    const proposal = requireProposal(proposalId);
+    const n = version ?? proposal.lastVersion;
+    const v = repo.getVersion(proposalId, n);
+    if (!v) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: `La versión ${n} no existe.`, detail: `proposal ${proposalId} v${n}` });
+    const ctx = planningContext(proposal.networkId);
+    return {
+      proposal,
+      versions: repo.listVersions(proposalId),
+      version: v,
+      // Validación con el inventario de hoy (la guardada es la del momento en que se creó la versión).
+      validationNow: validateProposal(v.document, ctx),
+      context: { devices: ctx.devices.map(briefDevice), current: ctx.current, profiles: ctx.profiles, services: SERVICES, endpoints: ENDPOINTS, trustLevels: TRUST_LEVELS },
+    };
+  }
+
+  function createProposal({ networkId, name, description, start }) {
+    requireNetwork(networkId);
+    const ctx = planningContext(networkId);
+    const document =
+      start === 'template' ? priorityTemplate(ctx.profiles) : start === 'current' ? documentFromCurrent(analyzeSegmentation({ devices: ctx.devices, runs: ctx.runs, stored: ctx.stored })) : emptyDocument();
+    const note = { template: 'Versión inicial: plantilla de invitados separados del tráfico crítico.', current: 'Versión inicial: copia de la segmentación actual.', empty: 'Versión inicial vacía.' }[start];
+    const id = repo.createProposal(networkId, { name: name.trim(), description: description?.trim() || null }, { document, validation: validateProposal(document, ctx), note, basedOnRunId: ctx.runs[0]?.id ?? null });
+    return getProposal({ proposalId: id });
+  }
+
+  function saveProposalVersion({ proposalId, document, note }) {
+    const proposal = requireProposal(proposalId);
+    if (proposal.archivedAt) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La propuesta está archivada: desarchívela para editarla.', detail: 'archivada' });
+    const doc = PROPOSAL_DOCUMENT(document);
+    const ctx = planningContext(proposal.networkId);
+    const validation = validateProposal(doc, ctx);
+    const version = repo.saveVersion(proposalId, { document: doc, validation, note: note?.trim() || null, basedOnRunId: ctx.runs[0]?.id ?? null });
+    return { version, validation };
+  }
+
   return {
+    listProfiles,
+    updateProfile: ({ key, name, description, defaults }) => {
+      listProfiles();
+      return repo.updateProfile(key, { name: name.trim(), description: description?.trim() || null, defaults: PROFILE_DEFAULTS(defaults) });
+    },
+    resetProfile: ({ key }) => {
+      const b = BUILTIN_PROFILES.find((p) => p.key === key);
+      if (!b) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Solo se restablecen los perfiles iniciales.', detail: `profile ${key}` });
+      listProfiles();
+      return repo.updateProfile(key, b);
+    },
+    listProposals: ({ networkId }) => {
+      requireNetwork(networkId);
+      return repo.listProposals(networkId);
+    },
+    createProposal,
+    getProposal,
+    updateProposal: ({ proposalId, name, description, archived }) => {
+      requireProposal(proposalId);
+      const patch = {};
+      if (name !== undefined) patch.name = name.trim();
+      if (description !== undefined) patch.description = description?.trim() || null;
+      if (archived !== undefined) patch.archived_at = archived ? now().toISOString() : null;
+      return repo.updateProposal(proposalId, patch);
+    },
+    validateProposal: ({ networkId, document }) => {
+      requireNetwork(networkId);
+      return validateProposal(document, planningContext(networkId));
+    },
+    saveProposalVersion,
+    suggestAddressing: ({ networkId, document, base }) => {
+      requireNetwork(networkId);
+      const ctx = planningContext(networkId);
+      const r = suggestAddressing(document, { base, current: ctx.current, profiles: ctx.profiles });
+      if (!r.ok) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: r.error, detail: 'sugerencia de direccionamiento' });
+      return { document: r.document, changes: r.changes, validation: validateProposal(r.document, ctx) };
+    },
+    suggestAssignment: ({ networkId, document }) => {
+      requireNetwork(networkId);
+      const ctx = planningContext(networkId);
+      const r = suggestAssignment(document, { devices: ctx.devices, profiles: ctx.profiles });
+      return { ...r, validation: validateProposal(r.document, ctx) };
+    },
+    getSegmentation,
+    saveSegment,
+    deleteSegment: ({ networkId, cidr }) => {
+      requireNetwork(networkId);
+      const v = validateSegmentInput({ cidr });
+      if (!v.ok) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: v.error, detail: 'segmento no válido' });
+      return repo.deleteSegment(networkId, v.cidr);
+    },
+    updateDevice,
     getMap({ networkId, filter }) {
       const { model, layout, svg } = buildMap(networkId, filter);
       return { model, svg, width: layout.width, height: layout.height };
@@ -240,7 +414,7 @@ export function createTopologyService({ exec, jobs, repo, networkInfo, broadcast
       if (running?.networkId === id) throw new VRaptorError(ErrorCode.BUSY, { message: 'Hay un relevamiento en curso en esta red.' });
       return repo.deleteNetwork(id);
     },
-    listDevices: ({ networkId }) => repo.listDevices(networkId),
+    listDevices: listDevicesWithSegment,
     listRuns: ({ networkId }) => repo.listRuns(networkId),
   };
 }

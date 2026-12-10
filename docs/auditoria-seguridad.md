@@ -43,9 +43,9 @@ Sobre `src/`, excluida la biblioteca de terceros en `vendor/`.
 
 ### Superficie IPC
 
-Hay 25 canales, todos con validador de esquema cerrado. No se aceptan propiedades desconocidas, y hay límites de longitud y de rango:
+Hay 52 canales (2026-12-10, con los de topología de la fase 12), todos con validador de esquema cerrado. No se aceptan propiedades desconocidas, y hay límites de longitud y de rango:
 
-`app:getInfo` · `app:openExternal` · `settings:get/update` · `network:getSnapshot/checkConnectivity` · `internet:getState/setConsent/listServers/start/cancel` · `lan:getState/chooseIperf/clearIperf/startClient/startServer/cancel` · `diag:getState/run/cancel` · `history:list/get/delete/export`.
+`app:getInfo` · `app:openExternal` · `settings:get/update` · `network:getSnapshot/checkConnectivity` · `internet:getState/setConsent/listServers/start/cancel` · `lan:getState/chooseIperf/clearIperf/startClient/startServer/cancel` · `diag:getState/run/cancel` · `history:list/get/delete/export` · `topo:getState/suggestScopes/previewScope/start/cancel/listNetworks/createNetwork/updateNetwork/deleteNetwork/listDevices/listRuns/getMap/exportMap/getSegmentation/saveSegment/deleteSegment/updateDevice/listProfiles/updateProfile/resetProfile/listProposals/createProposal/getProposal/updateProposal/validateProposal/saveProposalVersion/suggestAddressing/suggestAssignment`. El documento de una propuesta llega con un esquema cerrado propio (claves con formato fijo, listas y textos con límites).
 
 **Decisiones de diseño relevantes:**
 
@@ -55,6 +55,8 @@ Hay 25 canales, todos con validador de esquema cerrado. No se aceptan propiedade
 - **Destinos de red:**
   - LAN: solo direcciones locales; un nombre se resuelve antes de la prueba y se rechaza si alguna de sus direcciones no es local.
   - Diagnóstico: un único destino por prueba, sin rangos ni barridos de puertos.
+  - Relevamiento de topología: solo direcciones privadas, máximo 1024 por relevamiento, autorización obligatoria y registrada, concurrencia y ritmo limitados. El alcance solo admite los caracteres de una dirección.
+- **Datos del usuario en topología:** la edición de un equipo solo acepta los campos `user_*` (nombre, tipo, criticidad, notas); los campos observados no se pueden escribir desde la interfaz. Los segmentos se validan (CIDR sin bits de host, gateway dentro de la subred, VLAN 1–4094) en el proceso principal.
 - **Datos exportados:** el CSV neutraliza las fórmulas; el PDF se arma en una ventana sin JavaScript, con todo el texto escapado.
 
 ### Dependencias

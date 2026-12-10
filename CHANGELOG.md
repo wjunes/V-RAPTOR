@@ -10,7 +10,14 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 - **Topología y segmentación** (fase 12, en curso):
   - Modelo de datos (migración v4 de la base) y cálculo de direcciones IPv4/IPv6.
   - Sección **Topología** con el relevamiento de redes autorizadas: redes registradas, alcance validado (solo redes privadas, máximo 1024 direcciones), autorización registrada, etapas pasiva (tabla de vecinos), ping, conexión TCP a 12 puertos y DNS inverso, con límites de concurrencia y ritmo, y cancelación. Inventario con tipo y sistema estimados, cada uno con su certeza y sus evidencias. Validado en Windows; en Linux, pendiente.
-  - Pestaña **Topología**: mapa lógico (Internet, gateways, subredes y equipos) donde cada conexión indica su tipo y su fundamento. Zoom, desplazamiento, selección con panel de propiedades, búsqueda, filtros, vista de tabla equivalente y exportación a SVG y PNG.
+  - Pestaña **Topología**: mapa lógico (Internet, gateways, subredes y equipos) donde cada conexión indica su tipo y su fundamento. Zoom, desplazamiento, selección con panel de propiedades, búsqueda, filtros (tipo, subred y VLAN), vista de tabla equivalente y exportación a SVG y PNG.
+  - Pestaña **Segmentación**: segmentos observados y declarados por el usuario, con rango, gateway, VLAN configurada y equipos; detecciones con certeza y evidencias (solapamientos, IP con varias MAC, varios gateways, equipos críticos en segmentos de uso general, VLAN repetida) e información que falta.
+  - Inventario: el usuario puede indicar nombre, tipo, criticidad y notas de cada equipo; los relevamientos no los cambian. Columna con el segmento de cada equipo.
+  - Pestaña **Planificador**: propuestas de segmentación con versiones inmutables (vacía, plantilla de invitados separados del tráfico crítico o copia de la segmentación actual); segmentos con perfil, VLAN, IPv4, gateway e IPv6; asignación de equipos; matriz de comunicación con denegación por defecto y una justificación por regla; validación del plan completo; sugerencias de direccionamiento y asignación que el usuario confirma; 10 perfiles de segmento editables. No modifica la red.
+
+### Corregido
+
+- Exportación del mapa a PNG: en Windows 11 con aceleración por GPU, la captura fallaba con `UnknownVizError`. Ahora se espera el primer cuadro antes de capturar.
 
 ## [1.1.0] - 2026-11-27
 

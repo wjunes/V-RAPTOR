@@ -5,18 +5,27 @@
  * (sin tráfico) → indicar quién autorizó → relevar. El inventario muestra cada dato con su
  * origen y cada clasificación con su certeza y evidencias.
  * Topología (bloque 4): mapa lógico y tabla equivalente (views/topology-map.js).
+ * Segmentación (bloque 5): segmentos, VLAN configuradas, detecciones (views/topology-segments.js).
+ * Planificador (bloque 6): propuestas con versiones, matriz de comunicación (views/topology-planner.js).
+ * En el inventario, el usuario puede indicar nombre, tipo, criticidad y notas de cada equipo:
+ * quedan en campos propios y los relevamientos siguientes no los pisan.
  */
 import { api } from '../api.js';
 import { el } from '../dom.js';
 import { errorState, infoAlert } from '../components/states.js';
 import { metricCard, toneBadge } from '../components/metric-card.js';
 import { formatDateTime, formatMs } from '../lib/format.js';
-import { CERTAINTY, DEVICE_TYPE, DISCOVERY_STAGE, NEIGHBOR_STATE, TEST_STATUS, labelOf, toneOf } from '../lib/labels.js';
+import { CERTAINTY, CRITICALITY, DEVICE_TYPE, DISCOVERY_STAGE, TEST_STATUS, labelOf, toneOf } from '../lib/labels.js';
 import { createMapPanel } from './topology-map.js';
+import { createSegmentsPanel } from './topology-segments.js';
+import { createPlannerPanel } from './topology-planner.js';
+import { check, field, selectField, setError } from './topology-forms.js';
 
 const TABS = [
   ['relevamiento', 'Relevamiento'],
   ['topologia', 'Topología'],
+  ['segmentacion', 'Segmentación'],
+  ['planificador', 'Planificador'],
 ];
 
 /** Pestañas accesibles (patrón WAI-ARIA: flechas para moverse, activación al enfocar). */
@@ -55,20 +64,6 @@ const LIMITATIONS = [
   'Las clasificaciones son estimaciones basadas en evidencias; cada una indica su certeza.',
 ];
 
-function field(id, label, { value = '', placeholder, hint, required, multiline, rows = 3, maxLength } = {}) {
-  const control = multiline
-    ? el('textarea', { id, class: 'input', rows: String(rows), placeholder, maxlength: maxLength, 'aria-describedby': `${id}-hint ${id}-error` })
-    : el('input', { id, class: 'input', type: 'text', autocomplete: 'off', value, placeholder, maxlength: maxLength, 'aria-describedby': `${id}-hint ${id}-error`, 'aria-required': required ? 'true' : null });
-  if (multiline) control.value = value;
-  const error = el('span', { id: `${id}-error`, class: 'field-error' });
-  return { node: el('div', { class: 'field' }, el('label', { for: id, text: label }), control, el('span', { id: `${id}-hint`, class: 'field-hint', text: hint ?? '' }), error), control, error };
-}
-
-function check(id, label, checked, { disabled } = {}) {
-  const control = el('input', { id, type: 'checkbox', checked, disabled });
-  return { node: el('label', { class: 'choice', for: id }, control, label), control };
-}
-
 const scopeLines = (text) => [...new Set(text.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean))];
 
 /* ---------- Inventario ---------- */
@@ -95,7 +90,7 @@ function evidenceDetails(d) {
   );
 }
 
-function inventoryTable(devices, ports) {
+function inventoryTable(devices, ports, onEdit) {
   if (!devices.length) return infoAlert('Sin equipos', el('p', { text: 'Esta red todavía no tiene equipos relevados.' }));
   const service = new Map(ports.map((p) => [p.port, p.service]));
   return el(
@@ -105,25 +100,35 @@ function inventoryTable(devices, ports) {
       'table',
       { class: 'data-table', id: 'topo-inventory' },
       el('caption', { class: 'visually-hidden', text: 'Inventario de equipos relevados' }),
-      el('thead', {}, el('tr', {}, ['IP', 'MAC', 'Nombre', 'Tipo estimado', 'Sistema estimado', 'Servicios abiertos', 'Respuesta', 'Evidencias', 'Visto por última vez'].map((h) => el('th', { scope: 'col', text: h })))),
+      el('thead', {}, el('tr', {}, ['IP', 'MAC', 'Nombre', 'Tipo y criticidad', 'Sistema estimado', 'Segmento', 'Servicios abiertos', 'Respuesta', 'Evidencias', 'Visto por última vez'].map((h) => el('th', { scope: 'col', text: h })))),
       el(
         'tbody',
         {},
-        devices.map((d) =>
-          el(
+        devices.map((d) => {
+          const edit = el('button', { type: 'button', class: 'btn', text: 'Editar', 'aria-label': `Editar ${d.ip ?? d.mac}` });
+          edit.addEventListener('click', () => onEdit(d, edit));
+          return el(
             'tr',
-            {},
-            el('td', { class: 'mono', text: d.ip ?? '—' }),
+            { dataset: { deviceId: String(d.id) } },
+            el('td', {}, el('span', { class: 'mono', text: d.ip ?? '—' }), el('div', { class: 'cell-actions' }, edit)),
             el('td', { class: 'mono' }, d.mac ?? '—', d.macRandom ? el('span', { class: 'field-hint', text: ' (aleatoria)' }) : null),
-            el('td', { text: d.userName ?? d.hostname ?? '—' }),
-            el('td', {}, labelOf(DEVICE_TYPE, d.userType ?? d.inferredType ?? 'unknown'), ' ', d.userType ? toneBadge('Usuario', 'neutral') : certaintyBadge(d.inferredTypeCertainty ?? 'unverifiable')),
+            el('td', {}, d.userName ?? d.hostname ?? '—', d.userName ? el('span', { class: 'field-hint', text: ' (usuario)' }) : null),
+            el(
+              'td',
+              {},
+              labelOf(DEVICE_TYPE, d.userType ?? d.inferredType ?? 'unknown'),
+              ' ',
+              d.userType ? toneBadge('Usuario', 'neutral') : certaintyBadge(d.inferredTypeCertainty ?? 'unverifiable'),
+              d.userCriticality ? el('div', {}, toneBadge(labelOf(CRITICALITY, d.userCriticality), toneOf(CRITICALITY, d.userCriticality))) : null,
+            ),
             el('td', {}, d.inferredOs ? [d.inferredOs, ' ', certaintyBadge(d.inferredOsCertainty)] : '—'),
+            el('td', { class: 'wrap', text: d.segmentLabel ?? '—' }),
             el('td', { class: 'wrap', text: d.openPorts.length ? d.openPorts.map((p) => `${p} ${service.get(p) ?? ''}`.trim()).join(', ') : '—' }),
             el('td', { text: responseText(d) }),
             el('td', { class: 'wrap' }, evidenceDetails(d)),
             el('td', { text: formatDateTime(d.lastSeenAt) }),
-          ),
-        ),
+          );
+        }),
       ),
     ),
   );
@@ -164,7 +169,22 @@ export async function render({ signal }) {
   let preview = null;
   let activeTab = 'relevamiento';
   const mapPanel = createMapPanel({ signal });
-  const refreshMap = () => activeTab === 'topologia' && mapPanel.load(networkId);
+  const segmentsPanel = createSegmentsPanel({ signal, onChanged: () => loadInventory() });
+  let plannerDirty = false;
+  const plannerPanel = createPlannerPanel({
+    signal,
+    // Con cambios sin guardar en el planificador no se cambia de red (se perderían).
+    onDirtyChange: (dirty) => {
+      plannerDirty = dirty;
+      paintNetworks();
+    },
+  });
+  // Actualiza la pestaña visible (mapa o segmentación) después de un cambio de red o de datos.
+  const refreshMap = () => {
+    if (activeTab === 'topologia') mapPanel.load(networkId);
+    else if (activeTab === 'segmentacion') segmentsPanel.load(networkId);
+    else if (activeTab === 'planificador') plannerPanel.load(networkId);
+  };
 
   /* Red registrada */
   const networkSelect = el('select', { id: 'topo-network', class: 'input topo-network-select' });
@@ -208,19 +228,73 @@ export async function render({ signal }) {
   const resultSlot = el('div');
   const inventorySlot = el('div');
 
+  /* Edición de un equipo (datos del usuario) */
+  const dName = field('topo-d-name', 'Nombre', { maxLength: 80, hint: 'Vacío: se usa el nombre DNS, si lo hay.' });
+  const dType = selectField('topo-d-type', 'Tipo', [['', 'Usar el estimado'], ...Object.entries(DEVICE_TYPE)]);
+  const dCrit = selectField('topo-d-crit', 'Criticidad', [['', 'Sin indicar'], ...Object.entries(CRITICALITY).map(([k, [t]]) => [k, t])], { hint: 'Los equipos críticos se revisan en la segmentación y en el análisis de seguridad.' });
+  const dNotes = field('topo-d-notes', 'Notas', { multiline: true, rows: 2, maxLength: 2000 });
+  const dSave = el('button', { type: 'button', class: 'btn btn-primary', text: 'Guardar' });
+  const dCancel = el('button', { type: 'button', class: 'btn', text: 'Cancelar' });
+  const dTitle = el('h3', { id: 'topo-d-title' });
+  const dMsg = el('div', { role: 'alert' });
+  const deviceForm = el(
+    'section',
+    { class: 'panel', id: 'topo-device-form', 'aria-labelledby': 'topo-d-title', hidden: true },
+    dTitle,
+    el('p', { class: 'field-hint', text: 'Estos datos son suyos: se guardan aparte de lo observado y los relevamientos siguientes no los cambian.' }),
+    el('div', { class: 'form-row' }, dName.node, dType.node, dCrit.node),
+    dNotes.node,
+    el('div', { class: 'form-actions' }, dSave, dCancel),
+    dMsg,
+  );
+  let editingDevice = null;
+  const openDeviceForm = (d, opener) => {
+    editingDevice = { d, opener };
+    dTitle.textContent = `Editar ${d.ip ?? d.mac}${d.hostname ? ` (${d.hostname})` : ''}`;
+    dName.control.value = d.userName ?? '';
+    dType.control.value = d.userType ?? '';
+    dType.hint.textContent = `Estimado: ${labelOf(DEVICE_TYPE, d.inferredType ?? 'unknown')} (${labelOf(CERTAINTY, d.inferredTypeCertainty ?? 'unverifiable').toLowerCase()}).`;
+    dCrit.control.value = d.userCriticality ?? '';
+    dNotes.control.value = d.userNotes ?? '';
+    dMsg.replaceChildren();
+    setError(dName, null);
+    deviceForm.hidden = false;
+    dName.control.focus();
+  };
+  const closeDeviceForm = () => {
+    const opener = editingDevice?.opener;
+    editingDevice = null;
+    deviceForm.hidden = true;
+    if (opener?.isConnected) opener.focus();
+  };
+  dCancel.addEventListener('click', closeDeviceForm);
+  dSave.addEventListener('click', async () => {
+    if (!editingDevice) return;
+    const id = editingDevice.d.id;
+    try {
+      await api.topo.updateDevice({ id, userName: dName.control.value.trim() || null, userType: dType.control.value || null, userCriticality: dCrit.control.value || null, userNotes: dNotes.control.value.trim() || null });
+      editingDevice = null;
+      deviceForm.hidden = true;
+      await loadInventory();
+      inventorySlot.querySelector(`tr[data-device-id="${id}"] .cell-actions button`)?.focus();
+    } catch (err) {
+      dMsg.replaceChildren(errorState(err, { title: 'No se pudieron guardar los datos del equipo' }));
+    }
+  });
+
   const paintNetworks = () => {
     networkSelect.replaceChildren(...(networks.length ? networks.map((n) => el('option', { value: String(n.id), selected: n.id === networkId, text: n.client ? `${n.name} · ${n.client}` : n.name })) : [el('option', { value: '', text: '— Registre una red —' })]));
     const n = networks.find((x) => x.id === networkId);
     networkInfo.textContent = n ? `${n.deviceCount} equipo(s) en el inventario · ${n.lastRunAt ? `último relevamiento: ${formatDateTime(n.lastRunAt)}` : 'sin relevamientos'}${n.location ? ` · ${n.location}` : ''}` : 'Registre la red (cliente o sitio) antes de relevarla: el inventario y los relevamientos quedan asociados a ella.';
-    deleteBtn.disabled = !n || Boolean(jobId);
-    networkSelect.disabled = Boolean(jobId);
+    deleteBtn.disabled = !n || Boolean(jobId) || plannerDirty;
+    networkSelect.disabled = Boolean(jobId) || plannerDirty;
   };
   const loadInventory = async () => {
     if (!networkId) return inventorySlot.replaceChildren();
     try {
       const devices = await api.topo.listDevices(networkId);
       if (signal.aborted) return;
-      inventorySlot.replaceChildren(el('section', { class: 'panel', 'aria-labelledby': 'topo-inv-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-inv-title', text: 'Inventario' }), el('p', { text: 'Datos observados en el último relevamiento de cada equipo. Tipo y sistema son estimaciones con su certeza.' })), inventoryTable(devices, state.ports)));
+      inventorySlot.replaceChildren(el('section', { class: 'panel', 'aria-labelledby': 'topo-inv-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-inv-title', text: 'Inventario' }), el('p', { text: 'Datos observados en el último relevamiento de cada equipo. Tipo y sistema son estimaciones con su certeza, salvo que usted indique el tipo. Con "Editar" puede agregar nombre, tipo, criticidad y notas.' })), inventoryTable(devices, state.ports, openDeviceForm)));
     } catch (err) {
       inventorySlot.replaceChildren(errorState(err, { title: 'No se pudo leer el inventario' }));
     }
@@ -234,6 +308,7 @@ export async function render({ signal }) {
   networkSelect.addEventListener('change', () => {
     networkId = Number(networkSelect.value) || null;
     resultSlot.replaceChildren();
+    if (editingDevice) closeDeviceForm();
     paintNetworks();
     loadInventory();
     refreshMap();
@@ -435,8 +510,10 @@ export async function render({ signal }) {
     activeTab = key;
     refreshMap();
   });
-  const [discoveryPanel, mapTabPanel] = tabSet.panels;
+  const [discoveryPanel, mapTabPanel, segTabPanel, planTabPanel] = tabSet.panels;
+  planTabPanel.append(plannerPanel.node);
   mapTabPanel.append(mapPanel.node);
+  segTabPanel.append(segmentsPanel.node);
   discoveryPanel.append(
     el('section', { class: 'panel', 'aria-labelledby': 'topo-scope-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-scope-title', text: 'Alcance y métodos' }), el('p', { text: 'Subredes de este equipo:' })), suggestBox, scopeField.node, el('div', { class: 'form-actions' }, previewBtn), previewSlot, routedCheck.node, methods),
     el('section', { class: 'panel', 'aria-labelledby': 'topo-auth-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-auth-title', text: 'Autorización' }), el('p', { text: 'Relevar una red sin autorización puede ser ilegal y disparar alertas de seguridad. La autorización queda registrada.' })), el('div', { class: 'form-row' }, authBy.node, authNote.node), authConfirm.node),
@@ -445,13 +522,14 @@ export async function render({ signal }) {
     liveSection,
     resultSlot,
     inventorySlot,
+    deviceForm,
     el('section', { class: 'panel', 'aria-labelledby': 'topo-limits-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-limits-title', text: 'Limitaciones del relevamiento' })), el('ul', { class: 'scope-list' }, LIMITATIONS.map((t) => el('li', { text: t })))),
   );
 
   return el(
     'div',
     { class: 'page' },
-    el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Topología y segmentación' }), el('p', { text: 'Relevamiento de redes autorizadas, inventario y mapa lógico, con el origen y la certeza de cada dato. No se modifica ningún equipo.' })),
+    el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Topología y segmentación' }), el('p', { text: 'Relevamiento de redes autorizadas, inventario, mapa lógico y segmentación, con el origen y la certeza de cada dato. No se modifica ningún equipo.' })),
     el('section', { class: 'panel', 'aria-labelledby': 'topo-net-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-net-title', text: 'Red' })), el('div', { class: 'form-actions' }, el('label', { for: 'topo-network', class: 'visually-hidden', text: 'Red registrada' }), networkSelect, newBtn, deleteBtn), networkInfo, newForm, networkMsg),
     tabSet.list,
     ...tabSet.panels,

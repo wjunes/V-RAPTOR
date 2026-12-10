@@ -90,9 +90,9 @@ Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, g
 
 ## 7. Topología
 
-> En desarrollo (fase 12, versión 1.2.0). Por ahora tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno) y el **mapa** de la red. La segmentación y el planificador llegan en las próximas etapas.
+> En desarrollo (fase 12, versión 1.2.0). Por ahora tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), el **mapa** de la red, el análisis de la **segmentación** y el **planificador** de propuestas. El análisis de seguridad y la simulación llegan en las próximas etapas.
 
-La red elegida arriba (cliente o sitio) es común a las dos pestañas: **Relevamiento** y **Topología**.
+La red elegida arriba (cliente o sitio) es común a las cuatro pestañas: **Relevamiento**, **Topología**, **Segmentación** y **Planificador**.
 
 ### Relevamiento
 
@@ -109,6 +109,8 @@ La red elegida arriba (cliente o sitio) es común a las dos pestañas: **Relevam
 
 **Inventario:** un equipo por fila, con IP, MAC (indica si es aleatoria), nombre, tipo y sistema estimados, servicios abiertos, cómo respondió y cuándo se vio por última vez. El tipo y el sistema son **estimaciones**: cada una indica su certeza (*Confirmado*, *Probable*, *Posible* o *No verificable*) y, en **Evidencias**, en qué se basa. Por ejemplo, el gateway de la tabla de rutas es un router confirmado; los puertos 9100 y 631 abiertos indican una impresora probable.
 
+**Sus datos de cada equipo:** con **Editar** (debajo de la IP) puede indicar el nombre, el tipo (reemplaza al estimado), la **criticidad** (crítico, normal o baja) y notas. Se guardan aparte de lo observado: los relevamientos siguientes no los cambian. La columna **Segmento** indica a qué segmento pertenece el equipo (ver Segmentación).
+
 **Qué no se ve:** equipos que no responden al ping ni a las conexiones y están en otra subred; equipos detrás de un firewall; la topología física (switches no administrables) y las VLAN. Un relevamiento cancelado o con errores se guarda como tal, con lo que se llegó a relevar.
 
 **En Linux:** usa `ip neigh` y el `ping` del sistema (paquetes `iproute2` e `iputils-ping`). Todavía no se validó en un equipo Linux real.
@@ -122,9 +124,39 @@ Mapa lógico armado con los relevamientos de la red: Internet arriba, después e
 - **Una subred no es necesariamente una VLAN:** el mapa no lo supone.
 - **Usar el mapa:** rueda del mouse o botones **+** y **−** para el zoom; arrastrar para moverlo; **Ajustar** para verlo completo. Con el teclado: `Tab` recorre los elementos, `Enter` los selecciona, las flechas desplazan. Al seleccionar un elemento, el panel de la derecha muestra sus datos y sus conexiones, cada una con el motivo por el que se dibuja.
 - **Buscar** por IP, nombre o MAC: resalta las coincidencias y centra el mapa en la primera.
-- **Filtros:** por tipo de equipo y por subred o grupo. El gateway se muestra siempre.
+- **Filtros:** por tipo de equipo, por subred o grupo y por VLAN (las que usted indicó en Segmentación). El gateway se muestra siempre.
+- Los segmentos con nombre o VLAN los muestran en su encabezado. Los segmentos que usted declaró tienen borde punteado y sus conexiones son *inferidas*: no se observaron desde este equipo.
 - **Tabla:** la misma información en forma de tabla, útil con lector de pantalla.
 - **Exportar SVG o PNG:** guarda el mapa tal como está filtrado. El archivo contiene direcciones y nombres de la red del cliente: compártalo solo con quien corresponda.
+
+### Segmentación
+
+Analiza cómo está dividida la red hoy. **Una subred no es necesariamente una VLAN**, y desde un solo equipo no se ve si hay filtrado entre segmentos ni entre equipos del mismo segmento.
+
+- **Segmentos:** cada uno con su subred, origen, VLAN, gateway, rango de direcciones asignables (y broadcast), sus equipos con el porcentaje del rango que ocupan, y si se relevó (completo o en parte).
+  - *Observado*: subred de una interfaz de este equipo en algún relevamiento, con el gateway de su tabla de rutas.
+  - *Declarado por el usuario*: con **Declarar segmento** indique una subred que conoce pero que no se ve desde este equipo (por ejemplo, la de los servidores, a la que se llega a través del router), con nombre, VLAN, gateway y notas opcionales. Los equipos del inventario que estén dentro pasan a ese segmento. En **Equipos sin segmento conocido**, el botón **Declarar como segmento** completa la subred por usted.
+  - Con **Editar**, a un segmento observado solo se le agregan nombre, VLAN y notas; **Quitar mis datos** los borra. Un segmento declarado se puede **eliminar**.
+- **VLAN:** la que usted indica queda como *configurada*. V-RAPTOR no la verifica: para eso hace falta leer los switches (versión futura con SNMP).
+- **Detecciones**, cada una con su certeza (*Confirmado*, *Probable*, *Posible*), sus evidencias y sus limitaciones: segmentos que se solapan; una IP vista con más de una MAC; varios gateways o routers en un segmento; equipos críticos junto a equipos de uso general (estaciones de trabajo, IoT, equipos con MAC aleatoria). La criticidad la indica usted en el inventario; si no la indicó, un servidor se toma como *posiblemente* crítico. *Revisar* marca lo que conviene mirar; *Informativo*, lo que puede ser normal.
+- **Información que falta:** segmentos no relevados o relevados en parte, relevamientos incompletos o sin ping, segmentos sin gateway y equipos cuya subred no se conoce. Que no haya detecciones no garantiza que la segmentación sea correcta.
+
+### Planificador
+
+Sirve para diseñar cómo debería quedar la red. **Una propuesta no modifica nada**: es un documento para revisar y, más adelante, simular y convertir en un plan de implementación.
+
+1. **Nueva propuesta:** póngale nombre y elija el punto de partida:
+   - *Plantilla recomendada*: Administración, Servidores críticos, Usuarios e Invitados, con reglas mínimas (invitados solo a Internet, DHCP y DNS; administración con protocolos seguros). Revise cada regla: la plantilla no conoce su red.
+   - *Copia de la segmentación actual*: las subredes, VLAN y equipos de la pestaña Segmentación.
+   - *Vacía*.
+2. **Segmentos propuestos:** con **Agregar segmento** o **Editar**, indique nombre, perfil, VLAN, subred IPv4, gateway, prefijo IPv6 (opcional, /64), descripción, aislamiento entre clientes y registro de accesos. **Sugerir direccionamiento** completa las subredes que faltan dentro del bloque base que usted indique (por defecto 10.20.0.0/16), sin pisar las actuales; muestra la sugerencia y la aplica solo si usted la confirma.
+3. **Equipos asignados:** elija el segmento de cada equipo del inventario, o use **Sugerir asignación** (según el tipo de cada equipo y los tipos de cada perfil; los de tipo desconocido quedan sin asignar).
+4. **Matriz de comunicación:** todo lo que no permite una regla está **denegado**. Para agregar una regla elija origen, destino (un segmento, Internet o *Gateway del segmento*: los servicios del propio router), los servicios y una **justificación** de al menos 10 caracteres. Las celdas verdes son lo permitido.
+5. **Validación:** a cada cambio se revisa el plan completo. Los *errores* (subredes que se solapan, gateway fuera de la subred, VLAN repetidas, rangos chicos, reglas sin justificación…) impiden aceptar la propuesta; los *avisos* (sin VLAN, VLAN 1, rango justo, un equipo crítico sin asignar…) conviene entenderlos.
+6. **Guardar como versión N:** cada vez se crea una versión nueva; las anteriores no cambian y se pueden abrir desde **Versión**. Puede guardar con errores para no perder el trabajo. Mientras haya cambios sin guardar no se puede cambiar de propuesta, de versión ni de red; **Descartar cambios** vuelve a la versión abierta.
+7. **Archivar** deja la propuesta en solo lectura (se puede desarchivar).
+
+**Perfiles de segmento** (al pie): los 10 perfiles (Administración, Servidores críticos, Invitados, Usuarios, Gestión de infraestructura, IoT, CCTV, VoIP, Laboratorio, DMZ) con sus valores por defecto. Puede editarlos o restablecer los de fábrica; los cambios no alteran las propuestas existentes.
 
 ## 8. Historial
 

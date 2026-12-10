@@ -1,6 +1,6 @@
 /**
  * Repositorio de topología (fase 12): redes registradas, corridas, observaciones,
- * inventario consolidado y registro de actividad. Esquema: migración v4.
+ * inventario consolidado, segmentos del usuario y registro de actividad. Esquema: migración v4.
  *
  * Consolidación del inventario (devices):
  * - Identidad: la MAC si se conoce ("mac:<MAC>"), si no la IP ("ip:<IP>"). Un equipo que se
@@ -65,6 +65,55 @@ const toDevice = (r) =>
     updatedAt: r.updated_at,
   };
 
+const toSegment = (r) =>
+  r && {
+    id: r.id,
+    networkId: r.network_id,
+    cidr: r.cidr,
+    family: r.family,
+    origin: r.origin,
+    name: r.name,
+    gateway: r.gateway,
+    vlanId: r.vlan_id,
+    vlanOrigin: r.vlan_origin,
+    profileKey: r.profile_key,
+    notes: r.notes,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+
+const toProfile = (r) =>
+  r && { id: r.id, key: r.key, name: r.name, description: r.description, builtin: r.builtin === 1, defaults: JSON.parse(r.defaults_json), createdAt: r.created_at, updatedAt: r.updated_at };
+
+const toProposal = (r) =>
+  r && {
+    id: r.id,
+    networkId: r.network_id,
+    name: r.name,
+    description: r.description,
+    acceptedVersion: r.accepted_version,
+    archivedAt: r.archived_at,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    lastVersion: r.last_version ?? null,
+  };
+
+const toVersion = (r, { withDocument = true } = {}) => {
+  if (!r) return r;
+  const validation = JSON.parse(r.validation_json);
+  return {
+    id: r.id,
+    proposalId: r.proposal_id,
+    version: r.version,
+    createdAt: r.created_at,
+    basedOnRunId: r.based_on_run_id,
+    note: r.note,
+    ...(withDocument ? { document: JSON.parse(r.document_json), validation } : { ok: validation.ok, errorCount: validation.errors.length, warningCount: validation.warnings.length }),
+  };
+};
+
+const DEVICE_USER_FIELDS = { userName: 'user_name', userType: 'user_type', userCriticality: 'user_criticality', userNotes: 'user_notes' };
+
 function uniqueViolation(err) {
   return /UNIQUE constraint failed/i.test(err?.message ?? '');
 }
@@ -99,6 +148,11 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
     const n = getNetwork(id);
     if (!n) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La red indicada no existe.', detail: `network ${id}` });
     return n;
+  };
+
+  const insertVersion = (proposalId, networkId, n, { document, validation, note = null, basedOnRunId = null }) => {
+    db.prepare('INSERT INTO proposal_versions (proposal_id, version, created_at, based_on_run_id, note, document_json, validation_json) VALUES (?, ?, ?, ?, ?, ?, ?)').run(proposalId, n, ts(), basedOnRunId, note, JSON.stringify(document), JSON.stringify(validation));
+    logActivity('proposal-version-created', networkId, { proposalId, version: n, ok: validation.ok, errors: validation.errors.length, warnings: validation.warnings.length });
   };
 
   return {
@@ -257,6 +311,132 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
         d.icmp = ping ? JSON.parse(ping.data_json) : null;
       }
       return devices.sort((a, b) => ipKey(a.ip).localeCompare(ipKey(b.ip)));
+    },
+
+    getDevice(id) {
+      return toDevice(db.prepare('SELECT * FROM devices WHERE id = ?').get(id));
+    },
+
+    /** Datos del usuario de un equipo (nombre, tipo, criticidad, notas). Lo observado no se toca. */
+    updateDevice(id, patch) {
+      const current = db.prepare('SELECT * FROM devices WHERE id = ?').get(id);
+      if (!current) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El equipo indicado no existe.', detail: `device ${id}` });
+      const fields = Object.keys(DEVICE_USER_FIELDS).filter((k) => k in patch);
+      if (fields.length) {
+        db.prepare(`UPDATE devices SET ${fields.map((k) => `${DEVICE_USER_FIELDS[k]} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...fields.map((k) => patch[k]), ts(), id);
+      }
+      return toDevice(db.prepare('SELECT * FROM devices WHERE id = ?').get(id));
+    },
+
+    /** Segmentos guardados: anotaciones de los observados (origin 'observed') y declarados (origin 'user'). */
+    listSegments(networkId) {
+      return db.prepare('SELECT * FROM segments WHERE network_id = ? ORDER BY id').all(networkId).map(toSegment);
+    },
+
+    /**
+     * Crea o reemplaza los datos del usuario de un segmento (clave: red y CIDR). La VLAN que
+     * indica el usuario queda con origen 'user' (configurada).
+     */
+    saveSegment(networkId, { cidr, family, origin, name = null, gateway = null, vlanId = null, notes = null }) {
+      requireNetwork(networkId);
+      db.prepare(
+        `INSERT INTO segments (network_id, cidr, family, origin, name, gateway, vlan_id, vlan_origin, notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (network_id, cidr) DO UPDATE SET origin = excluded.origin, name = excluded.name, gateway = excluded.gateway,
+           vlan_id = excluded.vlan_id, vlan_origin = excluded.vlan_origin, notes = excluded.notes, updated_at = excluded.updated_at`,
+      ).run(networkId, cidr, family, origin, name, gateway, vlanId, vlanId ? 'user' : null, notes, ts(), ts());
+      return toSegment(db.prepare('SELECT * FROM segments WHERE network_id = ? AND cidr = ?').get(networkId, cidr));
+    },
+
+    deleteSegment(networkId, cidr) {
+      requireNetwork(networkId);
+      return { deleted: db.prepare('DELETE FROM segments WHERE network_id = ? AND cidr = ?').run(networkId, cidr).changes > 0 };
+    },
+
+    /** Pares IP–MAC observados en la red (tabla de vecinos), por corrida. */
+    listIpMacs(networkId) {
+      return db
+        .prepare(
+          `SELECT DISTINCT o.run_id AS runId, r.started_at AS startedAt, o.ip, o.mac
+           FROM observations o JOIN discovery_runs r ON r.id = o.run_id
+           WHERE r.network_id = ? AND o.method = 'neighbor' AND o.ip IS NOT NULL AND o.mac IS NOT NULL
+           ORDER BY r.started_at, o.ip`,
+        )
+        .all(networkId)
+        .map((r) => ({ ...r }));
+    },
+
+    /* ---------- Perfiles de segmento ---------- */
+
+    /** Carga los perfiles iniciales que falten (no pisa los que el usuario editó). */
+    ensureProfiles(builtins) {
+      const ins = db.prepare('INSERT OR IGNORE INTO segment_profiles (key, name, description, builtin, defaults_json, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?)');
+      tx(() => {
+        for (const p of builtins) ins.run(p.key, p.name, p.description, JSON.stringify(p.defaults), ts(), ts());
+      });
+    },
+
+    listProfiles() {
+      return db.prepare('SELECT * FROM segment_profiles ORDER BY id').all().map(toProfile);
+    },
+
+    getProfile(key) {
+      return toProfile(db.prepare('SELECT * FROM segment_profiles WHERE key = ?').get(key));
+    },
+
+    updateProfile(key, { name, description, defaults }) {
+      const r = db.prepare('UPDATE segment_profiles SET name = ?, description = ?, defaults_json = ?, updated_at = ? WHERE key = ?').run(name, description, JSON.stringify(defaults), ts(), key);
+      if (r.changes === 0) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El perfil indicado no existe.', detail: `profile ${key}` });
+      return toProfile(db.prepare('SELECT * FROM segment_profiles WHERE key = ?').get(key));
+    },
+
+    /* ---------- Propuestas (versiones inmutables) ---------- */
+
+    listProposals(networkId) {
+      return db
+        .prepare(`SELECT p.*, (SELECT MAX(version) FROM proposal_versions v WHERE v.proposal_id = p.id) AS last_version FROM proposals p WHERE p.network_id = ? ORDER BY p.archived_at IS NOT NULL, p.updated_at DESC, p.id DESC`)
+        .all(networkId)
+        .map(toProposal);
+    },
+
+    getProposal(id) {
+      return toProposal(db.prepare(`SELECT p.*, (SELECT MAX(version) FROM proposal_versions v WHERE v.proposal_id = p.id) AS last_version FROM proposals p WHERE p.id = ?`).get(id));
+    },
+
+    /** Crea la propuesta con su versión 1. */
+    createProposal(networkId, { name, description = null }, firstVersion) {
+      requireNetwork(networkId);
+      return tx(() => {
+        const id = Number(db.prepare('INSERT INTO proposals (network_id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(networkId, name, description, ts(), ts()).lastInsertRowid);
+        insertVersion(id, networkId, 1, firstVersion);
+        return id;
+      });
+    },
+
+    updateProposal(id, patch) {
+      const fields = ['name', 'description', 'archived_at'].filter((k) => k in patch);
+      if (fields.length) db.prepare(`UPDATE proposals SET ${fields.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...fields.map((k) => patch[k]), ts(), id);
+      return this.getProposal(id);
+    },
+
+    /** Guarda una versión nueva (la siguiente). Las anteriores no cambian. */
+    saveVersion(proposalId, version) {
+      const p = this.getProposal(proposalId);
+      if (!p) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La propuesta indicada no existe.', detail: `proposal ${proposalId}` });
+      return tx(() => {
+        const n = (p.lastVersion ?? 0) + 1;
+        insertVersion(proposalId, p.networkId, n, version);
+        db.prepare('UPDATE proposals SET updated_at = ? WHERE id = ?').run(ts(), proposalId);
+        return n;
+      });
+    },
+
+    listVersions(proposalId) {
+      return db.prepare('SELECT * FROM proposal_versions WHERE proposal_id = ? ORDER BY version DESC').all(proposalId).map((r) => toVersion(r, { withDocument: false }));
+    },
+
+    getVersion(proposalId, version) {
+      return toVersion(db.prepare('SELECT * FROM proposal_versions WHERE proposal_id = ? AND version = ?').get(proposalId, version));
     },
 
     listActivity(networkId, { limit = 100 } = {}) {
