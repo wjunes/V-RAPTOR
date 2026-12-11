@@ -100,11 +100,13 @@ export const CERTAINTY = Object.freeze({
   probable: ['Probable', 'ok'],
   possible: ['Posible', 'warn'],
   unverifiable: ['No verificable', 'neutral'],
+  inferred: ['Inferido', 'warn'],
 });
 
 /** Tipos de enlace del mapa (fase 12, §3.3). */
 export const LINK_KIND = Object.freeze({
   physical: 'Físico confirmado',
+  'physical-probable': 'Físico probable',
   logical: 'Lógico confirmado',
   inferred: 'Inferido',
   unknown: 'Desconocido',
@@ -224,4 +226,60 @@ export const ISOLATION_OUTCOME = Object.freeze({
   timeout: ['Sin respuesta', 'ok'],
   unreachable: ['Inalcanzable', 'ok'],
   error: ['Error', 'neutral'],
+});
+
+/* ---------- SNMP (fase 12, bloque 11) ---------- */
+
+export const SNMP_VERSION = Object.freeze({ '2c': 'SNMPv2c', 3: 'SNMPv3' });
+export const SNMP_LEVEL = Object.freeze({ noAuthNoPriv: 'Sin autenticación ni cifrado', authNoPriv: 'Autenticación, sin cifrado', authPriv: 'Autenticación y cifrado' });
+export const SNMP_AUTH = Object.freeze({ md5: 'MD5', sha: 'SHA-1', sha224: 'SHA-224', sha256: 'SHA-256', sha384: 'SHA-384', sha512: 'SHA-512' });
+export const SNMP_PRIV = Object.freeze({ des: 'DES', aes128: 'AES-128', aes256b: 'AES-256 (Blumenthal)', aes256r: 'AES-256 (Reeder)' });
+
+/** Estado de un equipo leído y de cada tabla. */
+export const SNMP_STATUS = Object.freeze({
+  ok: ['Leído', 'ok'],
+  partial: ['Parcial', 'warn'],
+  failed: ['Falló', 'danger'],
+  cancelled: ['Cancelado', 'neutral'],
+  unavailable: ['No disponible', 'neutral'],
+  truncated: ['Incompleta (límite)', 'warn'],
+  error: ['Error', 'danger'],
+  skipped: ['No leída', 'neutral'],
+});
+
+export const SNMP_REASON = Object.freeze({
+  invalid: 'Datos no válidos',
+  timeout: 'Sin respuesta (tiempo de espera)',
+  auth: 'Credencial rechazada',
+  'agent-error': 'Error del agente',
+  protocol: 'Respuesta no válida',
+  socket: 'Error de red',
+  aborted: 'Cancelado',
+  closed: 'Sesión cerrada',
+  limit: 'Límite de valores',
+  unresponsive: 'Dejó de responder',
+  'not-needed': 'No hacía falta',
+  internal: 'Error interno',
+});
+
+/** Pasos de la lectura: las claves de las tablas que se leen (las mismas del proceso principal). */
+export const SNMP_STEP = Object.freeze({
+  start: 'Conectando',
+  system: 'Sistema (SNMPv2-MIB)',
+  ifTable: 'Interfaces',
+  ifXTable: 'Interfaces (nombres y velocidad)',
+  ipAddressTable: 'Direcciones IP',
+  ipAddrTable: 'Direcciones IP (tabla antigua)',
+  ipNetToPhysicalTable: 'Tabla ARP',
+  ipNetToMediaTable: 'Tabla ARP (tabla antigua)',
+  dot1dBasePortTable: 'Puertos de bridge',
+  dot1qVlanStaticTable: 'VLAN',
+  dot1qVlanCurrentTable: 'VLAN en uso',
+  dot1qPortVlanTable: 'VLAN nativa de cada puerto',
+  dot1qTpFdbTable: 'Tabla de reenvío (Q-BRIDGE)',
+  dot1dTpFdbTable: 'Tabla de reenvío (BRIDGE)',
+  lldpLocPortTable: 'Puertos LLDP',
+  lldpRemTable: 'Vecinos LLDP',
+  lldpRemManAddrTable: 'Direcciones de los vecinos LLDP',
+  cdpCacheTable: 'Vecinos CDP',
 });

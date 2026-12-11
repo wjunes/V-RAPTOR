@@ -225,4 +225,19 @@ test('modelo (11.4): lo leído entra en inventario, segmentación, seguridad y m
   assert.equal(link(byIp('10.0.0.1').id).kind, 'physical');
   assert.equal(link(host.id).kind, 'physical-probable');
   assert.match(map.svg, /Físico confirmado/);
+
+  // 11.5: uso (perfil) del segmento actual; se conserva si no se indica y se rechaza uno inexistente.
+  const base = { networkId, cidr: '10.0.0.0/24', name: 'Oficina', gateway: null, vlanId: 1, notes: null };
+  service.saveSegment({ ...base, profileKey: 'management' });
+  const segOf = () => service.getSegmentation({ networkId }).segments.find((x) => x.cidr === '10.0.0.0/24');
+  assert.equal(segOf().profileKey, 'management');
+  service.saveSegment({ ...base, name: 'Oficina central' });
+  assert.deepEqual([segOf().name, segOf().profileKey], ['Oficina central', 'management']);
+  assert.throws(() => service.saveSegment({ ...base, profileKey: 'inventado' }), { code: 'E_INVALID_ARG', message: /perfil/ });
+  service.saveSegment({ ...base, name: null, vlanId: null, profileKey: null });
+  assert.equal(segOf().profileKey, null);
+  // Con el uso «Administración» en la VLAN 1, el equipo de uso general visto en ella es un hallazgo.
+  service.saveSegment({ ...base, profileKey: 'management' });
+  const mgmt = service.getSecurity({ networkId }).findings.find((f) => f.rule === 'untrusted-in-management-vlan');
+  assert.ok(mgmt?.refs.devices.includes(host.id));
 });

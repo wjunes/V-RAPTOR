@@ -245,7 +245,8 @@ export function layoutTopology(model, L = LAYOUT) {
   }
   // Con enlaces físicos, la leyenda suma dos entradas.
   if (model.links.some((l) => l.kind === 'physical' || l.kind === 'physical-probable')) width = Math.max(width, 2 * L.margin + 5 * 170);
-  const height = maxBottom + L.margin + L.legendH;
+  // Los enlaces entre equipos (SNMP) pasan por debajo de los recuadros: más espacio abajo.
+  const height = maxBottom + L.margin + L.legendH + (model.links.some((l) => l.source) ? 40 : 0);
   return { width: Math.ceil(width), height: Math.ceil(height), positions: pos };
 }
 
@@ -290,9 +291,14 @@ export function renderTopologySvg(model, layout, { title, generatedAt = null }) 
     const s = LINK_STYLE[l.kind];
     const ca = center(a);
     const cb = center(b);
-    out.push(
-      `<line class="tm-link tm-link-${l.kind}" x1="${ca.x}" y1="${ca.bottom}" x2="${cb.x}" y2="${cb.top}" stroke="${l.kind === 'unknown' ? COLORS.unknown : COLORS.link}" stroke-width="${s.width}"${s.dash ? ` stroke-dasharray="${s.dash}"` : ''}><title>${esc(`${s.label}: ${l.basis}`)}</title></line>`,
-    );
+    const attrs = `stroke="${l.kind === 'unknown' ? COLORS.unknown : COLORS.link}" stroke-width="${s.width}"${s.dash ? ` stroke-dasharray="${s.dash}"` : ''}`;
+    const title = `<title>${esc(`${s.label}: ${l.basis}`)}</title>`;
+    if (l.source) {
+      // Enlace entre dos equipos (SNMP): curva por debajo de los dos, para no tapar los recuadros de la misma fila.
+      const yLow = Math.max(ca.bottom, cb.bottom);
+      const dip = 22 + Math.min(40, Math.abs(ca.x - cb.x) / 8);
+      out.push(`<path class="tm-link tm-link-${l.kind}" d="M ${ca.x} ${ca.bottom} C ${ca.x} ${yLow + dip}, ${cb.x} ${yLow + dip}, ${cb.x} ${cb.bottom}" fill="none" ${attrs}>${title}</path>`);
+    } else out.push(`<line class="tm-link tm-link-${l.kind}" x1="${ca.x}" y1="${ca.bottom}" x2="${cb.x}" y2="${cb.top}" ${attrs}>${title}</line>`);
   }
   out.push('</g>');
 

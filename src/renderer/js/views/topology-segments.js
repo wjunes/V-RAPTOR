@@ -5,13 +5,17 @@
  * gateway, VLAN y equipos; las detecciones con su certeza y evidencias; y la información que
  * falta. El usuario puede nombrar un segmento, indicar su VLAN (queda como "configurada", no
  * verificada) y declarar segmentos que no se observan desde este equipo. Lo observado no se edita.
+ *
+ * Con lecturas SNMP (bloque 11.5): tabla de VLAN observadas en los switches (nombre, switches y
+ * puertos, equipos, MAC sin relevar y subred inferida) y, en cada segmento, sus VLAN observadas.
+ * La relación subred–VLAN es inferida: el usuario puede adoptarla como VLAN configurada.
  */
 import { api } from '../api.js';
 import { el } from '../dom.js';
 import { errorState, infoAlert } from '../components/states.js';
 import { toneBadge } from '../components/metric-card.js';
 import { CERTAINTY, CRITICALITY, DEVICE_TYPE, SEGMENT_ORIGIN, labelOf, toneOf } from '../lib/labels.js';
-import { field, setError } from './topology-forms.js';
+import { field, selectField, setError } from './topology-forms.js';
 
 const LEVEL = { warning: ['Revisar', 'warn'], info: ['Informativo', 'neutral'] };
 
@@ -44,6 +48,8 @@ export function createSegmentsPanel({ signal, onChanged = () => {} }) {
   const fVlan = field('topo-seg-vlan', 'VLAN (opcional)', { placeholder: '1 a 4094', maxLength: 4, inputMode: 'numeric', hint: 'La VLAN que usted indica queda como "configurada": V-RAPTOR no la verifica.' });
   const fGateway = field('topo-seg-gateway', 'Gateway (opcional)', { placeholder: 'p. ej. 10.0.20.1', maxLength: 45 });
   const fNotes = field('topo-seg-notes', 'Notas (opcional)', { multiline: true, rows: 2, maxLength: 2000 });
+  const fProfile = selectField('topo-seg-profile', 'Uso del segmento (opcional)', [['', 'Sin indicar']], { hint: 'Perfil del Planificador que describe este segmento (por ejemplo, Administración o Invitados). Con SNMP se usa para detectar equipos de usuarios en la VLAN de gestión.' });
+  let profiles = [];
   const saveBtn = el('button', { type: 'button', class: 'btn btn-primary', text: 'Guardar' });
   const removeBtn = el('button', { type: 'button', class: 'btn btn-danger' });
   const cancelBtn = el('button', { type: 'button', class: 'btn', text: 'Cancelar' });
@@ -56,6 +62,7 @@ export function createSegmentsPanel({ signal, onChanged = () => {} }) {
     formTitle,
     formHint,
     el('div', { class: 'form-row' }, fCidr.node, fName.node, fVlan.node, fGateway.node),
+    el('div', { class: 'form-row' }, fProfile.node),
     fNotes.node,
     el('div', { class: 'form-actions' }, saveBtn, removeBtn, cancelBtn),
     formMsg,
@@ -92,6 +99,8 @@ export function createSegmentsPanel({ signal, onChanged = () => {} }) {
     fGateway.control.value = seg?.userGateway ?? '';
     fGateway.node.hidden = Boolean(seg?.observed);
     fNotes.control.value = seg?.notes ?? '';
+    fProfile.control.replaceChildren(el('option', { value: '', text: 'Sin indicar' }), ...profiles.map((p) => el('option', { value: p.key, text: p.name })));
+    fProfile.control.value = seg?.profileKey ?? '';
     formTitle.textContent = seg ? `Editar ${seg.cidr}` : 'Declarar segmento';
     formHint.textContent = seg?.observed
       ? 'Segmento observado: la subred, el gateway y los equipos salen de los relevamientos y no se editan. Puede agregar nombre, VLAN y notas.'
@@ -118,7 +127,7 @@ export function createSegmentsPanel({ signal, onChanged = () => {} }) {
     if (!cidr || fVlan.control.getAttribute('aria-invalid') === 'true') return;
     const seg = editing?.cidr ? data.segments.find((s) => s.cidr === editing.cidr) : null;
     try {
-      await api.topo.saveSegment({ networkId, cidr, name: fName.control.value.trim() || null, gateway: seg?.observed ? null : fGateway.control.value.trim() || null, vlanId: vlan, notes: fNotes.control.value.trim() || null });
+      await api.topo.saveSegment({ networkId, cidr, name: fName.control.value.trim() || null, gateway: seg?.observed ? null : fGateway.control.value.trim() || null, vlanId: vlan, notes: fNotes.control.value.trim() || null, profileKey: fProfile.control.value || null });
       closeForm(null);
       status.replaceChildren(infoAlert('Segmento guardado', el('p', { text: `Se guardaron los datos de ${cidr}.` })));
       await reload();
@@ -169,9 +178,15 @@ export function createSegmentsPanel({ signal, onChanged = () => {} }) {
                 el('span', { class: 'mono', text: s.cidr }),
                 el('div', {}, toneBadge(labelOf(SEGMENT_ORIGIN, s.origin), s.observed ? 'ok' : 'neutral')),
                 s.interfaces.length ? el('div', { class: 'field-hint', text: `Interfaz: ${s.interfaces.join(', ')}` }) : null,
+                s.profileKey ? el('div', { class: 'field-hint', text: `Uso: ${profiles.find((p) => p.key === s.profileKey)?.name ?? s.profileKey}` }) : null,
                 el('div', { class: 'cell-actions' }, edit),
               ),
-              el('td', {}, s.vlan ? [String(s.vlan.id), ' ', toneBadge('Configurada', 'neutral')] : el('span', { class: 'field-hint', text: 'Sin datos' })),
+              el(
+                'td',
+                { class: 'wrap' },
+                s.vlan ? [String(s.vlan.id), ' ', toneBadge('Configurada', 'neutral')] : el('span', { class: 'field-hint', text: 'Sin datos' }),
+                s.observedVlans ? el('div', { class: 'field-hint', text: `Observadas (SNMP): ${s.observedVlans.list.map((v) => `${v.vlan} (${v.devices} equipo${v.devices === 1 ? '' : 's'})`).join(', ')} de ${s.observedVlans.known} con VLAN conocida` }) : null,
+              ),
               el('td', { class: 'mono wrap' }, s.gateways.length ? s.gateways.join(', ') : s.userGateway ? [s.userGateway, el('span', { class: 'field-hint', text: ' (usuario)' })] : '—'),
               el('td', { class: 'wrap' }, el('span', { class: 'mono', text: `${s.range.first} – ${s.range.last}` }), el('div', { class: 'field-hint', text: `${s.range.usable} direcciones asignables${s.range.broadcast ? ` · broadcast ${s.range.broadcast}` : ''}` })),
               el('td', { class: 'wrap' }, deviceList(s.devices), s.usagePct !== null ? el('div', { class: 'field-hint', text: `${s.usagePct} % del rango` }) : null),
@@ -181,6 +196,70 @@ export function createSegmentsPanel({ signal, onChanged = () => {} }) {
         ),
       ),
     );
+  }
+
+  /** VLAN observadas en los switches leídos por SNMP. */
+  function observedVlansSection() {
+    if (!data.observedVlans?.length) return null;
+    const briefs = new Map([...data.segments.flatMap((x) => x.devices), ...data.groups.flatMap((g) => g.devices)].map((d) => [d.id, d]));
+    return el(
+      'section',
+      { class: 'panel', 'aria-labelledby': 'topo-seg-vlans-title' },
+      el('div', { class: 'panel-header' }, el('h2', { id: 'topo-seg-vlans-title', text: 'VLAN observadas (SNMP)' }), el('p', { text: 'Las VLAN configuradas en los switches leídos y los equipos vistos en cada una (tabla de reenvío). La subred de una VLAN es inferida por los equipos que se vieron en ella: puede adoptarla como VLAN configurada del segmento.' })),
+      el(
+        'div',
+        { class: 'table-wrap' },
+        el(
+          'table',
+          { class: 'data-table', id: 'topo-seg-vlans' },
+          el('caption', { class: 'visually-hidden', text: 'VLAN observadas en los switches' }),
+          el('thead', {}, el('tr', {}, ['VLAN', 'Switches y puertos', 'Equipos', 'Subred (inferida)'].map((h) => el('th', { scope: 'col', text: h })))),
+          el(
+            'tbody',
+            {},
+            data.observedVlans.map((v) =>
+              el(
+                'tr',
+                { dataset: { vlan: String(v.id) } },
+                el('th', { scope: 'row', class: 'wrap' }, el('strong', { text: String(v.id) }), v.names.length ? el('div', { text: v.names.join(' / ') }) : null, toneBadge('Observada', 'ok')),
+                el(
+                  'td',
+                  { class: 'wrap' },
+                  v.switches.length
+                    ? v.switches.map((sw) => el('div', {}, el('strong', { text: sw.name ?? sw.ip }), `: sin etiqueta ${sw.untaggedPorts.join(', ') || '—'}; con etiqueta ${sw.taggedPorts.join(', ') || '—'}`))
+                    : el('span', { class: 'field-hint', text: 'Solo en la tabla de reenvío' }),
+                ),
+                el('td', { class: 'wrap' }, deviceList(v.deviceIds.map((id) => briefs.get(id)).filter(Boolean)), v.unknownMacs ? el('div', { class: 'field-hint', text: `${v.unknownMacs} MAC sin relevar` }) : null),
+                el(
+                  'td',
+                  { class: 'wrap' },
+                  v.subnets.length
+                    ? v.subnets.map((sub) => {
+                        const seg = data.segments.find((x) => x.id === sub.segmentId);
+                        const adopt = seg && seg.vlan?.id !== v.id ? el('button', { type: 'button', class: 'btn', text: 'Adoptar como VLAN del segmento', 'aria-label': `Adoptar la VLAN ${v.id} como VLAN de ${seg.cidr}` }) : null;
+                        adopt?.addEventListener('click', () => adoptVlan(seg, v.id));
+                        return el('div', {}, el('span', { class: 'mono', text: sub.cidr ?? '—' }), ` · ${sub.devices} equipo(s) `, toneBadge('Inferida', 'warn'), seg?.vlan?.id === v.id ? [' ', toneBadge('Configurada', 'neutral')] : null, adopt ? [' ', adopt] : null);
+                      })
+                    : el('span', { class: 'field-hint', text: 'Sin equipos del inventario en esta VLAN' }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /** La VLAN observada pasa a ser la configurada del segmento (dato del usuario; se conservan nombre y notas). */
+  async function adoptVlan(seg, vlanId) {
+    try {
+      await api.topo.saveSegment({ networkId, cidr: seg.cidr, name: seg.name ?? null, gateway: seg.observed ? null : seg.userGateway ?? null, vlanId, notes: seg.notes ?? null });
+      status.replaceChildren(infoAlert('VLAN adoptada', el('p', { text: `${seg.cidr} queda con la VLAN ${vlanId} como configurada.` })));
+      await reload();
+      onChanged();
+    } catch (err) {
+      status.replaceChildren(errorState(err, { title: 'No se pudo guardar la VLAN del segmento' }));
+    }
   }
 
   function groupsSection() {
@@ -246,11 +325,12 @@ export function createSegmentsPanel({ signal, onChanged = () => {} }) {
     }
     declareBtn.disabled = false;
     try {
-      const next = await api.topo.getSegmentation(networkId);
+      const [next, profs] = await Promise.all([api.topo.getSegmentation(networkId), api.topo.listProfiles().catch(() => [])]);
       if (signal.aborted) return;
+      profiles = profs;
       data = next;
       tableSlot.replaceChildren(segmentsTable());
-      body.replaceChildren(...[groupsSection(), issuesSection(), gapsSection()].filter(Boolean));
+      body.replaceChildren(...[observedVlansSection(), groupsSection(), issuesSection(), gapsSection()].filter(Boolean));
     } catch (err) {
       tableSlot.replaceChildren(errorState(err, { title: 'No se pudo analizar la segmentación' }));
       body.replaceChildren();

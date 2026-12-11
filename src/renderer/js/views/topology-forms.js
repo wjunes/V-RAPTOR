@@ -3,10 +3,10 @@
  */
 import { el } from '../dom.js';
 
-export function field(id, label, { value = '', placeholder, hint, required, multiline, rows = 3, maxLength, inputMode } = {}) {
+export function field(id, label, { value = '', placeholder, hint, required, multiline, rows = 3, maxLength, inputMode, type = 'text' } = {}) {
   const control = multiline
     ? el('textarea', { id, class: 'input', rows: String(rows), placeholder, maxlength: maxLength, 'aria-describedby': `${id}-hint ${id}-error` })
-    : el('input', { id, class: 'input', type: 'text', autocomplete: 'off', value, placeholder, maxlength: maxLength, inputmode: inputMode, 'aria-describedby': `${id}-hint ${id}-error`, 'aria-required': required ? 'true' : null });
+    : el('input', { id, class: 'input', type, autocomplete: type === 'password' ? 'new-password' : 'off', spellcheck: type === 'password' ? 'false' : null, value, placeholder, maxlength: maxLength, inputmode: inputMode, 'aria-describedby': `${id}-hint ${id}-error`, 'aria-required': required ? 'true' : null });
   if (multiline) control.value = value;
   const error = el('span', { id: `${id}-error`, class: 'field-error' });
   const hintNode = el('span', { id: `${id}-hint`, class: 'field-hint', text: hint ?? '' });

@@ -121,7 +121,7 @@ No se avanza sin validar el anterior.
 | 11.2 ✔ | Migración v5 y credenciales con `safeStorage` (IPC, repositorio, pruebas). **Hecho** (2026-12-11): ver §13 |
 | 11.3 ✔ | Consulta e interpretación de las MIB de la §4; corrida SNMP con autorización, límites y cancelación. **Hecho** (2026-12-11): ver §13 |
 | 11.4 ✔ | Modelo: tipo del equipo, enlaces físicos, VLAN observadas, tabla ARP del router, detecciones y hallazgos. **Hecho** (2026-12-11): ver §13 |
-| 11.5 | Interfaz: panel SNMP, inventario, mapa, segmentación y seguridad |
+| 11.5 ✔ | Interfaz: panel SNMP, inventario, mapa, segmentación y seguridad. **Hecho** (2026-12-11): ver §13 |
 | 11.6 | Planificador, plan y exportaciones con los datos SNMP |
 | 11.7 | Validación final y aceptación; versión 1.3.0 |
 
@@ -254,4 +254,40 @@ No se avanza sin validar el anterior.
   - unitarias (`tests/unit/snmp-model.test.js`): tipo, prioridad del usuario, ARP, cada clase de enlace, troncal, tabla incompleta, LLDP informado por los dos extremos, VLAN y subredes, discrepancia, críticos confirmados, reglas de seguridad, mapa y filtro;
   - integración: corrida SNMP contra el agente y después inventario, segmentación, seguridad y mapa, verificando que el inventario de la base no cambia;
   - autoverificación: el inventario y la segmentación de la app real usan lo leído (125 de 125).
+  - `npm test`: 407 pruebas, 403 pasan y 4 se omiten (las mismas).
+
+### 11.5 (2026-12-11)
+
+- **Panel SNMP** (`views/topology-snmp.js`), en la pestaña Relevamiento, entre el relevamiento y el inventario:
+  - **Credenciales de la red:** lista sin secretos (versión, usuario, nivel, protocolos; aviso «Sin cifrar» en v2c y en v3 sin cifrado), crear, cambiar y eliminar con confirmación.
+    - Al cambiar, el nombre se edita solo; la definición y el secreto se escriben completos de nuevo si se marca la opción.
+    - Los campos de secretos son de tipo contraseña y se borran después de guardar, de cancelar o de iniciar la consulta.
+    - Sin almacén seguro se explica el motivo (sin llavero en Linux: modo `basic_text`) y no se puede crear una credencial.
+  - **Consulta:**
+    - destinos escritos, una IP por línea con comentarios después de «#», hasta 32;
+    - «Agregar sugeridos del inventario»: routers, switches, firewalls, AP y equipos ya consultados;
+    - una credencial guardada, o una sin guardar escrita para esa consulta;
+    - autorización obligatoria, progreso por equipo y paso (tabla que se lee), cancelación y resultado por equipo con su motivo.
+    - Mientras corre no se puede cambiar de red.
+  - **Consultas anteriores:** por equipo, la credencial (nombre y versión, y si estaba guardada), el resultado con su motivo, el estado de las tablas, y los pedidos, valores y duración.
+- **Inventario:**
+  - columna «Switch y puerto (SNMP)» con el switch, el puerto, la VLAN y la certeza de cada ubicación, más un aviso cuando hay otros equipos en el mismo puerto;
+  - en los equipos consultados, una marca y el resumen de la lectura;
+  - «Ver lo leído» abre el detalle desde la corrida: descripción, ubicación, empresa, tipo estimado con su evidencia, enrutamiento, interfaces, VLAN con sus puertos, vecinos LLDP/CDP y la cantidad de entradas de reenvío y ARP.
+  - La MAC agregada por la tabla ARP se marca como tal.
+- **Mapa:**
+  - los enlaces entre equipos se dibujan como curvas por debajo de los recuadros, para no taparlos;
+  - en las propiedades, cada conexión lleva los puertos («puerto local → puerto remoto»);
+  - la vista de tabla suma «Enlaces entre equipos (lectura SNMP)», con los dos extremos, sus puertos, el tipo y el fundamento, y la lista de vecinos LLDP/CDP no relevados.
+- **Segmentación:**
+  - en la columna VLAN de cada segmento, sus VLAN observadas;
+  - tabla «VLAN observadas (SNMP)»: nombre, switches con puertos sin y con etiqueta, equipos, MAC sin relevar y subred *inferida*, con un botón para adoptarla como VLAN configurada del segmento (S-D7: solo pasa a configurada si el usuario lo decide);
+  - la discrepancia aparece entre las detecciones.
+- **Uso del segmento (corrección del 11.4):** la regla «usuarios en la VLAN de gestión» necesita saber cuál es el segmento de gestión, pero la columna `segments.profile_key` (v4) no se podía cargar desde la interfaz. El formulario del segmento suma «Uso del segmento», un perfil del Planificador.
+  - `topo:saveSegment` admite `profileKey`, opcional: si no se envía, se conserva el actual.
+  - El servicio rechaza un perfil inexistente.
+- **Seguridad:** las reglas nuevas aparecen solas (mismo formato de 1.2.0); se agrega una limitación que explica de dónde salen los hallazgos SNMP y cuál es la VLAN de gestión.
+- **Pruebas:**
+  - integración: el uso del segmento (guardar, conservar, rechazar, quitar) y el hallazgo de la VLAN de gestión con él;
+  - autoverificación, 130 de 130: el panel con las credenciales y las consultas, sin secretos en pantalla; una consulta iniciada desde el panel; el detalle de lo leído desde el inventario; el vecino no relevado en el mapa y las VLAN observadas en la segmentación.
   - `npm test`: 407 pruebas, 403 pasan y 4 se omiten (las mismas).

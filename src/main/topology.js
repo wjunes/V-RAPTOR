@@ -313,6 +313,9 @@ export function createTopologyService({
         'Los hallazgos de la red actual se basan en lo que se ve desde este equipo: relevamientos, segmentación y verificaciones de aislamiento.',
         'Un puerto abierto o una subred compartida es una condición de riesgo, no una vulnerabilidad confirmada: no se identifica el software ni su versión.',
         'El filtrado entre segmentos solo se confirma con la verificación de aislamiento, desde el segmento que debería estar aislado.',
+        snmp.available
+          ? 'Los hallazgos SNMP salen de la última lectura de cada equipo consultado: la credencial con que respondió y las VLAN de su tabla de reenvío. La VLAN de gestión es la del segmento al que usted le indicó el uso «Administración» o «Gestión de infraestructura».'
+          : 'Sin lecturas SNMP no se evalúan las VLAN observadas ni las credenciales SNMP de los equipos.',
         runs.length ? null : 'No hay relevamientos de esta red: el análisis está vacío porque no hay datos, no porque no haya riesgos.',
       ].filter(Boolean),
     };
@@ -556,17 +559,20 @@ export function createTopologyService({
   }
 
   /** Guarda los datos del usuario de un segmento: anotación de uno observado o segmento declarado. */
-  function saveSegment({ networkId, cidr, name, gateway, vlanId, notes }) {
+  function saveSegment({ networkId, cidr, name, gateway, vlanId, notes, profileKey }) {
     requireNetwork(networkId);
+    // Perfil del segmento actual (bloque 11.5): dice, por ejemplo, cuál es el de gestión. undefined = no cambia.
+    if (profileKey && !listProfiles().some((p) => p.key === profileKey)) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El perfil indicado no existe.', detail: `perfil ${profileKey}` });
     const derived = deriveSegments({ runs: repo.listRuns(networkId), stored: [] });
     const pre = validateSegmentInput({ cidr });
     const observed = pre.ok && derived.segments.get(`s:${pre.cidr}`)?.observed === true;
     const v = validateSegmentInput({ cidr, gateway, observed });
     if (!v.ok) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: v.error, detail: 'segmento no válido' });
     const clean = (t) => (t && t.trim() ? t.trim() : null);
-    const data = { name: clean(name), gateway: observed ? null : clean(gateway), vlanId: vlanId ?? null, notes: clean(notes) };
+    const data = { name: clean(name), gateway: observed ? null : clean(gateway), vlanId: vlanId ?? null, notes: clean(notes), profileKey };
+    const keepsProfile = profileKey === undefined && repo.listSegments(networkId).some((x) => x.cidr === v.cidr && x.profileKey);
     // Un observado sin datos del usuario no necesita fila.
-    if (observed && !data.name && !data.vlanId && !data.notes) {
+    if (observed && !data.name && !data.vlanId && !data.notes && !profileKey && !keepsProfile) {
       repo.deleteSegment(networkId, v.cidr);
       return { cidr: v.cidr, origin: 'observed', saved: false };
     }

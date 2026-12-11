@@ -239,6 +239,26 @@ async function rendererProbe(args = {}) {
     const seg = await window.vraptor.topo.getSegmentation({ networkId: topoNetId });
     const sw = devs.data?.find((d) => d.ip === '127.0.0.1');
     r.snmpModel = { type: sw?.inferredType ?? null, certainty: sw?.inferredTypeCertainty ?? null, reading: sw?.snmp?.reading?.system?.name ?? null, vlans: seg.data?.observedVlans?.map((v) => v.id) ?? null };
+
+    // Bloque 11.5: el panel SNMP y el inventario en la interfaz; una consulta iniciada desde el panel.
+    r.snmpPanel = await waitFor(() => {
+      const creds = [...main.querySelectorAll('#topo-snmp-creds li')].map((li) => li.querySelector('strong')?.textContent);
+      const runs = main.querySelectorAll('#topo-snmp-runs details').length;
+      const row = [...main.querySelectorAll('#topo-inventory tbody tr')].find((tr) => tr.textContent.includes('Consultado por SNMP'));
+      return creds.includes('Agente de prueba') && runs >= 1 && row ? { creds, runs, row: row.textContent.slice(0, 300), leak: snmpSecrets.some((x) => main.textContent.includes(x)) } : null;
+    }, 10000);
+    const credOpt = [...(main.querySelector('#topo-snmp-cred')?.options ?? [])].find((o) => o.textContent.startsWith('Agente de prueba'));
+    if (credOpt) main.querySelector('#topo-snmp-cred').value = credOpt.value;
+    main.querySelector('#topo-snmp-targets').value = '127.0.0.1 # agente de prueba';
+    main.querySelector('#topo-snmp-auth-by').value = 'Autoverificación (panel)';
+    main.querySelector('#topo-snmp-auth-ok').click();
+    main.querySelector('#topo-snmp-start')?.click();
+    r.snmpPanelRun = await waitFor(() => (main.querySelectorAll('#topo-snmp-runs details').length >= 2 && !main.querySelector('#topo-snmp-start').hidden ? main.querySelector('#topo-snmp-runs details summary')?.textContent : null), 20000);
+    [...main.querySelectorAll('#topo-inventory button')].find((b) => b.textContent === 'Ver lo leído')?.click();
+    r.snmpReading = await waitFor(() => {
+      const sec = main.querySelector('#topo-snmp-reading section');
+      return sec && sec.textContent.includes('camaras') ? { title: sec.querySelector('h2')?.textContent, neighbors: sec.textContent.includes('router-prueba') } : null;
+    }, 5000);
   }
 
   // Topología: mapa, selección, tabla equivalente y exportación.
@@ -251,6 +271,7 @@ async function rendererProbe(args = {}) {
   r.topoProps = await waitFor(() => main.querySelector('.topo-map-props h3')?.textContent ?? null, 3000);
   topoBtn('Tabla')?.click();
   r.topoTable = await waitFor(() => (main.querySelector('#topo-map-table') && !main.querySelector('#topo-map-table').closest('[hidden]') ? [...main.querySelectorAll('#topo-map-table tbody tr')].map((tr) => tr.firstElementChild.textContent) : null), 3000);
+  r.snmpUnsurveyed = args.snmpCredential ? await waitFor(() => main.querySelector('#topo-map-unsurveyed')?.textContent ?? null, 3000) : null;
   r.topoExportSvg = await window.vraptor.topo.exportMap({ networkId: topoNetId, filter: { types: null, segments: null }, format: 'svg' });
   r.topoExportPng = await window.vraptor.topo.exportMap({ networkId: topoNetId, filter: { types: null, segments: null }, format: 'png' });
   r.topoBadFilter = await window.vraptor.topo.getMap({ networkId: topoNetId, filter: { types: ['<script>'], segments: null } });
@@ -258,6 +279,7 @@ async function rendererProbe(args = {}) {
   // Segmentación: declarar un segmento con VLAN desde la interfaz, filtro por VLAN del mapa, rechazos.
   main.querySelector('#topo-tab-segmentacion')?.click();
   r.topoSegReady = await waitFor(() => (main.querySelector('#topo-seg-gaps, #topo-seg-issues') && !main.querySelector('#topo-panel-segmentacion').hidden ? true : null), 5000);
+  r.snmpSegVlans = args.snmpCredential ? await waitFor(() => main.querySelector('#topo-seg-vlans tr[data-vlan="20"]')?.textContent ?? null, 3000) : null;
   topoBtn('Declarar segmento')?.click();
   main.querySelector('#topo-seg-cidr').value = '127.0.0.0/8';
   main.querySelector('#topo-seg-name').value = 'Bucle local';
@@ -555,6 +577,11 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
       check('SNMP: consulta de punta a punta al agente de prueba (SNMPv3 con DES, credencial guardada)', r.snmpStart?.ok && run?.status === 'completed' && run.kind === 'snmp' && run.authorizedBy === 'Autoverificación' && run.details.targets[0]?.credential?.name === 'Agente de prueba', run ?? r.snmpStart);
       check('SNMP: interpreta sistema, VLAN, tabla de reenvío y LLDP', dev?.system?.name === 'agente-prueba' && dev.vlans?.length === 2 && dev.fdb?.length === 5 && dev.lldp?.neighbors?.[0]?.sysName === 'router-prueba' && dev.lldp.neighbors[0].managementAddresses?.[0] === '10.0.0.1', dev && { system: dev.system, vlans: dev.vlans?.length, fdb: dev.fdb?.length, lldp: dev.lldp?.neighbors });
       check('SNMP: la corrida guardada no incluye secretos', r.snmpRunLeak === false, r.snmpRunLeak);
+      check('SNMP: panel con credenciales y consultas, e inventario con el equipo consultado, sin secretos en pantalla', r.snmpPanel?.leak === false, r.snmpPanel);
+      check('SNMP: consulta iniciada desde el panel', /Completa/.test(r.snmpPanelRun ?? '') && /Autoverificación \(panel\)/.test(r.snmpPanelRun), r.snmpPanelRun);
+      check('SNMP: detalle de lo leído (VLAN y vecinos) desde el inventario', r.snmpReading?.neighbors === true && /agente-prueba/.test(r.snmpReading.title ?? ''), r.snmpReading);
+      check('SNMP: el mapa lista el vecino LLDP no relevado', /router-prueba/.test(r.snmpUnsurveyed ?? ''), r.snmpUnsurveyed);
+      check('SNMP: la segmentación muestra las VLAN observadas', /camaras/.test(r.snmpSegVlans ?? '') && /Observada/.test(r.snmpSegVlans), r.snmpSegVlans);
       check('SNMP: el inventario y la segmentación usan lo leído (switch probable, VLAN observadas)', r.snmpModel?.type === 'switch' && r.snmpModel.certainty === 'probable' && r.snmpModel.reading === 'agente-prueba' && JSON.stringify(r.snmpModel.vlans) === '[1,20]', r.snmpModel);
     }
     check('Topología: rechaza caracteres no permitidos en el alcance', r.topoInjection?.error?.code === 'E_INVALID_ARG', r.topoInjection);

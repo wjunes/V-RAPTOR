@@ -7,6 +7,10 @@
  * selección con panel de propiedades, filtros, búsqueda y la vista de tabla para teclado y
  * lectores de pantalla. El SVG llega con todo el texto escapado y se importa como documento
  * XML (nunca como HTML).
+ *
+ * Con lecturas SNMP (bloque 11.5): enlaces físicos e inferidos entre equipos, con el puerto de cada
+ * extremo, en el mapa, en las propiedades y en una tabla propia; y los vecinos LLDP/CDP que no
+ * están en el inventario.
  */
 import { api } from '../api.js';
 import { el } from '../dom.js';
@@ -74,7 +78,7 @@ export function createMapPanel({ signal }) {
     typeBox,
     segBox,
     vlanBox,
-    el('p', { class: 'field-hint', text: 'Los gateways se muestran siempre. Las VLAN son las que indicó el usuario en la pestaña Segmentación; V-RAPTOR no las verifica.' }),
+    el('p', { class: 'field-hint', text: 'Los gateways se muestran siempre. Las VLAN del filtro son las que indicó el usuario en la pestaña Segmentación; las observadas por SNMP están en esa pestaña.' }),
   );
 
   /* Mapa, propiedades y tabla */
@@ -174,6 +178,12 @@ export function createMapPanel({ signal }) {
   const labelFor = (id) => (id === 'internet' ? 'Internet' : container(id)?.label ?? (nodeById(id) ? `${nodeById(id).ip}${nodeById(id).name ? ` (${nodeById(id).name})` : ''}` : id));
   const linksOf = (id) => data.model.links.filter((l) => l.from === id || l.to === id);
   const row = (k, v) => [el('dt', { text: k }), el('dd', {}, v ?? '—')];
+  /** Puertos de un enlace SNMP vistos desde el elemento id: «puerto local → puerto remoto». */
+  const portsOf = (l, id) => {
+    if (!l.source) return '';
+    const [mine, other] = l.from === id ? [l.fromPort, l.toPort] : [l.toPort, l.fromPort];
+    return mine || other ? ` (${mine ?? 'puerto desconocido'} → ${other ?? 'puerto desconocido'})` : '';
+  };
 
   function select(id) {
     selected = id;
@@ -218,7 +228,7 @@ export function createMapPanel({ signal }) {
     props.replaceChildren(
       ...content,
       links.length ? el('h4', { text: 'Conexiones' }) : null,
-      links.length ? el('ul', { class: 'scope-list' }, links.map((l) => el('li', {}, el('strong', { text: labelFor(l.from === id ? l.to : l.from) }), ` · ${LINK_KIND[l.kind]}. ${l.basis}`))) : null,
+      links.length ? el('ul', { class: 'scope-list' }, links.map((l) => el('li', {}, el('strong', { text: labelFor(l.from === id ? l.to : l.from) }), ` · ${LINK_KIND[l.kind]}${portsOf(l, id)}. ${l.basis}`))) : null,
     );
   }
 
@@ -262,6 +272,8 @@ export function createMapPanel({ signal }) {
         rows.push({ id, name: `${n.ip}${n.name ? ` · ${n.name}` : ''}${n.isSelf ? ' · este equipo' : ''}`, type: typeText(n) });
       }
     }
+    const physical = m.links.filter((l) => l.source);
+    const unsurveyed = m.snmp?.unsurveyed ?? [];
     tableSlot.replaceChildren(
       el(
         'div',
@@ -281,6 +293,22 @@ export function createMapPanel({ signal }) {
           ),
         ),
       ),
+      physical.length
+        ? el(
+            'div',
+            { class: 'table-wrap' },
+            el(
+              'table',
+              { class: 'data-table', id: 'topo-map-links' },
+              el('caption', { text: 'Enlaces entre equipos (lectura SNMP)' }),
+              el('thead', {}, el('tr', {}, ['Desde', 'Puerto', 'Hasta', 'Puerto', 'Enlace', 'Fundamento'].map((h) => el('th', { scope: 'col', text: h })))),
+              el('tbody', {}, physical.map((l) => el('tr', {}, el('th', { scope: 'row', class: 'wrap', text: labelFor(l.from) }), el('td', { class: 'wrap', text: l.fromPort ?? '—' }), el('td', { class: 'wrap', text: labelFor(l.to) }), el('td', { class: 'wrap', text: l.toPort ?? '—' }), el('td', {}, toneBadge(LINK_KIND[l.kind], l.certainty === 'confirmed' ? 'ok' : 'warn')), el('td', { class: 'wrap', text: l.basis })))),
+            ),
+          )
+        : null,
+      unsurveyed.length
+        ? el('div', { class: 'stack' }, el('h3', { text: 'Vecinos LLDP/CDP no relevados' }), el('ul', { class: 'scope-list', id: 'topo-map-unsurveyed' }, unsurveyed.map((n) => el('li', {}, el('strong', { text: n.name ?? n.chassis ?? 'Sin nombre' }), ` (${n.protocol}${n.addresses.length ? `, ${n.addresses.join(', ')}` : ''}), en ${n.from.name ?? n.from.ip} ${n.from.port}${n.port ? ` → ${n.port}` : ''}. No está en el inventario: releve su subred para ubicarlo.`))))
+        : null,
     );
   }
 

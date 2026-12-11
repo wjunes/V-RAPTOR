@@ -399,7 +399,7 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
      * Crea o reemplaza los datos del usuario de un segmento (clave: red y CIDR). La VLAN que
      * indica el usuario queda con origen 'user' (configurada).
      */
-    saveSegment(networkId, { cidr, family, origin, name = null, gateway = null, vlanId = null, notes = null }) {
+    saveSegment(networkId, { cidr, family, origin, name = null, gateway = null, vlanId = null, notes = null, profileKey = undefined }) {
       requireNetwork(networkId);
       db.prepare(
         `INSERT INTO segments (network_id, cidr, family, origin, name, gateway, vlan_id, vlan_origin, notes, created_at, updated_at)
@@ -407,6 +407,8 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
          ON CONFLICT (network_id, cidr) DO UPDATE SET origin = excluded.origin, name = excluded.name, gateway = excluded.gateway,
            vlan_id = excluded.vlan_id, vlan_origin = excluded.vlan_origin, notes = excluded.notes, updated_at = excluded.updated_at`,
       ).run(networkId, cidr, family, origin, name, gateway, vlanId, vlanId ? 'user' : null, notes, ts(), ts());
+      // El perfil se cambia solo si se indica (undefined = se conserva).
+      if (profileKey !== undefined) db.prepare('UPDATE segments SET profile_key = ? WHERE network_id = ? AND cidr = ?').run(profileKey, networkId, cidr);
       return toSegment(db.prepare('SELECT * FROM segments WHERE network_id = ? AND cidr = ?').get(networkId, cidr));
     },
 

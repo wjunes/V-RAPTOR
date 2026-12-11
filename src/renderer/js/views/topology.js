@@ -9,6 +9,8 @@
  * Seguridad (bloque 7): hallazgos y verificación de aislamiento (views/topology-security.js).
  * Planificador (bloque 6): propuestas con versiones, matriz de comunicación (views/topology-planner.js).
  * Plan de implementación (bloque 9): plan de la versión aceptada y exportaciones (views/topology-plan.js).
+ * SNMP (bloque 11.5): panel de credenciales y consulta en Relevamiento (views/topology-snmp.js); en el
+ * inventario, lo leído de cada equipo consultado y el switch y el puerto donde se vio cada equipo.
  * En el inventario, el usuario puede indicar nombre, tipo, criticidad y notas de cada equipo:
  * quedan en campos propios y los relevamientos siguientes no los pisan.
  */
@@ -17,12 +19,13 @@ import { el } from '../dom.js';
 import { errorState, infoAlert } from '../components/states.js';
 import { metricCard, toneBadge } from '../components/metric-card.js';
 import { formatDateTime, formatMs } from '../lib/format.js';
-import { CERTAINTY, CRITICALITY, DEVICE_TYPE, DISCOVERY_STAGE, TEST_STATUS, labelOf, toneOf, portsText } from '../lib/labels.js';
+import { CERTAINTY, CRITICALITY, DEVICE_TYPE, DISCOVERY_STAGE, SNMP_VERSION, TEST_STATUS, labelOf, toneOf, portsText } from '../lib/labels.js';
 import { createMapPanel } from './topology-map.js';
 import { createSegmentsPanel } from './topology-segments.js';
 import { createPlannerPanel } from './topology-planner.js';
 import { createSecurityPanel } from './topology-security.js';
 import { createImplementationPanel } from './topology-plan.js';
+import { createSnmpPanel } from './topology-snmp.js';
 import { check, field, selectField, setError } from './topology-forms.js';
 
 const TABS = [
@@ -65,7 +68,7 @@ const LIMITATIONS = [
   'Un equipo puede estar conectado y no responder al ping: muchos sistemas y firewalls lo bloquean.',
   'Un firewall puede bloquear las conexiones de prueba; un puerto filtrado no aparece como abierto.',
   'Las VLAN separan los segmentos: desde este equipo solo se ven directamente los equipos de sus propias subredes.',
-  'Los switches no administrables no se ven: la topología física no se puede deducir desde un solo equipo.',
+  'Los switches no administrables no se ven. La topología física sale solo de la lectura SNMP de los switches administrables (panel SNMP).',
   'Las MAC de equipos en otras subredes no se conocen (la tabla de vecinos solo tiene los de las subredes conectadas).',
   'Las clasificaciones son estimaciones basadas en evidencias; cada una indica su certeza.',
 ];
@@ -96,7 +99,34 @@ function evidenceDetails(d) {
   );
 }
 
-function inventoryTable(devices, ports, onEdit) {
+/** Dónde se vio el equipo (tabla de reenvío de los switches) y, si se lo consultó, lo leído. */
+function snmpCell(d, onShowReading) {
+  const s = d.snmp;
+  if (!s) return '—';
+  const parts = [];
+  for (const l of s.locations ?? []) {
+    parts.push(el('div', {}, `${l.switchName ?? l.switchIp}, ${l.port}${l.vlan ? ` · VLAN ${l.vlan}` : ''} `, certaintyBadge(l.certainty), l.alone ? null : el('span', { class: 'field-hint', text: ' (con otros equipos en el puerto)' })));
+  }
+  const vlans = [...new Set((s.vlans ?? []).map((v) => v.vlan))];
+  if (vlans.length && !(s.locations ?? []).length) parts.push(el('div', { text: `VLAN observada: ${vlans.join(', ')}` }));
+  if (s.reading) {
+    const r = s.reading;
+    const btn = el('button', { type: 'button', class: 'btn', text: 'Ver lo leído', 'aria-label': `Ver lo leído por SNMP de ${d.ip}` });
+    btn.addEventListener('click', () => onShowReading(d, btn));
+    parts.push(
+      el(
+        'div',
+        {},
+        toneBadge('Consultado por SNMP', 'ok'),
+        el('div', { class: 'field-hint', text: `${r.system.name ?? 'Sin nombre'} · ${formatDateTime(r.observedAt)} · ${labelOf(SNMP_VERSION, r.credential?.version)}${r.vlans.length ? ` · VLAN ${r.vlans.join(', ')}` : ''}${r.neighbors ? ` · ${r.neighbors} vecino(s)` : ''}` }),
+        el('div', { class: 'cell-actions' }, btn),
+      ),
+    );
+  }
+  return parts.length ? parts : '—';
+}
+
+function inventoryTable(devices, ports, onEdit, onShowReading) {
   if (!devices.length) return infoAlert('Sin equipos', el('p', { text: 'Esta red todavía no tiene equipos relevados.' }));
   const service = new Map(ports.map((p) => [p.port, p.service]));
   return el(
@@ -106,7 +136,7 @@ function inventoryTable(devices, ports, onEdit) {
       'table',
       { class: 'data-table', id: 'topo-inventory' },
       el('caption', { class: 'visually-hidden', text: 'Inventario de equipos relevados' }),
-      el('thead', {}, el('tr', {}, ['IP', 'MAC', 'Nombre', 'Tipo y criticidad', 'Sistema estimado', 'Segmento', 'Servicios abiertos', 'Respuesta', 'Evidencias', 'Visto por última vez'].map((h) => el('th', { scope: 'col', text: h })))),
+      el('thead', {}, el('tr', {}, ['IP', 'MAC', 'Nombre', 'Tipo y criticidad', 'Sistema estimado', 'Segmento', 'Switch y puerto (SNMP)', 'Servicios abiertos', 'Respuesta', 'Evidencias', 'Visto por última vez'].map((h) => el('th', { scope: 'col', text: h })))),
       el(
         'tbody',
         {},
@@ -117,7 +147,7 @@ function inventoryTable(devices, ports, onEdit) {
             'tr',
             { dataset: { deviceId: String(d.id) } },
             el('td', {}, el('span', { class: 'mono', text: d.ip ?? '—' }), el('div', { class: 'cell-actions' }, edit)),
-            el('td', { class: 'mono' }, d.mac ?? '—', d.macRandom ? el('span', { class: 'field-hint', text: ' (aleatoria)' }) : null),
+            el('td', { class: 'mono' }, d.mac ?? '—', d.macRandom ? el('span', { class: 'field-hint', text: ' (aleatoria)' }) : null, d.snmp?.macOrigin === 'snmp-arp' ? el('span', { class: 'field-hint', text: ' (tabla ARP, SNMP)' }) : null),
             el('td', {}, d.userName ?? d.hostname ?? '—', d.userName ? el('span', { class: 'field-hint', text: ' (usuario)' }) : null),
             el(
               'td',
@@ -129,6 +159,7 @@ function inventoryTable(devices, ports, onEdit) {
             ),
             el('td', {}, d.inferredOs ? [d.inferredOs, ' ', certaintyBadge(d.inferredOsCertainty)] : '—'),
             el('td', { class: 'wrap', text: d.segmentLabel ?? '—' }),
+            el('td', { class: 'wrap' }, snmpCell(d, onShowReading)),
             el('td', { class: 'wrap', text: portsText(d.openPorts.map((p) => `${p} ${service.get(p) ?? ''}`.trim()), d.tcpProbed) ?? '—' }),
             el('td', { text: responseText(d) }),
             el('td', { class: 'wrap' }, evidenceDetails(d)),
@@ -172,10 +203,11 @@ export async function render({ signal }) {
   let [state, networks, suggestions] = await Promise.all([api.topo.getState(), api.topo.listNetworks(), api.topo.suggestScopes().catch(() => [])]);
   let networkId = state.running?.networkId ?? networks[0]?.id ?? null;
   // jobId es el del relevamiento; una verificación de aislamiento en curso se sigue en la pestaña Seguridad,
-  // y una consulta SNMP (bloque 11) todavía no tiene panel: sus eventos se ignoran aquí.
+  // y una consulta SNMP, en su panel (views/topology-snmp.js): sus eventos se ignoran aquí.
   const isDiscovery = (kind) => kind === undefined || kind === 'discovery';
   let jobId = isDiscovery(state.running?.kind) ? (state.running?.jobId ?? null) : null;
   let isolationBusy = state.running?.kind === 'isolation';
+  let snmpBusy = state.running?.kind === 'snmp';
   let preview = null;
   let activeTab = 'relevamiento';
   const mapPanel = createMapPanel({ signal });
@@ -200,6 +232,21 @@ export async function render({ signal }) {
     },
   });
   const implementationPanel = createImplementationPanel({ signal });
+  const snmpPanel = createSnmpPanel({
+    signal,
+    initialRunning: state.running,
+    // Mientras corre una consulta SNMP no se cambia de red.
+    onBusyChange: (busy) => {
+      snmpBusy = busy;
+      paintNetworksLater();
+    },
+    onFinished: () => {
+      refreshNetworks().then(() => {
+        loadInventory();
+        refreshMap();
+      });
+    },
+  });
   // Actualiza la pestaña visible (mapa o segmentación) después de un cambio de red o de datos.
   const refreshMap = () => {
     if (activeTab === 'topologia') mapPanel.load(networkId);
@@ -305,20 +352,74 @@ export async function render({ signal }) {
     }
   });
 
+  /* Lo leído por SNMP de un equipo consultado (interfaces, VLAN y vecinos), desde su corrida. */
+  const readingSlot = el('div', { id: 'topo-snmp-reading', 'aria-live': 'polite' });
+  const showReading = async (d, opener) => {
+    const r = d.snmp.reading;
+    try {
+      const run = await api.topo.getSnmpRun(r.runId);
+      if (signal.aborted) return;
+      const dev = run.devices.find((x) => x.ip === r.ip);
+      if (!dev) throw new Error('La consulta ya no tiene los datos de este equipo.');
+      const close = el('button', { type: 'button', class: 'btn', text: 'Cerrar' });
+      close.addEventListener('click', () => {
+        readingSlot.replaceChildren();
+        if (opener.isConnected) opener.focus();
+      });
+      const table = (caption, head, rows) =>
+        rows.length
+          ? el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' }, el('caption', { text: caption }), el('thead', {}, el('tr', {}, head.map((h) => el('th', { scope: 'col', text: h })))), el('tbody', {}, rows.map((cells) => el('tr', {}, cells.map((c) => el('td', { class: 'wrap', text: c ?? '—' })))))))
+          : el('p', { class: 'field-hint', text: `${caption}: sin datos (la tabla no existe en el equipo o está vacía).` });
+      const neighbors = [...(dev.lldp?.neighbors ?? []).map((n) => ['LLDP', String(n.localPort), n.sysName, n.portDesc ?? n.portId, n.managementAddresses.join(', ') || n.chassisId]), ...(dev.cdp ?? []).map((n) => ['CDP', `interfaz ${n.ifIndex}`, n.deviceId, n.devicePort, n.address])];
+      readingSlot.replaceChildren(
+        el(
+          'section',
+          { class: 'panel', 'aria-labelledby': 'topo-snmp-reading-title' },
+          el('div', { class: 'panel-header' }, el('h2', { id: 'topo-snmp-reading-title', tabindex: '-1', text: `Leído por SNMP: ${dev.system?.name ?? r.ip} (${r.ip})` }), el('p', { text: `Consulta del ${formatDateTime(r.observedAt)}. Datos observados en el equipo; el tipo es una estimación.` })),
+          el(
+            'dl',
+            { class: 'kv' },
+            ...[
+              ['Descripción', dev.system?.descr],
+              ['Ubicación', dev.system?.location],
+              ['Empresa (sysObjectID)', dev.system?.enterprise != null ? `${dev.system.enterprise} (número de IANA)` : null],
+              ['Tipo estimado', r.type ? `${labelOf(DEVICE_TYPE, r.type.value)}${r.type.layer3 ? ' de capa 3' : ''} (probable). ${r.type.evidence}` : 'Sin datos para estimarlo'],
+              ['Enruta (ipForwarding)', dev.ipForwarding === true ? 'Sí' : dev.ipForwarding === false ? 'No' : null],
+              ['Estado de la lectura', `${dev.status}${dev.truncated ? ' · se alcanzó el límite de valores' : ''}`],
+            ].flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v ?? '—' })]),
+          ),
+          table('Interfaces', ['Índice', 'Nombre', 'Alias', 'Estado', 'Velocidad', 'MAC'], (dev.interfaces ?? []).slice(0, 200).map((i) => [String(i.index), i.name ?? i.descr, i.alias, [i.adminStatus, i.operStatus].filter(Boolean).join(' / '), i.speedMbps != null ? `${i.speedMbps} Mbps` : null, i.mac])),
+          table('VLAN', ['VLAN', 'Nombre', 'Puertos sin etiqueta', 'Puertos con etiqueta'], (dev.vlans ?? []).map((v) => [String(v.id), v.name, v.untaggedPorts.join(', '), v.egressPorts.filter((p) => !v.untaggedPorts.includes(p)).join(', ')])),
+          table('Vecinos', ['Protocolo', 'Puerto local', 'Nombre', 'Puerto remoto', 'Dirección o chasis'], neighbors),
+          el('p', { class: 'field-hint', text: `Tabla de reenvío: ${dev.fdb?.length ?? 0} entrada(s). Tabla ARP: ${dev.arp?.length ?? 0} entrada(s). Direcciones propias: ${(dev.addresses ?? []).map((a) => `${a.ip}${a.prefix != null ? `/${a.prefix}` : ''}`).join(', ') || '—'}.` }),
+          el('div', { class: 'form-actions' }, close),
+        ),
+      );
+      readingSlot.querySelector('#topo-snmp-reading-title')?.focus();
+    } catch (err) {
+      readingSlot.replaceChildren(errorState(err, { title: 'No se pudo leer la consulta SNMP' }));
+    }
+  };
+
   const paintNetworks = () => {
     networkSelect.replaceChildren(...(networks.length ? networks.map((n) => el('option', { value: String(n.id), selected: n.id === networkId, text: n.client ? `${n.name} · ${n.client}` : n.name })) : [el('option', { value: '', text: '— Registre una red —' })]));
     const n = networks.find((x) => x.id === networkId);
     networkInfo.textContent = n ? `${n.deviceCount} equipo(s) en el inventario · ${n.lastRunAt ? `último relevamiento: ${formatDateTime(n.lastRunAt)}` : 'sin relevamientos'}${n.location ? ` · ${n.location}` : ''}` : 'Registre la red (cliente o sitio) antes de relevarla: el inventario y los relevamientos quedan asociados a ella.';
-    deleteBtn.disabled = !n || Boolean(jobId) || plannerDirty || isolationBusy;
-    networkSelect.disabled = Boolean(jobId) || plannerDirty || isolationBusy;
+    deleteBtn.disabled = !n || Boolean(jobId) || plannerDirty || isolationBusy || snmpBusy;
+    networkSelect.disabled = Boolean(jobId) || plannerDirty || isolationBusy || snmpBusy;
   };
   paintNetworksLater = paintNetworks;
   const loadInventory = async () => {
-    if (!networkId) return inventorySlot.replaceChildren();
+    readingSlot.replaceChildren();
+    if (!networkId) {
+      snmpPanel.load(null, []);
+      return inventorySlot.replaceChildren();
+    }
     try {
       const devices = await api.topo.listDevices(networkId);
       if (signal.aborted) return;
-      inventorySlot.replaceChildren(el('section', { class: 'panel', 'aria-labelledby': 'topo-inv-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-inv-title', text: 'Inventario' }), el('p', { text: 'Datos observados en el último relevamiento de cada equipo. Tipo y sistema son estimaciones con su certeza, salvo que usted indique el tipo. Con "Editar" puede agregar nombre, tipo, criticidad y notas.' })), inventoryTable(devices, state.ports, openDeviceForm)));
+      snmpPanel.load(networkId, devices);
+      inventorySlot.replaceChildren(el('section', { class: 'panel', 'aria-labelledby': 'topo-inv-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-inv-title', text: 'Inventario' }), el('p', { text: 'Datos observados en el último relevamiento de cada equipo, más lo leído por SNMP (switch y puerto donde se vio cada equipo; tipo de los equipos consultados). Tipo y sistema son estimaciones con su certeza, salvo que usted indique el tipo. Con "Editar" puede agregar nombre, tipo, criticidad y notas.' })), inventoryTable(devices, state.ports, openDeviceForm, showReading)));
     } catch (err) {
       inventorySlot.replaceChildren(errorState(err, { title: 'No se pudo leer el inventario' }));
     }
@@ -547,7 +648,9 @@ export async function render({ signal }) {
     status,
     liveSection,
     resultSlot,
+    snmpPanel.node,
     inventorySlot,
+    readingSlot,
     deviceForm,
     el('section', { class: 'panel', 'aria-labelledby': 'topo-limits-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-limits-title', text: 'Limitaciones del relevamiento' })), el('ul', { class: 'scope-list' }, LIMITATIONS.map((t) => el('li', { text: t })))),
   );

@@ -11,7 +11,7 @@
  *  topo:getMap          { networkId, filter } → modelo, SVG y tamaño del mapa
  *  topo:exportMap       { networkId, filter, format: 'svg'|'png' } → diálogo de guardado en el main
  *  topo:getSegmentation { networkId } → segmentos, grupos, detecciones e información faltante
- *  topo:saveSegment     { networkId, cidr, name, gateway, vlanId, notes } → anotación o segmento declarado
+ *  topo:saveSegment     { networkId, cidr, name, gateway, vlanId, notes, profileKey? } → anotación o segmento declarado
  *  topo:deleteSegment   { networkId, cidr }
  *  topo:updateDevice    { id, userName?, userType?, userCriticality?, userNotes? } → datos del usuario
  *  Planificador (bloque 6). El documento de una propuesta tiene esquema cerrado (planner.PROPOSAL_DOCUMENT):
@@ -83,7 +83,7 @@ export const SCHEMAS = Object.freeze({
   byNetwork: object({ networkId: id }),
   getMap: object({ networkId: id, filter: mapFilter }),
   exportMap: object({ networkId: id, filter: mapFilter, format: oneOf(['svg', 'png']) }),
-  saveSegment: object({ networkId: id, cidr, name: nullable(string({ maxLength: 80 })), gateway: nullable(ipText), vlanId: nullable(integer({ min: 1, max: 4094 })), notes }),
+  saveSegment: object({ networkId: id, cidr, name: nullable(string({ maxLength: 80 })), gateway: nullable(ipText), vlanId: nullable(integer({ min: 1, max: 4094 })), notes, profileKey: optional(nullable(string({ minLength: 1, maxLength: 40, pattern: /^[a-z][a-z0-9-]*$/ }))) }),
   deleteSegment: object({ networkId: id, cidr }),
   updateProfile: object({ key: string({ minLength: 1, maxLength: 40, pattern: /^[a-z][a-z0-9-]*$/ }), name, description: nullable(string({ maxLength: 500 })), defaults: PROFILE_DEFAULTS }),
   resetProfile: object({ key: string({ minLength: 1, maxLength: 40, pattern: /^[a-z][a-z0-9-]*$/ }) }),
