@@ -68,14 +68,27 @@ function applyMigrations(db, migrations) {
   const record = db.prepare('INSERT INTO schema_version (version, name, applied_at) VALUES (?, ?, ?)');
   for (const m of migrations) {
     if (m.version <= current) continue;
-    db.exec('BEGIN IMMEDIATE;');
+    // Reconstruir una tabla (para cambiar un CHECK) exige las claves foráneas desactivadas: si no,
+    // DROP TABLE borraría en cascada las filas hijas. Es el procedimiento de
+    // https://www.sqlite.org/lang_altertable.html#otheralter; antes de confirmar se verifica la
+    // integridad referencial con foreign_key_check.
+    if (m.rebuildsTables) db.exec('PRAGMA foreign_keys = OFF;');
     try {
-      db.exec(m.sql);
-      record.run(m.version, m.name, new Date().toISOString());
-      db.exec('COMMIT;');
-    } catch (err) {
-      db.exec('ROLLBACK;');
-      throw new VRaptorError(ErrorCode.DB_UNAVAILABLE, { detail: `migración ${m.version} falló: ${err.message}`, cause: err });
+      db.exec('BEGIN IMMEDIATE;');
+      try {
+        db.exec(m.sql);
+        if (m.rebuildsTables) {
+          const broken = db.prepare('PRAGMA foreign_key_check;').all();
+          if (broken.length > 0) throw new Error(`integridad referencial: ${broken.length} fila(s) huérfana(s)`);
+        }
+        record.run(m.version, m.name, new Date().toISOString());
+        db.exec('COMMIT;');
+      } catch (err) {
+        db.exec('ROLLBACK;');
+        throw new VRaptorError(ErrorCode.DB_UNAVAILABLE, { detail: `migración ${m.version} falló: ${err.message}`, cause: err });
+      }
+    } finally {
+      if (m.rebuildsTables) db.exec('PRAGMA foreign_keys = ON;');
     }
   }
 }

@@ -197,6 +197,17 @@ async function rendererProbe() {
   r.topoTooBig = await topoStart({ scope: ['10.0.0.0/16'] });
   r.topoInjection = await window.vraptor.topo.previewScope({ scope: ['127.0.0.1; calc'] });
 
+  // SNMP (bloque 11.2): credenciales con el safeStorage real; el secreto nunca vuelve a la interfaz.
+  const snmpSecrets = ['Aut0verif-auth-7731', 'Aut0verif-priv-7731', 'Aut0verif-com-7731'];
+  r.snmpStorage = await window.vraptor.snmp.getStorage();
+  r.snmpCreated = await window.vraptor.snmp.createCredential({ networkId: topoNetId, name: 'Autoverificación v3', credential: { version: '3', user: 'monitor', level: 'authPriv', authProtocol: 'sha256', authKey: snmpSecrets[0], privProtocol: 'des', privKey: snmpSecrets[1] } });
+  r.snmpCreated2c = await window.vraptor.snmp.createCredential({ networkId: topoNetId, name: 'Autoverificación v2c', credential: { version: '2c', community: snmpSecrets[2] } });
+  r.snmpRenamed = await window.vraptor.snmp.updateCredential({ id: r.snmpCreated2c.data?.id ?? 0, name: 'Autoverificación comunidad' });
+  r.snmpList = await window.vraptor.snmp.listCredentials({ networkId: topoNetId });
+  r.snmpBad = await window.vraptor.snmp.createCredential({ networkId: topoNetId, name: 'Mal', credential: { version: '3', user: 'x', level: 'authPriv', authProtocol: 'sha', authKey: 'corta' } });
+  r.snmpLeak = snmpSecrets.filter((s) => JSON.stringify([r.snmpCreated, r.snmpCreated2c, r.snmpRenamed, r.snmpList, r.snmpBad]).includes(s));
+  r.snmpIds = { v3: r.snmpCreated.data?.id ?? null, v2c: r.snmpCreated2c.data?.id ?? null };
+
   // Topología: mapa, selección, tabla equivalente y exportación.
   main.querySelector('#topo-tab-topologia')?.click();
   r.topoMap = await waitFor(() => {
@@ -434,7 +445,7 @@ async function rendererProbe() {
   return r;
 }
 
-export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir = null, startupMs = null, getMetrics = () => [], logFile = null } = {}) {
+export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir = null, startupMs = null, getMetrics = () => [], logFile = null, snmpCredentials = null } = {}) {
   const checks = [];
   const check = (name, pass, detail) => checks.push({ name, pass: Boolean(pass), ...(pass ? {} : { detail }) });
 
@@ -452,7 +463,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('renderer sin module', r.typeofModule === 'undefined');
     check('renderer sin Buffer', r.typeofBuffer === 'undefined');
     check('renderer sin ipcRenderer', r.typeofIpcRenderer === 'undefined');
-    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","diag","history","internet","lan","network","settings","topo"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
+    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","diag","history","internet","lan","network","settings","topo","snmp"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
     check('API congelada', r.vraptorFrozen);
     check('origen app://vraptor', isTrustedOrigin(r.origin + '/'), r.origin);
     check('IPC app:getInfo responde datos reales', r.info?.ok === true && r.info.data.electron === process.versions.electron, r.info);
@@ -490,6 +501,20 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('Topología: rechaza alcances públicos', r.topoPublic?.error?.code === 'E_INVALID_ARG', r.topoPublic);
     check('Topología: rechaza relevar sin autorización', r.topoNoAuth?.error?.code === 'E_INVALID_ARG', r.topoNoAuth);
     check('Topología: rechaza alcances de más de 1024 direcciones', r.topoTooBig?.error?.code === 'E_INVALID_ARG', r.topoTooBig);
+    check('SNMP: almacén seguro disponible (safeStorage)', r.snmpStorage?.data?.available === true, r.snmpStorage);
+    check('SNMP: credenciales v3 y v2c guardadas y renombradas desde la interfaz', r.snmpCreated?.ok && r.snmpCreated2c?.ok && r.snmpRenamed?.data?.name === 'Autoverificación comunidad' && r.snmpList?.data?.length === 2, { created: r.snmpCreated, list: r.snmpList });
+    check('SNMP: el secreto nunca vuelve a la interfaz', Array.isArray(r.snmpLeak) && r.snmpLeak.length === 0, r.snmpLeak);
+    check('SNMP: rechaza una credencial incoherente', r.snmpBad?.error?.code === 'E_INVALID_ARG', r.snmpBad);
+    if (snmpCredentials) {
+      // El proceso principal descifra con el safeStorage real (DPAPI en Windows) y recupera los secretos.
+      let resolved = null;
+      try {
+        resolved = { v3: snmpCredentials.resolve(r.snmpIds.v3).credential, v2c: snmpCredentials.resolve(r.snmpIds.v2c).credential };
+      } catch (err) {
+        resolved = { error: String(err?.detail ?? err?.message) };
+      }
+      check('SNMP: el proceso principal descifra las credenciales con safeStorage', resolved?.v3?.authKey === 'Aut0verif-auth-7731' && resolved.v3.privKey === 'Aut0verif-priv-7731' && resolved.v3.privProtocol === 'des' && resolved.v2c?.community === 'Aut0verif-com-7731', resolved?.error ?? 'secretos distintos');
+    }
     check('Topología: rechaza caracteres no permitidos en el alcance', r.topoInjection?.error?.code === 'E_INVALID_ARG', r.topoInjection);
     check('Topología: el mapa muestra el equipo relevado', /127\.0\.0\.1/.test(r.topoMap?.label ?? '') && r.topoMap.panelHidden, r.topoMap);
     check('Topología: panel de propiedades al seleccionar', r.topoProps === '127.0.0.1', r.topoProps);

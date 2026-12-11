@@ -111,6 +111,13 @@ const api = Object.freeze({
     startIsolation: invoke('topo:startIsolation'),
     onEvent: subscribe('topo:event'),
   }),
+  snmp: Object.freeze({
+    getStorage: invoke('snmp:getStorage'),
+    listCredentials: invoke('snmp:listCredentials'),
+    createCredential: invoke('snmp:createCredential'),
+    updateCredential: invoke('snmp:updateCredential'),
+    deleteCredential: invoke('snmp:deleteCredential'),
+  }),
 });
 
 contextBridge.exposeInMainWorld('vraptor', api);

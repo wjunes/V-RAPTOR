@@ -46,6 +46,12 @@ function seed(db) {
   return { net, runId, obs, d1, d2, prop, ver };
 }
 
+function insertCredential(db, networkId, c, name = 'c') {
+  return db
+    .prepare('INSERT INTO snmp_credentials (network_id, name, version, user_name, level, auth_protocol, priv_protocol, secret_blob, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(networkId, name, c.version, c.user_name ?? null, c.level ?? null, c.auth_protocol ?? null, c.priv_protocol ?? null, c.secret_blob ?? Buffer.from([1, 2, 3]), NOW, NOW).lastInsertRowid;
+}
+
 /** Ejecuta fn dentro de una transacción que siempre se revierte. */
 function attempt(db, fn) {
   db.exec('SAVEPOINT intento;');
@@ -61,7 +67,7 @@ function attempt(db, fn) {
 
 const count = (db, table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
 
-test('actualiza una base 1.1.0 (v3) a v4 sin perder datos', (t) => {
+test('actualiza una base 1.1.0 (v3) a la versión actual sin perder datos', (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'vraptor-topo-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'v.db');
@@ -70,9 +76,9 @@ test('actualiza una base 1.1.0 (v3) a v4 sin perder datos', (t) => {
   db.close();
 
   db = openDatabase(file);
-  assert.equal(currentSchemaVersion(db), 4);
+  assert.equal(currentSchemaVersion(db), 5);
   assert.equal(count(db, 'diagnostics'), 1);
-  for (const table of ['networks', 'discovery_runs', 'observations', 'segments', 'devices', 'device_evidence', 'links', 'segment_profiles', 'proposals', 'proposal_versions', 'findings', 'plans', 'activity_log']) {
+  for (const table of ['networks', 'discovery_runs', 'observations', 'segments', 'devices', 'device_evidence', 'links', 'segment_profiles', 'proposals', 'proposal_versions', 'findings', 'plans', 'activity_log', 'snmp_credentials']) {
     assert.equal(count(db, table), 0, table);
   }
   db.close();
@@ -95,6 +101,10 @@ test('las restricciones CHECK admiten exactamente los valores de topology-model.
     ['findings', 'certainty', M.CERTAINTY, (v) => db.prepare('UPDATE findings SET certainty = ?').run(v)],
     ['findings', 'status', M.FINDING_STATUS, (v) => db.prepare('UPDATE findings SET status = ?').run(v)],
     ['activity_log', 'action', M.ACTIVITY_ACTIONS, (v) => db.prepare(`INSERT INTO activity_log (at, action, detail_json) VALUES (?, ?, '{}')`).run(NOW, v)],
+    ['snmp_credentials', 'version', M.SNMP_VERSIONS, (v) => insertCredential(db, ids.net, v === '2c' ? { version: v } : { version: v, user_name: 'u', level: 'noAuthNoPriv' })],
+    ['snmp_credentials', 'level', M.SNMP_LEVELS, (v) => insertCredential(db, ids.net, { version: '3', user_name: 'u', level: v, auth_protocol: v === 'noAuthNoPriv' ? null : 'sha', priv_protocol: v === 'authPriv' ? 'aes128' : null })],
+    ['snmp_credentials', 'auth_protocol', M.SNMP_AUTH_PROTOCOLS, (v) => insertCredential(db, ids.net, { version: '3', user_name: 'u', level: 'authNoPriv', auth_protocol: v })],
+    ['snmp_credentials', 'priv_protocol', M.SNMP_PRIV_PROTOCOLS, (v) => insertCredential(db, ids.net, { version: '3', user_name: 'u', level: 'authPriv', auth_protocol: 'sha', priv_protocol: v })],
   ];
   for (const [table, column, values, apply] of cases) {
     for (const v of values) assert.ok(attempt(db, () => apply(v)), `${table}.${column} debe admitir '${v}'`);
@@ -158,5 +168,62 @@ test('borrar una red elimina todo lo suyo y conserva el registro de actividad', 
   for (const table of ['discovery_runs', 'segments', 'devices', 'links', 'proposals', 'proposal_versions', 'findings', 'plans']) assert.equal(count(db, table), 0, table);
   const log = db.prepare('SELECT network_id, action FROM activity_log').all();
   assert.deepEqual(log.map((r) => ({ ...r })), [{ network_id: null, action: 'run-authorized' }]);
+  db.close();
+});
+
+test('migración v5: actualiza una base 1.2.0 (v4) con datos, sin perder filas ni restricciones', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'vraptor-v5-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'v.db');
+  let db = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 4) });
+  const ids = seed(db);
+  const tables = ['networks', 'discovery_runs', 'observations', 'segments', 'devices', 'device_evidence', 'links', 'proposals', 'proposal_versions', 'findings', 'plans', 'activity_log'];
+  const before = Object.fromEntries(tables.map((x) => [x, count(db, x)]));
+  const obsRow = db.prepare('SELECT * FROM observations WHERE id = ?').get(ids.obs);
+  const runRow = db.prepare('SELECT * FROM discovery_runs WHERE id = ?').get(ids.runId);
+  db.close();
+
+  db = openDatabase(file);
+  assert.equal(currentSchemaVersion(db), 5);
+  assert.deepEqual(Object.fromEntries(tables.map((x) => [x, count(db, x)])), before);
+  assert.deepEqual({ ...db.prepare('SELECT * FROM observations WHERE id = ?').get(ids.obs) }, { ...obsRow });
+  assert.deepEqual({ ...db.prepare('SELECT * FROM discovery_runs WHERE id = ?').get(ids.runId) }, { ...runRow });
+  assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1, 'las claves foráneas vuelven a estar activas');
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  // Índices y disparadores recreados.
+  const names = db.prepare(`SELECT name FROM sqlite_schema WHERE type IN ('index', 'trigger')`).all().map((r) => r.name);
+  for (const n of ['idx_discovery_runs_network', 'idx_observations_run', 'idx_observations_ip', 'observations_immutable', 'idx_activity_log_at', 'activity_log_immutable', 'idx_snmp_credentials_network']) assert.ok(names.includes(n), n);
+  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM sqlite_schema WHERE name GLOB '*_v5'`).get().n, 0, 'sin tablas temporales');
+  assert.throws(() => db.prepare(`UPDATE observations SET ip = '10.0.0.1'`).run(), /no se modifican/);
+  assert.throws(() => db.prepare(`UPDATE activity_log SET action = 'export'`).run(), /no se modifica/);
+  // Las referencias de las tablas hijas siguen apuntando a discovery_runs: el borrado en cascada funciona.
+  db.prepare('DELETE FROM discovery_runs WHERE id = ?').run(ids.runId);
+  assert.equal(count(db, 'observations'), 0);
+  assert.equal(count(db, 'device_evidence'), 0);
+  assert.equal(db.prepare('SELECT last_run_id FROM devices WHERE id = ?').get(ids.d1).last_run_id, null);
+  db.close();
+});
+
+test('snmp_credentials: coherencia entre versión, nivel y protocolos; nombre único por red; borrado con la red', () => {
+  const db = openDatabase(':memory:');
+  const ids = seed(db);
+  const ok = (c, name) => attempt(db, () => insertCredential(db, ids.net, c, name));
+  assert.ok(ok({ version: '2c' }));
+  assert.ok(ok({ version: '3', user_name: 'u', level: 'authPriv', auth_protocol: 'sha256', priv_protocol: 'aes128' }));
+  assert.ok(!ok({ version: '2c', user_name: 'u' }), 'v2c sin usuario');
+  assert.ok(!ok({ version: '2c', auth_protocol: 'sha' }), 'v2c sin protocolos');
+  assert.ok(!ok({ version: '3', level: 'noAuthNoPriv' }), 'v3 exige usuario');
+  assert.ok(!ok({ version: '3', user_name: 'u' }), 'v3 exige nivel');
+  assert.ok(!ok({ version: '3', user_name: 'u', level: 'authNoPriv' }), 'authNoPriv exige autenticación');
+  assert.ok(!ok({ version: '3', user_name: 'u', level: 'noAuthNoPriv', auth_protocol: 'sha' }), 'noAuthNoPriv sin autenticación');
+  assert.ok(!ok({ version: '3', user_name: 'u', level: 'authNoPriv', auth_protocol: 'sha', priv_protocol: 'des' }), 'authNoPriv sin privacidad');
+  assert.ok(!ok({ version: '3', user_name: 'u', level: 'authPriv', auth_protocol: 'sha' }), 'authPriv exige privacidad');
+  assert.ok(!ok({ version: '2c', secret_blob: Buffer.alloc(0) }), 'secreto vacío');
+  assert.ok(!ok({ version: '2c', secret_blob: 'texto' }), 'el secreto es BLOB (STRICT)');
+  insertCredential(db, ids.net, { version: '2c' }, 'Switches');
+  assert.ok(!ok({ version: '2c' }, 'switches'), 'nombre único por red, sin distinguir mayúsculas');
+  db.prepare('DELETE FROM networks WHERE id = ?').run(ids.net);
+  assert.equal(count(db, 'snmp_credentials'), 0);
   db.close();
 });

@@ -5,7 +5,7 @@
 import path from 'node:path';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, session, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, safeStorage, session, shell, utilityProcess } from 'electron';
 import { APP_ENTRY_URL, handleAppProtocol, isTrustedOrigin, registerAppSchemePrivileges } from './app-protocol.js';
 import { applySessionPolicies, applyWebContentsPolicies } from './security.js';
 import { createIpcRouter } from './ipc/router.js';
@@ -32,6 +32,10 @@ import { createDiagnosticsRepository } from '../persistence/diagnostics.js';
 import { createDiagnosticsService } from './diagnostics.js';
 import { registerDiagnosticsHandlers } from './ipc/handlers/diagnostics.js';
 import { createTopologyRepository } from '../persistence/topology.js';
+import { createSnmpCredentialRepository } from '../persistence/snmp-credentials.js';
+import { createSecretVault } from './secret-vault.js';
+import { createSnmpCredentialService } from './snmp-credentials.js';
+import { registerSnmpHandlers } from './ipc/handlers/snmp.js';
 import { createTopologyService } from './topology.js';
 import { registerTopologyHandlers } from './ipc/handlers/topology.js';
 import { createHistoryRepository } from '../persistence/history.js';
@@ -137,6 +141,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     let diagRepo;
     let historyRepo;
     let topoRepo;
+    let snmpRepo;
     try {
       const db = openDatabase(path.join(app.getPath('userData'), 'v-raptor.db'));
       app.on('will-quit', () => db.close());
@@ -145,6 +150,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       diagRepo = createDiagnosticsRepository(db);
       historyRepo = createHistoryRepository(db);
       topoRepo = createTopologyRepository(db);
+      snmpRepo = createSnmpCredentialRepository(db);
     } catch (err) {
       log.error('db', 'no se pudo abrir la base de datos', err);
       repo = unavailableRepository(err);
@@ -152,6 +158,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       diagRepo = unavailableRepository(err);
       historyRepo = unavailableRepository(err);
       topoRepo = unavailableRepository(err);
+      snmpRepo = unavailableRepository(err);
     }
     const broadcast = (channel, payload) => {
       for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, payload);
@@ -241,6 +248,10 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       }),
     );
 
+    // Credenciales SNMP (bloque 11): secretos cifrados con safeStorage, que ya está listo (app ready).
+    const snmpCredentials = createSnmpCredentialService({ repo: snmpRepo, vault: createSecretVault({ safeStorage }) });
+    registerSnmpHandlers(router, snmpCredentials);
+
     registerHistoryHandlers(
       router,
       createHistoryService({
@@ -300,7 +311,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       mainWindow.webContents.once('did-finish-load', async () => {
         const loaded = new URL(mainWindow.webContents.getURL());
         loaded.hash = '';
-        const ok = loaded.href === APP_ENTRY_URL && (await runSelfTest(mainWindow, selfTestOut, { consoleErrors, exportDir: selfTestTargets?.exportDir, startupMs: process.uptime() * 1000, getMetrics: () => app.getAppMetrics(), logFile: log.file }));
+        const ok = loaded.href === APP_ENTRY_URL && (await runSelfTest(mainWindow, selfTestOut, { consoleErrors, exportDir: selfTestTargets?.exportDir, startupMs: process.uptime() * 1000, getMetrics: () => app.getAppMetrics(), logFile: log.file, snmpCredentials }));
         app.exit(ok ? 0 : 1);
       });
       mainWindow.webContents.once('did-fail-load', () => app.exit(1));

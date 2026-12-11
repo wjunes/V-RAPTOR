@@ -294,4 +294,90 @@ export const MIGRATIONS = Object.freeze([
       BEGIN SELECT RAISE(ABORT, 'el registro de actividad no se modifica'); END;
     `,
   },
+  {
+    // Fase 12, bloque 11: SNMP. Valores permitidos: src/core/topology-model.js.
+    // SQLite no permite cambiar un CHECK: se reconstruyen discovery_runs (kind 'snmp'),
+    // observations (method 'snmp') y activity_log (acciones credential-*), con las claves
+    // foráneas desactivadas (rebuildsTables, ver db.js). Las columnas no cambian de orden.
+    // snmp_credentials guarda los secretos solo cifrados por safeStorage (secret_blob); ninguna
+    // columna tiene un secreto en claro.
+    version: 5,
+    name: 'snmp',
+    rebuildsTables: true,
+    sql: `
+      CREATE TABLE discovery_runs_v5 (
+        id                  INTEGER PRIMARY KEY,
+        network_id          INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        kind                TEXT    NOT NULL CHECK (kind IN ('discovery', 'isolation', 'snmp')),
+        started_at          TEXT    NOT NULL,
+        duration_ms         INTEGER NOT NULL CHECK (duration_ms >= 0),
+        status              TEXT    NOT NULL CHECK (status IN ('completed', 'partial', 'failed', 'cancelled', 'timeout')),
+        error_code          TEXT,
+        error_message       TEXT,
+        scope_json          TEXT    NOT NULL,
+        address_count       INTEGER NOT NULL CHECK (address_count >= 0),
+        methods_json        TEXT    NOT NULL,
+        authorized_by       TEXT    NOT NULL CHECK (length(trim(authorized_by)) > 0),
+        authorization_note  TEXT,
+        interface_name      TEXT,
+        details_json        TEXT    NOT NULL
+      ) STRICT;
+      INSERT INTO discovery_runs_v5 SELECT * FROM discovery_runs;
+      DROP TABLE discovery_runs;
+      ALTER TABLE discovery_runs_v5 RENAME TO discovery_runs;
+      CREATE INDEX idx_discovery_runs_network ON discovery_runs (network_id, started_at);
+
+      CREATE TABLE observations_v5 (
+        id           INTEGER PRIMARY KEY,
+        run_id       INTEGER NOT NULL REFERENCES discovery_runs (id) ON DELETE CASCADE,
+        observed_at  TEXT    NOT NULL,
+        method       TEXT    NOT NULL CHECK (method IN ('interface', 'route', 'neighbor', 'icmp', 'tcp', 'dns', 'snmp')),
+        ip           TEXT,
+        mac          TEXT,
+        hostname     TEXT,
+        data_json    TEXT    NOT NULL
+      ) STRICT;
+      INSERT INTO observations_v5 SELECT * FROM observations;
+      DROP TABLE observations;
+      ALTER TABLE observations_v5 RENAME TO observations;
+      CREATE INDEX idx_observations_run ON observations (run_id);
+      CREATE INDEX idx_observations_ip ON observations (ip);
+      CREATE TRIGGER observations_immutable BEFORE UPDATE ON observations
+      BEGIN SELECT RAISE(ABORT, 'las observaciones no se modifican'); END;
+
+      CREATE TABLE activity_log_v5 (
+        id           INTEGER PRIMARY KEY,
+        at           TEXT    NOT NULL,
+        network_id   INTEGER REFERENCES networks (id) ON DELETE SET NULL,
+        action       TEXT    NOT NULL CHECK (action IN ('network-created', 'network-updated', 'network-deleted', 'run-authorized', 'run-finished', 'proposal-version-created', 'proposal-accepted', 'plan-generated', 'export', 'credential-created', 'credential-updated', 'credential-deleted')),
+        detail_json  TEXT    NOT NULL
+      ) STRICT;
+      INSERT INTO activity_log_v5 SELECT * FROM activity_log;
+      DROP TABLE activity_log;
+      ALTER TABLE activity_log_v5 RENAME TO activity_log;
+      CREATE INDEX idx_activity_log_at ON activity_log (at);
+      CREATE TRIGGER activity_log_immutable BEFORE UPDATE OF at, action, detail_json ON activity_log
+      BEGIN SELECT RAISE(ABORT, 'el registro de actividad no se modifica'); END;
+
+      CREATE TABLE snmp_credentials (
+        id             INTEGER PRIMARY KEY,
+        network_id     INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        name           TEXT    NOT NULL COLLATE NOCASE CHECK (length(trim(name)) > 0),
+        version        TEXT    NOT NULL CHECK (version IN ('2c', '3')),
+        user_name      TEXT,
+        level          TEXT    CHECK (level IN ('noAuthNoPriv', 'authNoPriv', 'authPriv')),
+        auth_protocol  TEXT    CHECK (auth_protocol IN ('md5', 'sha', 'sha224', 'sha256', 'sha384', 'sha512')),
+        priv_protocol  TEXT    CHECK (priv_protocol IN ('des', 'aes128', 'aes256b', 'aes256r')),
+        secret_blob    BLOB    NOT NULL CHECK (length(secret_blob) > 0),
+        created_at     TEXT    NOT NULL,
+        updated_at     TEXT    NOT NULL,
+        UNIQUE (network_id, name),
+        CHECK (CASE version WHEN '3' THEN user_name IS NOT NULL AND level IS NOT NULL ELSE user_name IS NULL AND level IS NULL END),
+        CHECK (version = '3' OR (auth_protocol IS NULL AND priv_protocol IS NULL)),
+        CHECK (version = '2c' OR ((auth_protocol IS NULL) = (level = 'noAuthNoPriv'))),
+        CHECK (version = '2c' OR ((priv_protocol IS NULL) = (level <> 'authPriv')))
+      ) STRICT;
+      CREATE INDEX idx_snmp_credentials_network ON snmp_credentials (network_id);
+    `,
+  },
 ]);

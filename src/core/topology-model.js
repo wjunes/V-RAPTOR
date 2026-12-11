@@ -1,7 +1,7 @@
 /**
  * Valores permitidos del modelo de topología y segmentación (fase 12).
  *
- * Son los mismos que exigen las restricciones CHECK de la migración v4
+ * Son los mismos que exigen las restricciones CHECK de las migraciones v4 y v5
  * (src/persistence/migrations.js). tests/unit/topology-schema.test.js verifica
  * que coincidan: si se agrega un valor aquí, hace falta una migración nueva.
  */
@@ -21,12 +21,12 @@ export const CRITICALITY = Object.freeze(['critical', 'normal', 'low']);
 /** Tipos de enlace entre equipos. Los propuestos viven en las propuestas, no en `links`. */
 export const LINK_KINDS = Object.freeze(['physical', 'logical', 'inferred', 'unknown']);
 
-/** Corridas: relevamiento o verificación de aislamiento (§3.6). */
-export const RUN_KINDS = Object.freeze(['discovery', 'isolation']);
+/** Corridas: relevamiento, verificación de aislamiento (§3.6) o consulta SNMP (bloque 11, migración v5). */
+export const RUN_KINDS = Object.freeze(['discovery', 'isolation', 'snmp']);
 export const RUN_STATUS = Object.freeze(['completed', 'partial', 'failed', 'cancelled', 'timeout']);
 
 /** Métodos de observación (de menor a mayor impacto). */
-export const OBSERVATION_METHODS = Object.freeze(['interface', 'route', 'neighbor', 'icmp', 'tcp', 'dns']);
+export const OBSERVATION_METHODS = Object.freeze(['interface', 'route', 'neighbor', 'icmp', 'tcp', 'dns', 'snmp']);
 
 export const SEVERITIES = Object.freeze(['critical', 'high', 'medium', 'low', 'info']);
 export const FINDING_SCOPES = Object.freeze(['current', 'proposal']);
@@ -42,7 +42,20 @@ export const ACTIVITY_ACTIONS = Object.freeze([
   'proposal-accepted',
   'plan-generated',
   'export',
+  'credential-created',
+  'credential-updated',
+  'credential-deleted',
 ]);
+
+/**
+ * Credenciales SNMP (bloque 11, migración v5). Sin SNMPv1 (S-D2). AES-192 no existe en el
+ * motor criptográfico de Electron (BoringSSL). AES-256 en sus dos variantes de extensión de la
+ * clave: Blumenthal (aes256b) y Reeder (aes256r).
+ */
+export const SNMP_VERSIONS = Object.freeze(['2c', '3']);
+export const SNMP_LEVELS = Object.freeze(['noAuthNoPriv', 'authNoPriv', 'authPriv']);
+export const SNMP_AUTH_PROTOCOLS = Object.freeze(['md5', 'sha', 'sha224', 'sha256', 'sha384', 'sha512']);
+export const SNMP_PRIV_PROTOCOLS = Object.freeze(['des', 'aes128', 'aes256b', 'aes256r']);
 
 /** Perfiles de segmento iniciales (§3.5). Se cargan desde el código; el usuario puede editarlos. */
 export const BUILTIN_PROFILE_KEYS = Object.freeze(['management', 'critical-servers', 'guests', 'users', 'infrastructure', 'iot', 'cctv', 'voip', 'lab', 'dmz']);

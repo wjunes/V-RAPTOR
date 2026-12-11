@@ -20,11 +20,10 @@ import net from 'node:net';
 import snmp from 'net-snmp';
 import { ErrorCode, VRaptorError } from '../../core/errors.js';
 import { classifyIp } from '../../core/net-address.js';
+import { SNMP_AUTH_PROTOCOLS as AUTH_PROTOCOLS, SNMP_LEVELS as LEVELS, SNMP_PRIV_PROTOCOLS as PRIV_PROTOCOLS } from '../../core/topology-model.js';
 
-export const AUTH_PROTOCOLS = Object.freeze(['md5', 'sha', 'sha224', 'sha256', 'sha384', 'sha512']);
-/** AES-192 no se ofrece: el motor criptográfico de Electron (BoringSSL) no lo incluye. */
-export const PRIV_PROTOCOLS = Object.freeze(['des', 'aes128', 'aes256b', 'aes256r']);
-export const LEVELS = Object.freeze(['noAuthNoPriv', 'authNoPriv', 'authPriv']);
+/** Valores permitidos: src/core/topology-model.js (los mismos que exige la base). */
+export { SNMP_AUTH_PROTOCOLS as AUTH_PROTOCOLS, SNMP_PRIV_PROTOCOLS as PRIV_PROTOCOLS, SNMP_LEVELS as LEVELS } from '../../core/topology-model.js';
 
 const PRIV_MAP = Object.freeze({ des: 'des', aes128: 'aes', aes256b: 'aes256b', aes256r: 'aes256r' });
 /** Algoritmo de `crypto` que usa net-snmp para cada protocolo de privacidad. */

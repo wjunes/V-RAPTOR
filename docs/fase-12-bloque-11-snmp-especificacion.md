@@ -118,7 +118,7 @@ No se avanza sin validar el anterior.
 | Sub-bloque | Contenido |
 | --- | --- |
 | 11.1 ✔ | Dependencia `net-snmp`, módulo de solo lectura, agente de prueba local, documentación de la dependencia. **Hecho** (2026-12-11): ver §13 |
-| 11.2 | Migración v5 y credenciales con `safeStorage` (IPC, repositorio, pruebas) |
+| 11.2 ✔ | Migración v5 y credenciales con `safeStorage` (IPC, repositorio, pruebas). **Hecho** (2026-12-11): ver §13 |
 | 11.3 | Consulta e interpretación de las MIB de la §4; corrida SNMP con autorización, límites y cancelación |
 | 11.4 | Modelo: tipo del equipo, enlaces físicos, VLAN observadas, tabla ARP del router, detecciones y hallazgos |
 | 11.5 | Interfaz: panel SNMP, inventario, mapa, segmentación y seguridad |
@@ -165,3 +165,22 @@ No se avanza sin validar el anterior.
   - con el motor criptográfico de Electron, en `tests/e2e/snmp-electron.test.js`: v2c y las 7 combinaciones v3 de prueba, DES incluido, todas correctas;
   - la prueba de humo de la app empaquetada carga el cliente y verifica los cifrados.
   - Resultados: `npm test` con 366 pruebas, 362 pasan y 4 se omiten (3 de Linux y DES con el Node de desarrollo); `npm run test:package` aprobado.
+
+### 11.2 (2026-12-11)
+
+- **Migración v5:**
+  - Reconstruye `discovery_runs` (`kind = 'snmp'`), `observations` (`method = 'snmp'`) y `activity_log` (`credential-created/updated/deleted`). SQLite no permite cambiar un CHECK.
+  - Las claves foráneas se desactivan durante la migración, para que el borrado de la tabla vieja no se propague en cascada. Antes de confirmar se verifica `PRAGMA foreign_key_check` (`rebuildsTables` en `db.js`).
+  - Crea `snmp_credentials`, con CHECK de coherencia entre versión, nivel y protocolos.
+  - Probada sobre una base 1.2.0 con datos: mismas filas, índices, disparadores y cascadas.
+- **Credenciales:**
+  - `main/secret-vault.js` cifra con `safeStorage`: DPAPI en Windows; en Linux, solo con un llavero real, nunca con `basic_text`.
+  - `persistence/snmp-credentials.js` guarda solo el blob cifrado.
+  - `main/snmp-credentials.js` valida con el esquema del cliente. Su función `resolve`, que descifra, solo la usa el proceso principal; detecta además `public` y `private` para el hallazgo de la §5.
+  - Canales `snmp:getStorage/listCredentials/createCredential/updateCredential/deleteCredential`, con esquema cerrado. Los errores no repiten el valor recibido.
+  - El secreto se reemplaza completo, nunca se edita. Si no se puede descifrar (base copiada de otro usuario o equipo), se pide escribirlo de nuevo.
+- **Pruebas:**
+  - Unitarias con un doble de `safeStorage`, incluidos los casos sin almacén seguro y con `basic_text`.
+  - Autoverificación con el `safeStorage` real (DPAPI): crear v3 (SHA-256 y DES) y v2c, renombrar, comprobar que el secreto no vuelve a la interfaz y que el proceso principal lo descifra.
+  - `npm test`: 378 pruebas, 374 pasan y 4 se omiten (las mismas de 11.1).
+
