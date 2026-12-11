@@ -588,7 +588,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('renderer sin module', r.typeofModule === 'undefined');
     check('renderer sin Buffer', r.typeofBuffer === 'undefined');
     check('renderer sin ipcRenderer', r.typeofIpcRenderer === 'undefined');
-    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","diag","history","internet","lan","network","settings","topo","snmp"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
+    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","diag","history","internet","lan","network","settings","topo","wifi","snmp"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
     check('API congelada', r.vraptorFrozen);
     check('origen app://vraptor', isTrustedOrigin(r.origin + '/'), r.origin);
     check('IPC app:getInfo responde datos reales', r.info?.ok === true && r.info.data.electron === process.versions.electron, r.info);

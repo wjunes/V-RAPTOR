@@ -42,6 +42,10 @@ import { createMonitorScheduler } from './monitor-scheduler.js';
 import { createHistoryRepository } from '../persistence/history.js';
 import { createHistoryService } from './history.js';
 import { registerHistoryHandlers } from './ipc/handlers/history.js';
+import { createWifiRepository } from '../persistence/wifi.js';
+import { createWifiCapture } from '../services/wifi/index.js';
+import { createWifiService } from './wifi.js';
+import { registerWifiHandlers } from './ipc/handlers/wifi.js';
 import { renderPdf, renderPng } from './report-window.js';
 import { writeFile } from 'node:fs/promises';
 import { createLogger } from './logger.js';
@@ -143,6 +147,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     let historyRepo;
     let topoRepo;
     let snmpRepo;
+    let wifiRepo;
     try {
       const db = openDatabase(path.join(app.getPath('userData'), 'v-raptor.db'));
       app.on('will-quit', () => db.close());
@@ -152,6 +157,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       historyRepo = createHistoryRepository(db);
       topoRepo = createTopologyRepository(db);
       snmpRepo = createSnmpCredentialRepository(db);
+      wifiRepo = createWifiRepository(db);
     } catch (err) {
       log.error('db', 'no se pudo abrir la base de datos', err);
       repo = unavailableRepository(err);
@@ -160,6 +166,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       historyRepo = unavailableRepository(err);
       topoRepo = unavailableRepository(err);
       snmpRepo = unavailableRepository(err);
+      wifiRepo = unavailableRepository(err);
     }
     const broadcast = (channel, payload) => {
       for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, payload);
@@ -210,6 +217,8 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     );
 
     registerDiagnosticsHandlers(router, createDiagnosticsService({ exec, jobs, repo: diagRepo, networkInfo, connectivity, broadcast }));
+    // Wi-Fi (fase 14): en la autoverificación el escaneo usa una captura de prueba (sin la radio).
+    registerWifiHandlers(router, createWifiService({ capture: selfTestTargets?.wifiCapture ?? createWifiCapture({ exec }), jobs, repo: wifiRepo, broadcast }));
     let logoDataUri = null;
     try {
       logoDataUri = `data:image/png;base64,${readFileSync(path.join(SRC_DIR, 'img', 'V-RAPTOR.png')).toString('base64')}`;

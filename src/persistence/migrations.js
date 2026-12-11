@@ -450,4 +450,110 @@ export const MIGRATIONS = Object.freeze([
       BEGIN SELECT RAISE(ABORT, 'el registro de actividad no se modifica'); END;
     `,
   },
+  {
+    // Fase 14 (análisis Wi-Fi e informe para el cliente). Un escaneo puede no estar asociado a
+    // una red (network_id nulo). Lo visto en cada escaneo es inmutable, como las observaciones.
+    // Nunca se guardan los IE en crudo (pueden traer nombres o modelos de equipos).
+    // activity_log se reconstruye para las acciones nuevas, como en v5 y v6.
+    version: 7,
+    name: 'wifi-and-client-report',
+    rebuildsTables: true,
+    sql: `
+      CREATE TABLE wifi_scans (
+        id               INTEGER PRIMARY KEY,
+        network_id       INTEGER REFERENCES networks (id) ON DELETE SET NULL,
+        location         TEXT    CHECK (location IS NULL OR length(trim(location)) > 0),
+        source           TEXT    CHECK (source IS NULL OR source IN ('wlanapi', 'netsh', 'nmcli')),
+        fresh            INTEGER NOT NULL CHECK (fresh IN (0, 1)),
+        status           TEXT    NOT NULL CHECK (status IN ('completed', 'failed', 'cancelled', 'timeout')),
+        message          TEXT,
+        interfaces_json  TEXT    NOT NULL,
+        errors_json      TEXT    NOT NULL,
+        bss_count        INTEGER NOT NULL CHECK (bss_count >= 0),
+        started_at       TEXT    NOT NULL,
+        duration_ms      INTEGER
+      ) STRICT;
+      CREATE INDEX idx_wifi_scans_network ON wifi_scans (network_id, started_at);
+      CREATE INDEX idx_wifi_scans_started ON wifi_scans (started_at);
+
+      CREATE TABLE wifi_bss (
+        id                   INTEGER PRIMARY KEY,
+        scan_id              INTEGER NOT NULL REFERENCES wifi_scans (id) ON DELETE CASCADE,
+        interface            TEXT,
+        ssid                 TEXT,
+        hidden               INTEGER NOT NULL CHECK (hidden IN (0, 1)),
+        bssid                TEXT,
+        rssi_dbm             INTEGER CHECK (rssi_dbm IS NULL OR rssi_dbm < 0),
+        signal_percent       INTEGER CHECK (signal_percent IS NULL OR signal_percent BETWEEN 0 AND 100),
+        frequency_mhz        INTEGER,
+        band                 TEXT    CHECK (band IS NULL OR band IN ('2.4', '5', '6')),
+        channel              INTEGER,
+        width_mhz            INTEGER CHECK (width_mhz IS NULL OR width_mhz IN (20, 40, 80, 160, 320)),
+        center_channel       INTEGER,
+        security_protocol    TEXT    CHECK (security_protocol IS NULL OR security_protocol IN ('open', 'owe', 'wep', 'wpa', 'wpa2', 'wpa3', 'wpa2/wpa3')),
+        security_auth        TEXT    CHECK (security_auth IS NULL OR security_auth IN ('personal', 'enterprise')),
+        ciphers_json         TEXT,
+        standard             TEXT,
+        stations             INTEGER,
+        utilization_percent  REAL,
+        connected            INTEGER NOT NULL CHECK (connected IN (0, 1))
+      ) STRICT;
+      CREATE INDEX idx_wifi_bss_scan ON wifi_bss (scan_id);
+      CREATE INDEX idx_wifi_bss_bssid ON wifi_bss (bssid);
+      CREATE TRIGGER wifi_bss_immutable BEFORE UPDATE ON wifi_bss
+      BEGIN SELECT RAISE(ABORT, 'lo visto en un escaneo no se modifica'); END;
+
+      CREATE TABLE network_ssids (
+        id          INTEGER PRIMARY KEY,
+        network_id  INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        ssid        TEXT    NOT NULL CHECK (length(ssid) BETWEEN 1 AND 32),
+        guest       INTEGER NOT NULL DEFAULT 0 CHECK (guest IN (0, 1)),
+        note        TEXT,
+        created_at  TEXT    NOT NULL,
+        updated_at  TEXT    NOT NULL,
+        UNIQUE (network_id, ssid)
+      ) STRICT;
+
+      CREATE TABLE wifi_bssid_approvals (
+        id           INTEGER PRIMARY KEY,
+        network_id   INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        bssid        TEXT    NOT NULL CHECK (bssid GLOB '[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]'),
+        ssid         TEXT,
+        approved_at  TEXT    NOT NULL,
+        note         TEXT,
+        UNIQUE (network_id, bssid)
+      ) STRICT;
+
+      CREATE TABLE client_reports (
+        id            INTEGER PRIMARY KEY,
+        network_id    INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        kind          TEXT    NOT NULL CHECK (kind IN ('draft', 'generated')),
+        options_json  TEXT    NOT NULL,
+        conclusions   TEXT,
+        format        TEXT    CHECK (format IS NULL OR format IN ('pdf', 'markdown', 'json')),
+        sha256        TEXT    CHECK (sha256 IS NULL OR length(sha256) = 64),
+        created_at    TEXT    NOT NULL,
+        updated_at    TEXT    NOT NULL,
+        CHECK ((kind = 'generated') = (format IS NOT NULL AND sha256 IS NOT NULL))
+      ) STRICT;
+      CREATE UNIQUE INDEX idx_client_reports_draft ON client_reports (network_id) WHERE kind = 'draft';
+      CREATE INDEX idx_client_reports_network ON client_reports (network_id, created_at);
+      CREATE TRIGGER client_reports_generated_immutable BEFORE UPDATE ON client_reports WHEN OLD.kind = 'generated'
+      BEGIN SELECT RAISE(ABORT, 'un informe generado no se modifica'); END;
+
+      CREATE TABLE activity_log_v7 (
+        id           INTEGER PRIMARY KEY,
+        at           TEXT    NOT NULL,
+        network_id   INTEGER REFERENCES networks (id) ON DELETE SET NULL,
+        action       TEXT    NOT NULL CHECK (action IN ('network-created', 'network-updated', 'network-deleted', 'run-authorized', 'run-finished', 'proposal-version-created', 'proposal-accepted', 'plan-generated', 'export', 'credential-created', 'credential-updated', 'credential-deleted', 'baseline-approved', 'baseline-removed', 'schedule-created', 'schedule-updated', 'schedule-deleted', 'run-skipped', 'wifi-scan-finished', 'wifi-scan-deleted', 'ssid-added', 'ssid-updated', 'ssid-removed', 'bssid-approved', 'bssid-removed', 'report-generated')),
+        detail_json  TEXT    NOT NULL
+      ) STRICT;
+      INSERT INTO activity_log_v7 SELECT * FROM activity_log;
+      DROP TABLE activity_log;
+      ALTER TABLE activity_log_v7 RENAME TO activity_log;
+      CREATE INDEX idx_activity_log_at ON activity_log (at);
+      CREATE TRIGGER activity_log_immutable BEFORE UPDATE OF at, action, detail_json ON activity_log
+      BEGIN SELECT RAISE(ABORT, 'el registro de actividad no se modifica'); END;
+    `,
+  },
 ]);

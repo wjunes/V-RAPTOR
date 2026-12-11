@@ -39,7 +39,8 @@ src/
 │   └── validation.js     validadores componibles para IPC
 ├── platform/
 │   ├── safe-exec.js      único punto que ejecuta procesos externos; allowlist de Windows y de Linux
-│   └── win32/network-info.ps1   script fijo de solo lectura (CIM + netsh)
+│   ├── win32/network-info.ps1   script fijo de solo lectura (CIM + netsh)
+│   └── win32/wifi-scan.ps1      escaneo Wi-Fi de solo lectura (wlanapi con Add-Type; respaldo netsh)
 ├── services/
 │   ├── network-info/     index.js (ejecución, deduplicación) · parse.js (Windows, puro) · linux.js (Linux)
 │   ├── diagnostics/      ping.js y traceroute.js (Windows) · ping-linux.js y traceroute-linux.js · dns · tcp-http · guided

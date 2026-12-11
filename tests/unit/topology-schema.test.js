@@ -89,9 +89,9 @@ test('actualiza una base 1.1.0 (v3) a la versión actual sin perder datos', (t) 
   db.close();
 
   db = openDatabase(file);
-  assert.equal(currentSchemaVersion(db), 6);
+  assert.equal(currentSchemaVersion(db), 7);
   assert.equal(count(db, 'diagnostics'), 1);
-  for (const table of ['networks', 'discovery_runs', 'observations', 'segments', 'devices', 'device_evidence', 'links', 'segment_profiles', 'proposals', 'proposal_versions', 'findings', 'plans', 'activity_log', 'snmp_credentials', 'baseline_devices', 'monitor_events', 'monitor_schedules']) {
+  for (const table of ['networks', 'discovery_runs', 'observations', 'segments', 'devices', 'device_evidence', 'links', 'segment_profiles', 'proposals', 'proposal_versions', 'findings', 'plans', 'activity_log', 'snmp_credentials', 'baseline_devices', 'monitor_events', 'monitor_schedules', 'wifi_scans', 'wifi_bss', 'network_ssids', 'wifi_bssid_approvals', 'client_reports']) {
     assert.equal(count(db, table), 0, table);
   }
   db.close();
@@ -258,7 +258,7 @@ test('migración v6: actualiza una base 1.3.0 (v5) con datos; línea base, event
   db.close();
 
   db = openDatabase(file);
-  assert.equal(currentSchemaVersion(db), 6);
+  assert.equal(currentSchemaVersion(db), 7);
   assert.deepEqual(Object.fromEntries(tables.map((x) => [x, count(db, x)])), before);
   assert.deepEqual(db.prepare('SELECT * FROM activity_log ORDER BY id').all().map((r) => ({ ...r })), logRows);
   assert.equal(db.prepare('SELECT schedule_id FROM discovery_runs WHERE id = ?').get(ids.runId).schedule_id, null, 'los relevamientos anteriores son manuales');

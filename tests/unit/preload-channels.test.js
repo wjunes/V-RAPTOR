@@ -11,6 +11,7 @@ import { registerDiagnosticsHandlers } from '../../src/main/ipc/handlers/diagnos
 import { registerHistoryHandlers } from '../../src/main/ipc/handlers/history.js';
 import { registerTopologyHandlers } from '../../src/main/ipc/handlers/topology.js';
 import { registerSnmpHandlers } from '../../src/main/ipc/handlers/snmp.js';
+import { registerWifiHandlers } from '../../src/main/ipc/handlers/wifi.js';
 
 const preload = readFileSync(new URL('../../src/preload/preload.cjs', import.meta.url), 'utf8');
 
@@ -25,6 +26,7 @@ test('el preload expone exactamente los canales registrados en el main', () => {
   registerHistoryHandlers(router, {});
   registerTopologyHandlers(router, {});
   registerSnmpHandlers(router, {});
+  registerWifiHandlers(router, {});
   const registered = new Set(router.channels());
   const used = [...preload.matchAll(/invoke\('([^']+)'\)/g)].map((m) => m[1]);
   assert.ok(used.length > 0);
