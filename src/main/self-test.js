@@ -203,6 +203,35 @@ async function rendererProbe(args = {}) {
   r.topoTooBig = await topoStart({ scope: ['10.0.0.0/16'] });
   r.topoInjection = await window.vraptor.topo.previewScope({ scope: ['127.0.0.1; calc'] });
 
+  // Monitoreo (fase 13.3): «Repetir» desde la pestaña Cambios, comparación al terminar, línea base e inventario.
+  main.querySelector('#topo-tab-cambios')?.click();
+  const repeatBtn = await waitFor(() => [...main.querySelectorAll('#topo-runs-table button')].find((b) => b.textContent === 'Repetir'), 10000);
+  repeatBtn?.click();
+  r.monRepeatForm = await waitFor(() => (!main.querySelector('#topo-panel-relevamiento')?.hidden && main.querySelector('#topo-scope')?.value === '127.0.0.1' ? main.querySelector('#topo-scope').value : null), 5000);
+  main.querySelector('#topo-auth-by').value = 'Autoverificación (repetido)';
+  main.querySelector('#topo-auth-ok').checked = true;
+  topoBtn('Iniciar relevamiento')?.click();
+  const showChanges = await waitFor(() => main.querySelector('#topo-show-changes'), 30000);
+  r.monResultText = showChanges?.closest('section')?.textContent ?? null;
+  showChanges?.click();
+  r.monCompare = await waitFor(() => main.querySelector('#topo-compare-summary')?.textContent ?? null, 10000);
+  r.monCompareRuns = [main.querySelector('#topo-compare-before')?.value, main.querySelector('#topo-compare-after')?.value];
+  main.querySelector('#topo-baseline-all')?.click();
+  (await waitFor(() => [...main.querySelectorAll('#topo-monitor button')].find((b) => b.textContent === 'Aprobar todos'), 3000))?.click();
+  r.monBaseline = await waitFor(() => main.querySelector('#topo-baseline-list li[data-identity]')?.dataset.identity ?? null, 5000);
+  main.querySelector('#topo-tab-relevamiento')?.click();
+  r.monInventory = await waitFor(() => (/Aprobado/.test(main.querySelector('#topo-inventory tbody tr')?.textContent ?? '') ? main.querySelector('#topo-inventory tbody tr').textContent : null), 5000);
+  r.monRuns = await window.vraptor.topo.listRuns({ networkId: topoNetId });
+  r.monApi = await window.vraptor.topo.compareRuns({ networkId: topoNetId, beforeRunId: null, afterRunId: null });
+  r.monSummary = await window.vraptor.topo.getMonitorSummary();
+  r.monBadStatus = await window.vraptor.topo.setEventStatus({ eventId: 1, status: 'open', note: null });
+  r.monBadIdentity = await window.vraptor.topo.removeBaseline({ networkId: topoNetId, identities: ['127.0.0.1'] });
+  r.monBadApprove = await window.vraptor.topo.approveBaseline({ networkId: topoNetId, deviceIds: null, runId: null, all: false, note: null });
+  location.hash = '#/';
+  r.monDashboard = await waitFor(() => main.querySelector('#dash-monitor-grid .card')?.textContent ?? null, 10000);
+  location.hash = '#/topologia';
+  await waitFor(() => main.dataset.route === 'topologia' && main.querySelector('#topo-scope'), 10000);
+
   // SNMP (bloque 11.2): credenciales con el safeStorage real; el secreto nunca vuelve a la interfaz.
   const snmpSecrets = ['Aut0verif-auth-7731', 'Aut0verif-priv-7731', 'Aut0verif-com-7731'];
   r.snmpStorage = await window.vraptor.snmp.getStorage();
@@ -588,6 +617,13 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
       check('SNMP: la segmentación muestra las VLAN observadas', /camaras/.test(r.snmpSegVlans ?? '') && /Observada/.test(r.snmpSegVlans), r.snmpSegVlans);
       check('SNMP: el inventario y la segmentación usan lo leído (switch probable, VLAN observadas)', r.snmpModel?.type === 'switch' && r.snmpModel.certainty === 'probable' && r.snmpModel.reading === 'agente-prueba' && JSON.stringify(r.snmpModel.vlans) === '[1,20]', r.snmpModel);
     }
+    check('Monitoreo: «Repetir» carga el alcance y los métodos en Relevamiento', r.monRepeatForm === '127.0.0.1', r.monRepeatForm);
+    check('Monitoreo: al terminar se ofrece la comparación con el relevamiento repetido', /respecto del relevamiento repetido/.test(r.monResultText ?? '') && /cambio\(s\) para revisar/.test(r.monResultText), r.monResultText);
+    check('Monitoreo: comparación de los dos relevamientos desde la interfaz', /cambio\(s\)/.test(r.monCompare ?? '') && r.monRuns?.data?.length >= 2 && r.monCompareRuns[0] === String(r.monRuns.data[1].id) && r.monCompareRuns[1] === String(r.monRuns.data[0].id), { text: r.monCompare, sel: r.monCompareRuns });
+    check('Monitoreo: comparación por IPC (mismo equipo en los dos, sin equipos nuevos)', r.monApi?.data?.available === true && !r.monApi.data.changes.some((c) => c.kind === 'new' || c.kind === 'missing'), r.monApi?.data?.changes ?? r.monApi);
+    check('Monitoreo: línea base desde la interfaz y equipo aprobado en el inventario', r.monBaseline === 'ip:127.0.0.1' && /Aprobado/.test(r.monInventory ?? ''), { b: r.monBaseline, inv: r.monInventory });
+    check('Monitoreo: el Panel muestra los cambios sin revisar', /Cambios sin revisar/.test(r.monDashboard ?? '') && r.monSummary?.ok === true, r.monDashboard);
+    check('Monitoreo: IPC rechaza estados, identidades y aprobaciones fuera de esquema', [r.monBadStatus, r.monBadIdentity].every((x) => x?.error?.code === 'E_INVALID_ARG') && r.monBadApprove?.error?.code === 'E_INVALID_ARG', [r.monBadStatus, r.monBadIdentity, r.monBadApprove]);
     check('Topología: rechaza caracteres no permitidos en el alcance', r.topoInjection?.error?.code === 'E_INVALID_ARG', r.topoInjection);
     check('Topología: el mapa muestra el equipo relevado', /127\.0\.0\.1/.test(r.topoMap?.label ?? '') && r.topoMap.panelHidden, r.topoMap);
     check('Topología: panel de propiedades al seleccionar', r.topoProps === '127.0.0.1', r.topoProps);

@@ -206,8 +206,34 @@ export async function render({ signal }) {
     });
   }
 
-  refresh.addEventListener('click', load);
+  // Monitoreo (fase 13.3): avisos sin revisar de las redes de Topología.
+  const monitorSlot = el('div', { class: 'grid', id: 'dash-monitor-grid' });
+  const loadMonitor = () =>
+    api.topo.getMonitorSummary().then(
+      (m) => {
+        if (signal.aborted) return;
+        monitorSlot.replaceChildren(
+          metricCard({
+            label: 'Cambios sin revisar',
+            source: 'measured',
+            value: String(m.total),
+            textValue: true,
+            note: el('span', {}, m.byNetwork.length ? `${m.byNetwork.map((x) => `${x.name}: ${x.count}`).join(' · ')}. ` : 'Ningún aviso nuevo en las redes registradas. ', el('a', { href: '#/topologia', text: 'Ver en Topología' })),
+          }),
+        );
+      },
+      (err) => {
+        if (signal.aborted) return;
+        monitorSlot.replaceChildren(metricCard({ label: 'Cambios sin revisar', source: 'measured', state: 'unavailable', reason: 'No se pudo leer', note: err.message }));
+      },
+    );
+
+  refresh.addEventListener('click', () => {
+    load();
+    loadMonitor();
+  });
   load();
+  loadMonitor();
 
   return el(
     'div',
@@ -221,6 +247,7 @@ export async function render({ signal }) {
     banner,
     section('dash-connection', 'Conexión', `Interfaz activa, según ${osText().name}.`, el('div', {}, connectionError, connectionGrid)),
     section('dash-internet', 'Internet', 'Comprobación ligera de V-RAPTOR: resolución DNS y conexión TCP al puerto 443.', internetSlot),
+    section('dash-monitor', 'Monitoreo de redes', 'Avisos de cambios entre relevamientos (sección Topología, pestaña Cambios).', monitorSlot),
     section(
       'dash-performance',
       'Rendimiento',

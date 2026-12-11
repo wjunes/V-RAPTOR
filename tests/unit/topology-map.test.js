@@ -198,3 +198,43 @@ test('IPC: filtros y formato del mapa con esquema cerrado', () => {
   ];
   for (const b of bad) assert.throws(() => (b.format ? SCHEMAS.exportMap(b) : SCHEMAS.getMap(b)), (e) => e.code === 'E_INVALID_ARG', JSON.stringify(b));
 });
+
+test('monitoreo (fase 13.3): filtro de desconocidos y marca de equipos nuevos', () => {
+  const mon = (approved, isNew = false) => ({ monitor: { approved, isNew, changes: [] } });
+  const devices = [
+    dev('192.168.0.1', { mac: '00:00:5E:00:53:03', inferredType: 'router', inferredTypeCertainty: 'confirmed', evidence: [{ kind: 'default-gateway' }], ...mon(false) }),
+    dev('192.168.0.50', mon(true)),
+    dev('192.168.0.51', mon(false, true)),
+    dev('192.168.0.52', mon(null)),
+  ];
+  const all = buildTopologyModel({ devices, runs: [RUN] });
+  assert.equal(all.nodes.find((n) => n.ip === '192.168.0.51').isNew, true);
+  const unknown = buildTopologyModel({ devices, runs: [RUN] }, { types: null, segments: null, unknownOnly: true });
+  assert.deepEqual(unknown.nodes.map((n) => n.ip).sort(), ['192.168.0.1', '192.168.0.51', '192.168.0.52'], 'sin los aprobados; el gateway siempre');
+  const svg = renderTopologySvg(all, layoutTopology(all), { title: 't', generatedAt: RUN.startedAt });
+  assert.match(svg, /tm-new-device/);
+  assert.match(svg, />NUEVO</);
+  assert.match(svg, /nuevo en el último relevamiento/);
+  assert.match(svg, /no está en la línea base/);
+  assert.doesNotThrow(() => SCHEMAS.getMap({ networkId: 1, filter: { types: null, segments: null, unknownOnly: true } }));
+  assert.throws(() => SCHEMAS.getMap({ networkId: 1, filter: { types: null, segments: null, unknownOnly: 'si' } }));
+});
+
+test('IPC (fase 13.3): comparación, línea base y avisos con esquema cerrado', () => {
+  assert.doesNotThrow(() => SCHEMAS.compareRuns({ networkId: 1, beforeRunId: null, afterRunId: null }));
+  assert.doesNotThrow(() => SCHEMAS.compareRuns({ networkId: 1, beforeRunId: 2, afterRunId: 3 }));
+  assert.throws(() => SCHEMAS.compareRuns({ networkId: 1, beforeRunId: 0, afterRunId: 3 }));
+  assert.doesNotThrow(() => SCHEMAS.approveBaseline({ networkId: 1, deviceIds: [1, 2], runId: null, all: false, note: null }));
+  assert.doesNotThrow(() => SCHEMAS.approveBaseline({ networkId: 1, deviceIds: null, runId: 4, all: false, note: 'ok' }));
+  for (const bad of [
+    { networkId: 1, deviceIds: [], runId: null, all: false, note: null },
+    { networkId: 1, deviceIds: null, runId: null, all: 'si', note: null },
+    { networkId: 1, deviceIds: null, runId: null, all: true, note: null, extra: 1 },
+  ]) assert.throws(() => SCHEMAS.approveBaseline(bad), undefined, JSON.stringify(bad));
+  assert.doesNotThrow(() => SCHEMAS.removeBaseline({ networkId: 1, identities: ['mac:AA:BB:CC:DD:EE:FF', 'ip:192.168.0.5', 'ip:fd00::5'] }));
+  for (const identities of [[], ['192.168.0.5'], ['mac:<script>'], ['ip:1.2.3.4; rm']]) assert.throws(() => SCHEMAS.removeBaseline({ networkId: 1, identities }), undefined, JSON.stringify(identities));
+  assert.doesNotThrow(() => SCHEMAS.listEvents({ networkId: 1, status: null }));
+  assert.throws(() => SCHEMAS.listEvents({ networkId: 1, status: 'borrado' }));
+  assert.doesNotThrow(() => SCHEMAS.setEventStatus({ eventId: 1, status: 'expected', note: 'ok' }));
+  assert.throws(() => SCHEMAS.setEventStatus({ eventId: 1, status: 'open', note: null }));
+});

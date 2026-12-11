@@ -80,6 +80,9 @@ export function buildTopologyModel({ devices, runs, segments: stored = [], snmp 
       tcpProbed: d.tcpProbed ?? null,
       isSelf: isSelfDevice(d),
       lastSeenAt: d.lastSeenAt,
+      // Monitoreo (fase 13.3): línea base y equipo nuevo en la última comparación.
+      approved: d.monitor?.approved ?? null,
+      isNew: d.monitor?.isNew ?? false,
     });
   }
 
@@ -95,6 +98,8 @@ export function buildTopologyModel({ devices, runs, segments: stored = [], snmp 
   const typeFilter = Array.isArray(filter.types) ? new Set(filter.types) : null;
   const segFilter = Array.isArray(filter.segments) ? new Set(filter.segments) : null;
   const vlanFilter = Array.isArray(filter.vlans) ? new Set(filter.vlans) : null;
+  // Solo desconocidos (fase 13.3): equipos que no están en la línea base.
+  const unknownOnly = filter.unknownOnly === true;
   const vlanOf = (c) => c.vlanId ?? 0;
   const allContainers = [...segments.values()]
     .map((s) => ({ ...s, kind: 'segment', scanned: s.scannedBy.length > 0 }))
@@ -102,7 +107,7 @@ export function buildTopologyModel({ devices, runs, segments: stored = [], snmp 
     .concat([...groups.values()].map((g) => ({ ...g, vlanId: null })));
   const containers = allContainers.filter((c) => (!segFilter || segFilter.has(c.id)) && (!vlanFilter || vlanFilter.has(vlanOf(c))));
   const shownContainerIds = new Set(containers.map((c) => c.id));
-  const nodes = deviceNodes.filter((n) => shownContainerIds.has(n.groupId) && (n.kind === 'gateway' || !typeFilter || typeFilter.has(n.type)));
+  const nodes = deviceNodes.filter((n) => shownContainerIds.has(n.groupId) && (n.kind === 'gateway' || ((!typeFilter || typeFilter.has(n.type)) && (!unknownOnly || n.approved !== true))));
   for (const c of containers) c.deviceIds = nodes.filter((n) => n.groupId === c.id && n.kind === 'device').map((n) => n.id);
   // Un segmento sin equipos se muestra solo si se relevó (entró en algún alcance) o lo declaró el usuario:
   // así "0 equipos" no significa "subred de otra interfaz que nunca se relevó".
@@ -331,12 +336,13 @@ export function renderTopologySvg(model, layout, { title, generatedAt = null }) 
     const fill = n.kind === 'gateway' ? COLORS.gateway : n.isSelf ? COLORS.self : COLORS.node;
     const typeText = `${TYPE_LABEL[n.type] ?? n.type}${n.typeOrigin === 'user' ? ' (usuario)' : n.typeCertainty ? ` · ${CERTAINTY_LABEL[n.typeCertainty]}` : ''}`;
     const line1 = n.isSelf ? `${n.ip} · este equipo` : n.ip;
-    const aria = [n.name, n.ip, n.isSelf ? 'este equipo' : null, n.kind === 'gateway' ? 'gateway' : null, typeText, n.mac ? `MAC ${n.mac}` : null].filter(Boolean).join(', ');
-    out.push(`<g class="tm-node tm-${n.kind}${n.isSelf ? ' tm-self' : ''}" data-node-id="${esc(n.id)}" data-type="${esc(n.type)}" tabindex="0" aria-label="${esc(aria)}">`);
+    const aria = [n.name, n.ip, n.isSelf ? 'este equipo' : null, n.kind === 'gateway' ? 'gateway' : null, typeText, n.mac ? `MAC ${n.mac}` : null, n.isNew ? 'nuevo en el último relevamiento' : null, n.approved === false ? 'no está en la línea base' : null].filter(Boolean).join(', ');
+    out.push(`<g class="tm-node tm-${n.kind}${n.isSelf ? ' tm-self' : ''}${n.isNew ? ' tm-new-device' : ''}${n.approved === false ? ' tm-unknown' : ''}" data-node-id="${esc(n.id)}" data-type="${esc(n.type)}" tabindex="0" aria-label="${esc(aria)}">`);
     out.push(`<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="8" fill="${fill}" stroke="${n.kind === 'gateway' ? COLORS.accent : COLORS.border}" stroke-width="${n.kind === 'gateway' ? 2 : 1}"/>`);
     out.push(`<text class="tm-title" x="${p.x + 10}" y="${p.y + 18}" font-size="12" font-weight="600" fill="${COLORS.text}">${esc(cut(line1, 26))}</text>`);
     out.push(`<text class="tm-sub" x="${p.x + 10}" y="${p.y + 34}" font-size="11" fill="${COLORS.muted}">${esc(cut(n.name ?? (n.mac ? n.mac : 'Sin nombre'), 28))}</text>`);
     out.push(`<text class="tm-sub" x="${p.x + 10}" y="${p.y + 49}" font-size="11" fill="${COLORS.muted}">${esc(cut(typeText, 28))}</text>`);
+    if (n.isNew) out.push(`<text class="tm-new" x="${p.x + p.w - 8}" y="${p.y + 14}" font-size="10" font-weight="700" text-anchor="end" fill="${COLORS.accent}">NUEVO</text>`);
     out.push(`<title>${esc(aria)}</title>`);
     out.push('</g>');
   }

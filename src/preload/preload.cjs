@@ -112,6 +112,13 @@ const api = Object.freeze({
     startSnmp: invoke('topo:startSnmp'),
     listSnmpRuns: invoke('topo:listSnmpRuns'),
     getSnmpRun: invoke('topo:getSnmpRun'),
+    compareRuns: invoke('topo:compareRuns'),
+    listBaseline: invoke('topo:listBaseline'),
+    approveBaseline: invoke('topo:approveBaseline'),
+    removeBaseline: invoke('topo:removeBaseline'),
+    listEvents: invoke('topo:listEvents'),
+    setEventStatus: invoke('topo:setEventStatus'),
+    getMonitorSummary: invoke('topo:getMonitorSummary'),
     onEvent: subscribe('topo:event'),
   }),
   snmp: Object.freeze({

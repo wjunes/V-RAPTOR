@@ -92,7 +92,7 @@ Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, g
 
 > Fase 12 (versiones 1.2.0 y 1.3.0). Tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), la **lectura de switches y routers por SNMP** (VLAN, puertos y vecinos), el **mapa** de la red, el análisis de la **segmentación**, el análisis de **seguridad** con verificación de aislamiento y el **planificador** de propuestas con su **simulación** y el **plan de implementación** con las exportaciones.
 
-La red elegida arriba (cliente o sitio) es común a las seis pestañas: **Relevamiento**, **Topología**, **Segmentación**, **Seguridad**, **Planificador** y **Plan de implementación**.
+La red elegida arriba (cliente o sitio) es común a las siete pestañas: **Relevamiento**, **Cambios**, **Topología**, **Segmentación**, **Seguridad**, **Planificador** y **Plan de implementación**.
 
 ### Relevamiento
 
@@ -139,6 +139,17 @@ Panel debajo del relevamiento. Consulta switches administrables, routers y punto
 - **Mapa, Segmentación, Seguridad y Plan:** ver cada sección.
 
 Lo que no se ve: lo que el equipo no publica en las tablas estándar (por ejemplo, un switch sin la tabla de VLAN Q-BRIDGE no informa sus VLAN), los equipos que no transmitieron hace rato (la tabla de reenvío los olvida) y los switches no administrables.
+
+### Cambios
+
+Qué cambió en la red entre un relevamiento y otro, calculado con lo observado en cada uno. El título de la pestaña indica cuántos avisos nuevos hay.
+
+- **Avisos:** al terminar cada relevamiento completo, V-RAPTOR lo compara con el completo anterior y guarda los cambios que conviene revisar: un equipo nuevo que no está en la línea base, otra MAC en el gateway, en un equipo de infraestructura o en uno crítico, un servicio nuevo de administración o de acceso remoto (22, 80, 443, 445, 3389, 5060, 8080, 8443), un equipo crítico que no respondió y, con SNMP, un equipo crítico en otra VLAN. A cada aviso se le puede poner un estado (*Nuevo*, *Revisado* o *Esperado*) y una nota. **Mostrar** filtra por estado.
+- **Comparar relevamientos:** elija el anterior y el posterior (por omisión, los dos últimos completos). Cada cambio indica su **certeza**: un equipo que no respondió nunca se da por confirmado (puede estar apagado, desconectado o bloquear el ping). Si los dos relevamientos no son comparables (otro alcance, otros métodos), se avisa antes del resultado. Los cambios de servicios se comparan solo si los dos probaron TCP; los de nombre, solo si los dos consultaron el DNS.
+- **Relevamientos de esta red:** **Repetir** carga el mismo alcance y los mismos métodos en la pestaña Relevamiento; la autorización se vuelve a pedir. **Aprobar sus equipos** pasa a la línea base los equipos de ese relevamiento.
+- **Línea base:** los equipos que usted reconoce. Un equipo que no está aprobado aparece como **Desconocido** en el inventario, el mapa y los cambios: no significa que sea malicioso, solo que nadie lo reconoció. Se puede aprobar un equipo desde la comparación, los de un relevamiento o todo el inventario (con confirmación), con una nota opcional, y quitarlo después. Un equipo con MAC aleatoria puede volver con otra MAC y no coincidir.
+
+En el inventario, las columnas **Línea base** y **Cambios** muestran lo mismo por equipo. En el mapa, los equipos nuevos del último relevamiento llevan la marca **NUEVO** y los desconocidos otro borde; el filtro *Solo los equipos que no están en la línea base* deja solo esos (y el gateway). En el **Panel**, la tarjeta **Cambios sin revisar** muestra los avisos nuevos de cada red.
 
 ### Topología
 

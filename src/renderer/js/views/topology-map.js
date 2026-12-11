@@ -42,7 +42,7 @@ function typeText(n) {
 export function createMapPanel({ signal }) {
   let networkId = null;
   let data = null;
-  let filter = { types: null, segments: null, vlans: null };
+  let filter = { types: null, segments: null, vlans: null, unknownOnly: false };
   let view = 'map';
   let vb = null;
   let selected = null;
@@ -71,6 +71,13 @@ export function createMapPanel({ signal }) {
   const typeBox = el('fieldset', { class: 'choice-group' }, el('legend', { text: 'Tipos de equipo' }));
   const segBox = el('fieldset', { class: 'choice-group' }, el('legend', { text: 'Subredes y grupos' }));
   const vlanBox = el('fieldset', { class: 'choice-group' }, el('legend', { text: 'VLAN (configuradas por el usuario)' }));
+  // Línea base (fase 13.3): solo los equipos que no están aprobados.
+  const unknownCheck = el('input', { id: 'topo-map-unknown', type: 'checkbox' });
+  unknownCheck.addEventListener('change', () => {
+    filter = { ...filter, unknownOnly: unknownCheck.checked };
+    reload();
+  });
+  const unknownBox = el('fieldset', { class: 'choice-group' }, el('legend', { text: 'Línea base' }), el('label', { class: 'choice', for: 'topo-map-unknown' }, unknownCheck, 'Solo los equipos que no están en la línea base'));
   const filters = el(
     'details',
     { class: 'topo-map-filters' },
@@ -78,7 +85,8 @@ export function createMapPanel({ signal }) {
     typeBox,
     segBox,
     vlanBox,
-    el('p', { class: 'field-hint', text: 'Los gateways se muestran siempre. Las VLAN del filtro son las que indicó el usuario en la pestaña Segmentación; las observadas por SNMP están en esa pestaña.' }),
+    unknownBox,
+    el('p', { class: 'field-hint', text: 'Los gateways se muestran siempre. «NUEVO» marca los equipos que aparecieron en el último relevamiento completo. Las VLAN del filtro son las que indicó el usuario en la pestaña Segmentación; las observadas por SNMP están en esa pestaña.' }),
   );
 
   /* Mapa, propiedades y tabla */
@@ -373,7 +381,7 @@ export function createMapPanel({ signal }) {
   pngBtn.addEventListener('click', () => doExport('png'));
   refreshBtn.addEventListener('click', () => reload());
 
-  const apiFilter = () => ({ types: filter.types, segments: filter.segments, vlans: filter.vlans });
+  const apiFilter = () => ({ types: filter.types, segments: filter.segments, vlans: filter.vlans, unknownOnly: filter.unknownOnly });
 
   /* ---------- Carga ---------- */
   async function reload({ keepView = true } = {}) {
@@ -420,7 +428,8 @@ export function createMapPanel({ signal }) {
     async load(id) {
       if (id !== networkId) {
         networkId = id;
-        filter = { types: null, segments: null, vlans: null };
+        filter = { types: null, segments: null, vlans: null, unknownOnly: false };
+        unknownCheck.checked = false;
         selected = null;
         search.value = '';
         searchResult.textContent = '';

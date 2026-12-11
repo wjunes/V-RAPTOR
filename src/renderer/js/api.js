@@ -115,6 +115,13 @@ export const api = Object.freeze({
     startSnmp: (input) => unwrap(bridge.topo.startSnmp(input)),
     listSnmpRuns: (networkId) => unwrap(bridge.topo.listSnmpRuns({ networkId })),
     getSnmpRun: (runId) => unwrap(bridge.topo.getSnmpRun({ runId })),
+    compareRuns: (networkId, beforeRunId = null, afterRunId = null) => unwrap(bridge.topo.compareRuns({ networkId, beforeRunId, afterRunId })),
+    listBaseline: (networkId) => unwrap(bridge.topo.listBaseline({ networkId })),
+    approveBaseline: ({ networkId, deviceIds = null, runId = null, all = false, note = null }) => unwrap(bridge.topo.approveBaseline({ networkId, deviceIds, runId, all, note })),
+    removeBaseline: (networkId, identities) => unwrap(bridge.topo.removeBaseline({ networkId, identities })),
+    listEvents: (networkId, status = null) => unwrap(bridge.topo.listEvents({ networkId, status })),
+    setEventStatus: (eventId, status, note = null) => unwrap(bridge.topo.setEventStatus({ eventId, status, note })),
+    getMonitorSummary: () => unwrap(bridge.topo.getMonitorSummary()),
     onEvent: (callback) => bridge.topo.onEvent(callback),
   }),
   /** Credenciales SNMP (bloque 11): el secreto se envía al crear o cambiar y nunca vuelve. */

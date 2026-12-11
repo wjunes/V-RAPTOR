@@ -274,6 +274,15 @@ test('eventos y línea base (fase 13, 13.2): al terminar un relevamiento complet
   assert.equal(ev.detail.device.approved, true, 'el equipo está en la línea base');
   assert.equal(ev.status, 'new');
   assert.equal(counts.new, events.length);
+  // Inventario (13.3): línea base y cambios de la última comparación; resumen para el Panel.
+  const [dev] = service.listDevices({ networkId: net.id });
+  assert.equal(dev.monitor.approved, true);
+  assert.ok(dev.monitor.changes.some((c) => c.kind === 'ports-opened' && c.review), JSON.stringify(dev.monitor));
+  const summary = service.getMonitorSummary();
+  assert.deepEqual(summary.byNetwork.find((x) => x.networkId === net.id)?.count, counts.new);
+  assert.ok(summary.total >= counts.new);
+  const map = service.getMap({ networkId: net.id, filter: { types: null, segments: null, unknownOnly: true } });
+  assert.ok(!map.model.nodes.some((n) => n.ip === '127.0.0.1'), 'aprobado: no aparece con «solo desconocidos»');
 
   // El estado se conserva si el mismo cambio vuelve a aparecer.
   const marked = service.setEventStatus({ id: ev.id, status: 'expected', note: '  servicio de prueba  ' });

@@ -145,7 +145,7 @@ No se avanza sin validar el anterior.
 | --- | --- |
 | 13.1 ✔ | Comparación derivada al leer (§3) con pruebas; medición del tamaño de un relevamiento. **Hecho** (2026-12-11): ver §14 |
 | 13.2 ✔ | Migración v6, línea base y eventos (§4, §6 sin notificación). **Hecho** (2026-12-11): ver §14 |
-| 13.3 | Interfaz: comparación, línea base, repetir relevamiento, inventario y mapa |
+| 13.3 ✔ | Interfaz: comparación, línea base, repetir relevamiento, inventario y mapa. **Hecho** (2026-12-11): ver §14 |
 | 13.4 | Programación (§5.2) y notificación del sistema |
 | 13.5 | Seguridad y exportaciones (§7) |
 | 13.6 | Validación final, aceptación y versión 1.4.0 |
@@ -188,3 +188,12 @@ No se avanza sin validar el anterior.
 - **Retención (M-D7):** sin retención automática.
 - Todavía sin canales IPC ni pantalla (13.3).
 - **Pruebas:** esquema (migración v6 desde una base 1.3.0 con datos, restricciones, `CHECK` contra las constantes, borrado en cascada), 2 unitarias más de la comparación (línea base y huella de los eventos) y 1 de integración (relevamientos reales de 127.0.0.1 con un servicio de administración abierto entre ambos: evento generado, línea base, estado conservado, registro de actividad).
+
+### 13.3 (2026-12-11)
+
+- **Canales IPC** (7 nuevos, 80 en total), con esquema cerrado: `topo:compareRuns`, `topo:listBaseline`, `topo:approveBaseline` (por identidades, por un relevamiento o todo el inventario; nota de hasta 500 caracteres), `topo:removeBaseline`, `topo:listEvents` (filtro por estado), `topo:setEventStatus` y `topo:getMonitorSummary`. Las identidades se aceptan solo con la forma `mac:…` o `ip:…`. El filtro del mapa suma `unknownOnly`.
+- **Pestaña Cambios** (segunda de Topología, con la cantidad de avisos nuevos en el título): avisos con su estado y nota; comparación de dos relevamientos elegidos (por omisión, los dos últimos completos) con los avisos de comparabilidad, cada cambio con su certeza, si está en la línea base y **Aprobar** para un equipo desconocido; la lista de relevamientos de la red con **Repetir** (carga el mismo alcance y los mismos métodos en Relevamiento; la autorización se vuelve a pedir) y **Aprobar sus equipos**; y la línea base con su nota, **Aprobar todo el inventario** (con confirmación) y **Quitar**.
+- **Inventario:** columnas **Línea base** (aprobado, desconocido o sin línea base) y **Cambios** (los del último relevamiento completo frente al anterior). Al terminar un relevamiento, el resultado indica cuántos avisos nuevos generó, con un enlace a la pestaña.
+- **Mapa:** marca **NUEVO** en los equipos nuevos del último relevamiento y borde de otro color en los que no están en la línea base (también en el texto para lector de pantalla); filtro *Solo los equipos que no están en la línea base* (el gateway se muestra siempre).
+- **Panel:** tarjeta **Cambios sin revisar** con la cantidad por red y el enlace a Topología.
+- **Pruebas:** 2 unitarias (filtro y marcas del mapa; esquemas de los canales nuevos), la de integración de eventos suma el inventario, el resumen y el mapa, y la autoverificación recorre Repetir, la comparación, la línea base, el inventario y el Panel (7 verificaciones «Monitoreo»). Pantallas revisadas con capturas de una base de muestra (dos relevamientos con dobles; no es una red real).

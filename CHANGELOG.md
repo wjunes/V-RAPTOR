@@ -8,7 +8,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 - **Monitoreo de la red** (fase 13, en curso; ver [la especificación](docs/fase-13-monitoreo-especificacion.md)):
   - 13.1: **comparación entre dos relevamientos** de la misma red, derivada de lo observado: equipos nuevos, que volvieron o que no respondieron (nunca confirmado), cambios de IP, de MAC en una IP, de nombre, de servicios y de tipo, y con SNMP de puerto, VLAN, nombre del sistema y enlaces LLDP/CDP; con la certeza de cada cambio y los avisos de comparabilidad. Todavía sin pantalla.
-  - 13.2: migración v6 de la base, **línea base** (equipos aprobados de cada red) y **eventos**: al terminar un relevamiento completo, los cambios que conviene revisar (equipo nuevo no aprobado, MAC distinta en el gateway, infraestructura o un equipo crítico, servicio nuevo de administración o acceso remoto, crítico que no respondió) quedan guardados con su estado (nuevo, revisado, esperado). Todavía sin pantalla.
+  - 13.2: migración v6 de la base, **línea base** (equipos aprobados de cada red) y **eventos**: al terminar un relevamiento completo, los cambios que conviene revisar (equipo nuevo no aprobado, MAC distinta en el gateway, infraestructura o un equipo crítico, servicio nuevo de administración o acceso remoto, crítico que no respondió) quedan guardados con su estado (nuevo, revisado, esperado).
+  - 13.3: **pestaña Cambios** en Topología (avisos con su estado, comparación de dos relevamientos, lista de relevamientos con **Repetir** y línea base); columnas **Línea base** y **Cambios** en el inventario; marca **NUEVO** y filtro de equipos desconocidos en el mapa; tarjeta **Cambios sin revisar** en el Panel.
 
 ## [1.3.0] - 2026-12-11
 

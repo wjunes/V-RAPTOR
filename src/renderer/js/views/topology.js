@@ -11,6 +11,8 @@
  * Plan de implementación (bloque 9): plan de la versión aceptada y exportaciones (views/topology-plan.js).
  * SNMP (bloque 11.5): panel de credenciales y consulta en Relevamiento (views/topology-snmp.js); en el
  * inventario, lo leído de cada equipo consultado y el switch y el puerto donde se vio cada equipo.
+ * Cambios (fase 13.3): avisos, comparación entre relevamientos, «Repetir» y línea base
+ * (views/topology-monitor.js); en el inventario, si cada equipo está en la línea base y qué cambió.
  * En el inventario, el usuario puede indicar nombre, tipo, criticidad y notas de cada equipo:
  * quedan en campos propios y los relevamientos siguientes no los pisan.
  */
@@ -19,17 +21,19 @@ import { el } from '../dom.js';
 import { errorState, infoAlert } from '../components/states.js';
 import { metricCard, toneBadge } from '../components/metric-card.js';
 import { formatDateTime, formatMs } from '../lib/format.js';
-import { CERTAINTY, CRITICALITY, DEVICE_TYPE, DISCOVERY_STAGE, SNMP_VERSION, TEST_STATUS, labelOf, toneOf, portsText } from '../lib/labels.js';
+import { CERTAINTY, CHANGE_KIND, CRITICALITY, DEVICE_TYPE, DISCOVERY_STAGE, SNMP_VERSION, TEST_STATUS, labelOf, toneOf, portsText } from '../lib/labels.js';
 import { createMapPanel } from './topology-map.js';
 import { createSegmentsPanel } from './topology-segments.js';
 import { createPlannerPanel } from './topology-planner.js';
 import { createSecurityPanel } from './topology-security.js';
 import { createImplementationPanel } from './topology-plan.js';
 import { createSnmpPanel } from './topology-snmp.js';
+import { createMonitorPanel } from './topology-monitor.js';
 import { check, field, selectField, setError } from './topology-forms.js';
 
 const TABS = [
   ['relevamiento', 'Relevamiento'],
+  ['cambios', 'Cambios'],
   ['topologia', 'Topología'],
   ['segmentacion', 'Segmentación'],
   ['seguridad', 'Seguridad'],
@@ -61,7 +65,7 @@ function tabs(items, onChange) {
       activate((next + items.length) % items.length, true);
     });
   });
-  return { list: el('div', { role: 'tablist', 'aria-label': 'Secciones de topología', class: 'tabs' }, buttons), panels };
+  return { list: el('div', { role: 'tablist', 'aria-label': 'Secciones de topología', class: 'tabs' }, buttons), panels, buttons, activate };
 }
 
 const LIMITATIONS = [
@@ -126,6 +130,21 @@ function snmpCell(d, onShowReading) {
   return parts.length ? parts : '—';
 }
 
+/** Línea base (fase 13.3): aprobado, desconocido o, si la red no tiene línea base, sin dato. */
+function baselineCell(d) {
+  const a = d.monitor?.approved;
+  if (a === true) return toneBadge('Aprobado', 'ok');
+  if (a === false) return toneBadge('Desconocido', 'warn');
+  return el('span', { class: 'field-hint', text: 'Sin línea base' });
+}
+
+/** Cambios de la última comparación (los dos últimos relevamientos completos). */
+function changesCell(d) {
+  const list = d.monitor?.changes ?? [];
+  if (!list.length) return '—';
+  return list.map((c) => el('div', { title: c.detail }, c.review ? toneBadge(labelOf(CHANGE_KIND, c.kind), 'warn') : labelOf(CHANGE_KIND, c.kind)));
+}
+
 function inventoryTable(devices, ports, onEdit, onShowReading) {
   if (!devices.length) return infoAlert('Sin equipos', el('p', { text: 'Esta red todavía no tiene equipos relevados.' }));
   const service = new Map(ports.map((p) => [p.port, p.service]));
@@ -136,7 +155,7 @@ function inventoryTable(devices, ports, onEdit, onShowReading) {
       'table',
       { class: 'data-table', id: 'topo-inventory' },
       el('caption', { class: 'visually-hidden', text: 'Inventario de equipos relevados' }),
-      el('thead', {}, el('tr', {}, ['IP', 'MAC', 'Nombre', 'Tipo y criticidad', 'Sistema estimado', 'Segmento', 'Switch y puerto (SNMP)', 'Servicios abiertos', 'Respuesta', 'Evidencias', 'Visto por última vez'].map((h) => el('th', { scope: 'col', text: h })))),
+      el('thead', {}, el('tr', {}, ['IP', 'MAC', 'Nombre', 'Tipo y criticidad', 'Línea base', 'Cambios', 'Sistema estimado', 'Segmento', 'Switch y puerto (SNMP)', 'Servicios abiertos', 'Respuesta', 'Evidencias', 'Visto por última vez'].map((h) => el('th', { scope: 'col', text: h })))),
       el(
         'tbody',
         {},
@@ -157,6 +176,8 @@ function inventoryTable(devices, ports, onEdit, onShowReading) {
               d.userType ? toneBadge('Usuario', 'neutral') : certaintyBadge(d.inferredTypeCertainty ?? 'unverifiable'),
               d.userCriticality ? el('div', {}, toneBadge(labelOf(CRITICALITY, d.userCriticality), toneOf(CRITICALITY, d.userCriticality))) : null,
             ),
+            el('td', {}, baselineCell(d)),
+            el('td', { class: 'wrap' }, changesCell(d)),
             el('td', {}, d.inferredOs ? [d.inferredOs, ' ', certaintyBadge(d.inferredOsCertainty)] : '—'),
             el('td', { class: 'wrap', text: d.segmentLabel ?? '—' }),
             el('td', { class: 'wrap' }, snmpCell(d, onShowReading)),
@@ -232,6 +253,18 @@ export async function render({ signal }) {
     },
   });
   const implementationPanel = createImplementationPanel({ signal });
+  // «Repetir» completa el formulario con el alcance y los métodos de ese relevamiento; al terminar, se ofrece la comparación.
+  let repeatOf = null;
+  let selectTab = () => {};
+  const monitorPanel = createMonitorPanel({
+    signal,
+    onRepeat: (run) => repeatRun(run),
+    onChanged: () => {
+      loadInventory();
+      refreshBadge();
+    },
+  });
+  let refreshBadge = () => {};
   const snmpPanel = createSnmpPanel({
     signal,
     initialRunning: state.running,
@@ -249,7 +282,8 @@ export async function render({ signal }) {
   });
   // Actualiza la pestaña visible (mapa o segmentación) después de un cambio de red o de datos.
   const refreshMap = () => {
-    if (activeTab === 'topologia') mapPanel.load(networkId);
+    if (activeTab === 'cambios') monitorPanel.load(networkId);
+    else if (activeTab === 'topologia') mapPanel.load(networkId);
     else if (activeTab === 'segmentacion') segmentsPanel.load(networkId);
     else if (activeTab === 'planificador') plannerPanel.load(networkId);
     else if (activeTab === 'seguridad') securityPanel.load(networkId);
@@ -433,10 +467,12 @@ export async function render({ signal }) {
   networkSelect.addEventListener('change', () => {
     networkId = Number(networkSelect.value) || null;
     resultSlot.replaceChildren();
+    repeatOf = null;
     if (editingDevice) closeDeviceForm();
     paintNetworks();
     loadInventory();
     refreshMap();
+    refreshBadge();
   });
   newBtn.addEventListener('click', () => {
     newForm.hidden = false;
@@ -561,7 +597,8 @@ export async function render({ signal }) {
     } else if (e.type === 'finished') {
       jobId = null;
       setRunning(false);
-      resultSlot.replaceChildren(runSummary(e));
+      resultSlot.replaceChildren(runSummary(e), monitorSummary(e));
+      refreshBadge();
       refreshNetworks().then(() => {
         loadInventory();
         refreshMap();
@@ -627,6 +664,41 @@ export async function render({ signal }) {
   });
   cancelBtn.addEventListener('click', () => jobId && api.topo.cancel(jobId));
 
+  /* Monitoreo (fase 13.3) */
+  function repeatRun(run) {
+    scopeField.control.value = run.scope.map((x) => x.text).join('\n');
+    mIcmp.control.checked = run.methods.includes('icmp');
+    mTcp.control.checked = run.methods.includes('tcp');
+    mDns.control.checked = run.methods.includes('dns');
+    authConfirm.control.checked = false;
+    preview = null;
+    previewSlot.replaceChildren();
+    routedCheck.node.hidden = true;
+    repeatOf = run.id;
+    selectTab('relevamiento');
+    status.replaceChildren(infoAlert('Repetir relevamiento', el('p', { text: `Se cargaron el alcance y los métodos del relevamiento del ${formatDateTime(run.startedAt)}. Indique quién autoriza esta vez, confirme e inicie. Al terminar, puede ver la comparación con aquel.` })));
+    authBy.control.focus();
+  }
+
+  function monitorSummary(e) {
+    if (e.status !== 'completed' || !e.runId) return '';
+    const before = repeatOf;
+    repeatOf = null;
+    const m = e.monitor;
+    const text = m?.error
+      ? `No se pudo comparar con el relevamiento anterior: ${m.error.message ?? ''}`.trim()
+      : m
+        ? `${m.total} cambio(s) para revisar respecto del relevamiento completo anterior${m.created ? `, ${m.created} aviso(s) nuevo(s)` : ''}.`
+        : 'Es el primer relevamiento completo de esta red: todavía no hay con qué compararlo.';
+    const show = el('button', { type: 'button', id: 'topo-show-changes', class: 'btn', text: before ? 'Ver los cambios respecto del relevamiento repetido' : 'Ver los cambios' });
+    show.addEventListener('click', async () => {
+      selectTab('cambios');
+      await monitorPanel.load(networkId);
+      await monitorPanel.compare(before, before ? e.runId : null);
+    });
+    return el('section', { class: 'section', 'aria-labelledby': 'topo-monitor-result-title' }, el('h3', { id: 'topo-monitor-result-title', text: 'Cambios' }), el('p', { text }), m || before ? el('div', { class: 'form-actions' }, show) : null);
+  }
+
   paintNetworks();
   setRunning(Boolean(jobId));
   loadInventory();
@@ -635,7 +707,23 @@ export async function render({ signal }) {
     activeTab = key;
     refreshMap();
   });
-  const [discoveryPanel, mapTabPanel, segTabPanel, secTabPanel, planTabPanel, implTabPanel] = tabSet.panels;
+  const [discoveryPanel, changesTabPanel, mapTabPanel, segTabPanel, secTabPanel, planTabPanel, implTabPanel] = tabSet.panels;
+  changesTabPanel.append(monitorPanel.node);
+  selectTab = (key) => tabSet.activate(TABS.findIndex(([k]) => k === key), false);
+  // Contador de avisos nuevos de la red elegida en la pestaña «Cambios».
+  const changesTab = tabSet.buttons[TABS.findIndex(([k]) => k === 'cambios')];
+  refreshBadge = async () => {
+    try {
+      const summary = await api.topo.getMonitorSummary();
+      if (signal.aborted) return;
+      const n = summary.byNetwork.find((x) => x.networkId === networkId)?.count ?? 0;
+      changesTab.textContent = n ? `Cambios (${n})` : 'Cambios';
+      changesTab.setAttribute('aria-label', n ? `Cambios: ${n} aviso(s) sin revisar` : 'Cambios');
+    } catch {
+      changesTab.textContent = 'Cambios';
+    }
+  };
+  refreshBadge();
   implTabPanel.append(implementationPanel.node);
   secTabPanel.append(securityPanel.node);
   planTabPanel.append(plannerPanel.node);

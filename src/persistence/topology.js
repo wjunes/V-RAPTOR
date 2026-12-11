@@ -705,6 +705,14 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
       return Object.fromEntries(db.prepare('SELECT status, COUNT(*) AS n FROM monitor_events WHERE network_id = ? GROUP BY status').all(networkId).map((r) => [r.status, r.n]));
     },
 
+    /** Eventos nuevos (sin revisar) por red, para el indicador del Panel y de Topología. */
+    countNewEventsByNetwork() {
+      return db
+        .prepare(`SELECT n.id AS networkId, n.name, COUNT(e.id) AS count FROM monitor_events e JOIN networks n ON n.id = e.network_id WHERE e.status = 'new' GROUP BY n.id ORDER BY n.name`)
+        .all()
+        .map((r) => ({ networkId: r.networkId, name: r.name, count: r.count }));
+    },
+
     getEvent(id) {
       return toEvent(db.prepare('SELECT * FROM monitor_events WHERE id = ?').get(id));
     },

@@ -36,10 +36,15 @@
  *  SNMP (bloque 11.3), de solo lectura; se cancela con topo:cancel:
  *  topo:startSnmp { networkId, targets: [{ ip, credentialId|null }], credential|null, authorization } → { jobId }
  *  topo:listSnmpRuns { networkId } · topo:getSnmpRun { runId } → corrida y lo leído de cada equipo
+ *  Monitoreo (fase 13.3). La comparación se deriva al leer; la línea base y el estado de los eventos los da el usuario:
+ *  topo:compareRuns { networkId, beforeRunId, afterRunId } (ids nulos: los dos últimos completos)
+ *  topo:listBaseline { networkId } · topo:approveBaseline { networkId, deviceIds, runId, all, note }
+ *  topo:removeBaseline { networkId, identities } · topo:listEvents { networkId, status }
+ *  topo:setEventStatus { eventId, status, note } · topo:getMonitorSummary → eventos nuevos por red
  * Eventos: 'topo:event' (ver preload); los de la verificación llevan kind = 'isolation'; los de SNMP, 'snmp'.
  */
 import { arrayOf, boolean, integer, none, nullable, object, oneOf, optional, string } from '../../../core/validation.js';
-import { CRITICALITY, DEVICE_TYPES, FINDING_STATUS } from '../../../core/topology-model.js';
+import { CRITICALITY, DEVICE_TYPES, EVENT_STATUS, FINDING_STATUS, SCOPE_LIMITS } from '../../../core/topology-model.js';
 import { ISOLATION_LIMITS } from '../../../services/topology/security.js';
 import { PROFILE_DEFAULTS, PROPOSAL_DOCUMENT } from '../../../services/topology/planner.js';
 import { TABLE_KINDS } from '../../../reports/topology.js';
@@ -62,7 +67,10 @@ const mapFilter = object({
   types: nullable(arrayOf(oneOf(DEVICE_TYPES), { maxLength: DEVICE_TYPES.length })),
   segments: nullable(arrayOf(segmentId, { maxLength: 200 })),
   vlans: optional(nullable(arrayOf(integer({ min: 0, max: 4094 }), { maxLength: 200 }))),
+  unknownOnly: optional(boolean()),
 });
+// Identidad de un equipo en la línea base: 'mac:<MAC>' o 'ip:<IP>'.
+const identity = string({ minLength: 5, maxLength: 60, pattern: /^(mac|ip):[0-9A-Fa-f.:]+$/ });
 // Subred en notación CIDR (la validación completa está en segmentation.validateSegmentInput).
 const cidr = string({ minLength: 3, maxLength: 50, pattern: /^[0-9A-Fa-f.:]+\/\d{1,3}$/ });
 const ipText = string({ minLength: 2, maxLength: 45, pattern: /^[0-9A-Fa-f.:]+$/ });
@@ -119,6 +127,11 @@ export const SCHEMAS = Object.freeze({
     authorization,
   }),
   getSnmpRun: object({ runId: id }),
+  compareRuns: object({ networkId: id, beforeRunId: nullable(id), afterRunId: nullable(id) }),
+  approveBaseline: object({ networkId: id, deviceIds: nullable(arrayOf(id, { minLength: 1, maxLength: SCOPE_LIMITS.maxAddresses })), runId: nullable(id), all: boolean(), note: nullable(string({ maxLength: 500 })) }),
+  removeBaseline: object({ networkId: id, identities: arrayOf(identity, { minLength: 1, maxLength: SCOPE_LIMITS.maxAddresses }) }),
+  listEvents: object({ networkId: id, status: nullable(oneOf(EVENT_STATUS)) }),
+  setEventStatus: object({ eventId: id, status: oneOf(EVENT_STATUS), note: nullable(string({ maxLength: 500 })) }),
   updateDevice: object({
     id,
     userName: optional(nullable(string({ maxLength: 80 }))),
@@ -172,5 +185,12 @@ export function registerTopologyHandlers(router, service) {
   router.register('topo:startSnmp', { validate: SCHEMAS.startSnmp, handler: (input) => service.startSnmp(input) });
   router.register('topo:listSnmpRuns', { validate: SCHEMAS.byNetwork, handler: (input) => service.listSnmpRuns(input) });
   router.register('topo:getSnmpRun', { validate: SCHEMAS.getSnmpRun, handler: (input) => service.getSnmpRun(input) });
+  router.register('topo:compareRuns', { validate: SCHEMAS.compareRuns, handler: (input) => service.compareRuns(input) });
+  router.register('topo:listBaseline', { validate: SCHEMAS.byNetwork, handler: (input) => service.listBaseline(input) });
+  router.register('topo:approveBaseline', { validate: SCHEMAS.approveBaseline, handler: (input) => service.approveBaseline(input) });
+  router.register('topo:removeBaseline', { validate: SCHEMAS.removeBaseline, handler: (input) => service.removeBaseline(input) });
+  router.register('topo:listEvents', { validate: SCHEMAS.listEvents, handler: (input) => service.listEvents(input) });
+  router.register('topo:setEventStatus', { validate: SCHEMAS.setEventStatus, handler: ({ eventId, ...rest }) => service.setEventStatus({ id: eventId, ...rest }) });
+  router.register('topo:getMonitorSummary', { validate: none(), handler: () => service.getMonitorSummary() });
   router.register('topo:suggestAssignment', { validate: SCHEMAS.suggestAssignment, handler: (input) => service.suggestAssignment(input) });
 }

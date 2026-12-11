@@ -263,7 +263,8 @@ export function createTopologyService({
 
   function buildMap(networkId, filter) {
     const network = requireNetwork(networkId);
-    const { devices, model: snmp } = currentDevices(networkId);
+    const { devices: base, model: snmp } = currentDevices(networkId);
+    const devices = withMonitor(networkId, base);
     const model = buildTopologyModel({ devices, runs: repo.listRuns(networkId), segments: repo.listSegments(networkId), snmp }, filter);
     const layout = layoutTopology(model);
     const title = `Topología lógica: ${network.name}${network.client ? ` (${network.client})` : ''}`;
@@ -594,6 +595,52 @@ export function createTopologyService({
 
   /* ---------- Línea base y eventos (fase 13, bloque 13.2) ---------- */
 
+  /**
+   * Datos de monitoreo de cada equipo (fase 13.3), para el inventario y el mapa:
+   * - approved: si está en la línea base (null si la red todavía no tiene línea base);
+   * - isNew y changes: lo que cambió en la última comparación (los dos últimos relevamientos completos).
+   * La comparación se calcula al leer; si falla, los equipos quedan sin cambios (no se inventa nada).
+   */
+  function withMonitor(networkId, devices) {
+    const baseline = new Map(repo.listBaseline(networkId).map((b) => [b.identity, b]));
+    let latest = null;
+    try {
+      latest = compareRuns({ networkId });
+    } catch {
+      latest = null;
+    }
+    const byDevice = new Map();
+    const byIdentity = new Map();
+    if (latest?.available) {
+      for (const c of latest.changes) {
+        const item = { kind: c.kind, certainty: c.certainty, review: c.review, detail: c.detail };
+        const key = c.device.deviceId ?? null;
+        if (key !== null) byDevice.set(key, [...(byDevice.get(key) ?? []), item]);
+        else byIdentity.set(c.identity, [...(byIdentity.get(c.identity) ?? []), item]);
+      }
+    }
+    return devices.map((d) => {
+      const entry = baseline.get(d.identity) ?? (d.ip ? baseline.get(`ip:${d.ip}`) : null) ?? null;
+      const changes = byDevice.get(d.id) ?? byIdentity.get(d.identity) ?? [];
+      return {
+        ...d,
+        monitor: {
+          approved: baseline.size ? Boolean(entry) : null,
+          approvedAt: entry?.approvedAt ?? null,
+          isNew: changes.some((c) => c.kind === 'new'),
+          changes,
+          comparedRuns: latest?.available ? { before: latest.before.id, after: latest.after.id } : null,
+        },
+      };
+    });
+  }
+
+  /** Eventos sin revisar de todas las redes (indicador del Panel y de Topología). */
+  function getMonitorSummary() {
+    const byNetwork = repo.countNewEventsByNetwork();
+    return { total: byNetwork.reduce((n, x) => n + x.count, 0), byNetwork };
+  }
+
   function listBaseline({ networkId }) {
     requireNetwork(networkId);
     return repo.listBaseline(networkId);
@@ -680,7 +727,7 @@ export function createTopologyService({
   }
 
   function listDevicesWithSegment({ networkId }) {
-    const { devices } = currentDevices(networkId);
+    const devices = withMonitor(networkId, currentDevices(networkId).devices);
     const derived = deriveSegments({ devices, runs: repo.listRuns(networkId), stored: repo.listSegments(networkId) });
     const containers = new Map([...derived.segments.values()].map((s) => [s.id, { ...s, kind: 'segment' }]).concat([...derived.groups.values()].map((g) => [g.id, g])));
     return devices.map((d) => {
@@ -1055,6 +1102,7 @@ export function createTopologyService({
     removeBaseline,
     listEvents,
     setEventStatus,
+    getMonitorSummary,
     getSnmpRun,
     cancel: (jobId) => ({ cancelled: running?.jobId === jobId ? jobs.cancel(jobId) : false }),
     listNetworks: () => repo.listNetworks(),

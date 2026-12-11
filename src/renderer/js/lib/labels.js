@@ -284,3 +284,26 @@ export const SNMP_STEP = Object.freeze({
   lldpRemManAddrTable: 'Direcciones de los vecinos LLDP',
   cdpCacheTable: 'Vecinos CDP',
 });
+
+/** Monitoreo (fase 13): tipo de cambio entre dos relevamientos y estado de un evento. */
+export const CHANGE_KIND = Object.freeze({
+  new: 'Equipo nuevo',
+  returned: 'Volvió a aparecer',
+  missing: 'No respondió',
+  'ip-changed': 'Cambió de IP',
+  'mac-changed': 'Otra MAC en la IP',
+  'name-changed': 'Otro nombre DNS',
+  'ports-opened': 'Puertos abiertos nuevos',
+  'ports-closed': 'Puertos que se cerraron',
+  'type-changed': 'Otro tipo estimado',
+  'snmp-name-changed': 'Otro nombre de sistema (SNMP)',
+  'snmp-location-changed': 'Otro puerto de switch (SNMP)',
+  'snmp-vlan-changed': 'Otra VLAN (SNMP)',
+  'snmp-link-added': 'Enlace LLDP/CDP nuevo',
+  'snmp-link-removed': 'Enlace LLDP/CDP que ya no se informa',
+});
+export const EVENT_STATUS = Object.freeze({
+  new: ['Nuevo', 'warn'],
+  reviewed: ['Revisado', 'neutral'],
+  expected: ['Esperado', 'ok'],
+});
