@@ -24,6 +24,9 @@ export async function createSelfTestTargets() {
   const { port } = server.address();
   const { startFakeNdt7Server } = await import('../../tests/helpers/fake-ndt7-server.js');
   const ndt7 = await startFakeNdt7Server({ durationMs: 1200 });
+  // Agente SNMP de prueba (net-snmp) en 127.0.0.1: vive en tests/ y no se empaqueta; la app no crea agentes.
+  const { startAgent, USERS } = await import('../../tests/helpers/snmp-agent.js');
+  const snmpAgent = await startAgent();
   return {
     targets: { tcp: [{ host: '127.0.0.1', port, label: 'Local (autoverificación)' }], dnsName: 'localhost' },
     ndt7: { baseUrl: ndt7.baseUrl },
@@ -31,7 +34,9 @@ export async function createSelfTestTargets() {
     servers: [{ machine: 'local-selftest', site: null, city: 'Local', country: null }],
     exportDir: mkdtempSync(path.join(tmpdir(), 'vraptor-selftest-export-')),
     // Topología: relevamiento de 127.0.0.1 (solo aquí se admite loopback); sin tabla de vecinos ni DNS reales.
-    topology: { allowLoopback: true, readNeighbors: async () => ({ entries: [], errors: [] }), reverseLookup: async () => [], limits: { spacingMs: 0 }, isolationLimits: { spacingMs: 0 } },
+    topology: { allowLoopback: true, readNeighbors: async () => ({ entries: [], errors: [] }), reverseLookup: async () => [], limits: { spacingMs: 0 }, isolationLimits: { spacingMs: 0 }, snmpPort: snmpAgent.port, snmpLimits: { pauseMs: 0 } },
+    // Credencial del agente: SNMPv3 con MD5 y DES, para usar el cifrado de Electron (BoringSSL) en la app real.
+    snmp: { credential: { version: '3', ...USERS.md5des } },
     // iperf3 simulado, ejecutado con el propio binario de Electron en modo Node.
     iperf3: {
       path: process.execPath,
@@ -41,12 +46,13 @@ export async function createSelfTestTargets() {
     close: () => {
       server.close();
       ndt7.close();
+      snmpAgent.close();
     },
   };
 }
 
 /* Se ejecuta en el renderer: debe ser autocontenida. */
-async function rendererProbe() {
+async function rendererProbe(args = {}) {
   const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
   const waitFor = async (fn, ms = 3000) => {
     const end = Date.now() + ms;
@@ -207,6 +213,28 @@ async function rendererProbe() {
   r.snmpBad = await window.vraptor.snmp.createCredential({ networkId: topoNetId, name: 'Mal', credential: { version: '3', user: 'x', level: 'authPriv', authProtocol: 'sha', authKey: 'corta' } });
   r.snmpLeak = snmpSecrets.filter((s) => JSON.stringify([r.snmpCreated, r.snmpCreated2c, r.snmpRenamed, r.snmpList, r.snmpBad]).includes(s));
   r.snmpIds = { v3: r.snmpCreated.data?.id ?? null, v2c: r.snmpCreated2c.data?.id ?? null };
+
+  // SNMP (bloque 11.3): consulta de solo lectura al agente de prueba con una credencial guardada.
+  if (args.snmpCredential) {
+    const agentCred = await window.vraptor.snmp.createCredential({ networkId: topoNetId, name: 'Agente de prueba', credential: args.snmpCredential });
+    const snmpAuth = { by: 'Autoverificación', note: null, confirmed: true };
+    r.snmpNoAuth = await window.vraptor.topo.startSnmp({ networkId: topoNetId, targets: [{ ip: '127.0.0.1', credentialId: agentCred.data?.id ?? 0 }], credential: null, authorization: { ...snmpAuth, confirmed: false } });
+    r.snmpPublic = await window.vraptor.topo.startSnmp({ networkId: topoNetId, targets: [{ ip: '8.8.8.8', credentialId: agentCred.data?.id ?? 0 }], credential: null, authorization: snmpAuth });
+    r.snmpStart = await window.vraptor.topo.startSnmp({ networkId: topoNetId, targets: [{ ip: '127.0.0.1', credentialId: agentCred.data?.id ?? 0 }], credential: null, authorization: snmpAuth });
+    r.snmpRuns = null;
+    const end = Date.now() + 30000;
+    while (Date.now() < end) {
+      const runs = await window.vraptor.topo.listSnmpRuns({ networkId: topoNetId });
+      if (runs.data?.length) {
+        r.snmpRuns = runs;
+        break;
+      }
+      await sleep(100);
+    }
+    const runId = r.snmpRuns?.data?.[0]?.id;
+    r.snmpRun = runId ? await window.vraptor.topo.getSnmpRun({ runId }) : null;
+    r.snmpRunLeak = JSON.stringify([r.snmpRuns, r.snmpRun]).includes(args.snmpCredential.authKey) || JSON.stringify([r.snmpRuns, r.snmpRun]).includes(args.snmpCredential.privKey);
+  }
 
   // Topología: mapa, selección, tabla equivalente y exportación.
   main.querySelector('#topo-tab-topologia')?.click();
@@ -445,7 +473,7 @@ async function rendererProbe() {
   return r;
 }
 
-export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir = null, startupMs = null, getMetrics = () => [], logFile = null, snmpCredentials = null } = {}) {
+export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir = null, startupMs = null, getMetrics = () => [], logFile = null, snmpCredentials = null, probeArgs = null } = {}) {
   const checks = [];
   const check = (name, pass, detail) => checks.push({ name, pass: Boolean(pass), ...(pass ? {} : { detail }) });
 
@@ -457,7 +485,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('webSecurity habilitado', prefs.webSecurity === true);
     check('webviewTag deshabilitado', prefs.webviewTag === false);
 
-    const r = await win.webContents.executeJavaScript(`(${rendererProbe.toString()})()`, true);
+    const r = await win.webContents.executeJavaScript(`(${rendererProbe.toString()})(${JSON.stringify(probeArgs ?? {})})`, true);
     check('renderer sin require', r.typeofRequire === 'undefined');
     check('renderer sin process', r.typeofProcess === 'undefined');
     check('renderer sin module', r.typeofModule === 'undefined');
@@ -514,6 +542,14 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
         resolved = { error: String(err?.detail ?? err?.message) };
       }
       check('SNMP: el proceso principal descifra las credenciales con safeStorage', resolved?.v3?.authKey === 'Aut0verif-auth-7731' && resolved.v3.privKey === 'Aut0verif-priv-7731' && resolved.v3.privProtocol === 'des' && resolved.v2c?.community === 'Aut0verif-com-7731', resolved?.error ?? 'secretos distintos');
+    }
+    if (probeArgs?.snmpCredential) {
+      const run = r.snmpRun?.data?.run;
+      const dev = r.snmpRun?.data?.devices?.[0];
+      check('SNMP: rechaza consultar sin autorización y destinos públicos', r.snmpNoAuth?.error?.code === 'E_INVALID_ARG' && r.snmpPublic?.error?.code === 'E_INVALID_ARG', { noAuth: r.snmpNoAuth, pub: r.snmpPublic });
+      check('SNMP: consulta de punta a punta al agente de prueba (SNMPv3 con DES, credencial guardada)', r.snmpStart?.ok && run?.status === 'completed' && run.kind === 'snmp' && run.authorizedBy === 'Autoverificación' && run.details.targets[0]?.credential?.name === 'Agente de prueba', run ?? r.snmpStart);
+      check('SNMP: interpreta sistema, VLAN, tabla de reenvío y LLDP', dev?.system?.name === 'agente-prueba' && dev.vlans?.length === 2 && dev.fdb?.length === 5 && dev.lldp?.neighbors?.[0]?.sysName === 'router-prueba' && dev.lldp.neighbors[0].managementAddresses?.[0] === '10.0.0.1', dev && { system: dev.system, vlans: dev.vlans?.length, fdb: dev.fdb?.length, lldp: dev.lldp?.neighbors });
+      check('SNMP: la corrida guardada no incluye secretos', r.snmpRunLeak === false, r.snmpRunLeak);
     }
     check('Topología: rechaza caracteres no permitidos en el alcance', r.topoInjection?.error?.code === 'E_INVALID_ARG', r.topoInjection);
     check('Topología: el mapa muestra el equipo relevado', /127\.0\.0\.1/.test(r.topoMap?.label ?? '') && r.topoMap.panelHidden, r.topoMap);

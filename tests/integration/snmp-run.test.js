@@ -1,0 +1,183 @@
+/**
+ * Lectura de equipos y corrida SNMP (fase 12, bloque 11.3) contra el agente de prueba de
+ * net-snmp en 127.0.0.1, con datos de muestra de un switch. 127.0.0.2 no tiene agente (equipo
+ * que no responde). Nada sale de este equipo.
+ */
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createClient } from '../../src/services/snmp/client.js';
+import { collectDevice } from '../../src/services/snmp/collect.js';
+import { JobManager } from '../../src/main/jobs.js';
+import { createTopologyService } from '../../src/main/topology.js';
+import { openDatabase } from '../../src/persistence/db.js';
+import { createTopologyRepository } from '../../src/persistence/topology.js';
+import { createSnmpCredentialRepository } from '../../src/persistence/snmp-credentials.js';
+import { createSecretVault } from '../../src/main/secret-vault.js';
+import { createSnmpCredentialService } from '../../src/main/snmp-credentials.js';
+import { startAgent, COMMUNITY, USERS, SWITCH, IF_ROWS } from '../helpers/snmp-agent.js';
+
+let agent;
+before(async () => { agent = await startAgent(); });
+after(async () => { await agent.close(); });
+
+const V3 = { version: '3', ...USERS.sha256aes128 };
+const V2C = { version: '2c', community: COMMUNITY };
+
+async function collect(credential, extra = {}, target = '127.0.0.1') {
+  const c = createClient({ target, port: agent.port, credential, pauseMs: 0, ...extra });
+  try { return await collectDevice(c); } finally { c.close(); }
+}
+
+test('lectura completa de un switch de muestra (SNMPv3 authPriv)', async () => {
+  const r = await collect(V3);
+  assert.equal(r.status, 'ok');
+  assert.equal(r.reason, null);
+  assert.equal(r.truncated, false);
+  assert.equal(r.tables.ifTable.status, 'ok');
+  assert.equal(r.tables.ifXTable.status, 'unavailable', 'tabla que el equipo no tiene: no es un error');
+  assert.equal(r.tables.ipAddrTable.status, 'skipped', 'la tabla antigua no se lee si está la nueva');
+  assert.equal(r.tables.dot1dTpFdbTable.status, 'skipped');
+  assert.equal(r.tables.cdpCacheTable.status, 'unavailable');
+  const d = r.data;
+  assert.equal(d.system.name, 'agente-prueba');
+  assert.equal(d.ipForwarding, true);
+  assert.equal(d.interfaces.length, IF_ROWS);
+  assert.deepEqual(d.addresses, [{ ip: '10.0.0.2', prefix: 24, ifIndex: 1, type: 1 }]);
+  assert.deepEqual(d.arp.map((a) => [a.ip, a.mac]).sort(), SWITCH.hosts.filter((h) => h.ip).map((h) => [h.ip, h.mac]).sort());
+  assert.equal(d.bridge.address, SWITCH.bridgeMac);
+  assert.deepEqual(d.vlans.map((v) => [v.id, v.name, v.egressPorts, v.untaggedPorts]), [[1, 'default', [1, 2, 3, 4], [1, 2]], [20, 'camaras', [3, 4], [3]]]);
+  assert.deepEqual(d.pvids.find((p) => p.port === 3), { port: 3, vlan: 20 });
+  assert.deepEqual(d.fdb.map((f) => [f.mac, f.port, f.vlan]).sort(), SWITCH.hosts.map((h) => [h.mac, h.port, h.vlan]).sort());
+  assert.equal(d.lldp.local.chassisId, SWITCH.bridgeMac);
+  assert.deepEqual(
+    d.lldp.neighbors.map((n) => ({ localPort: n.localPort, chassisId: n.chassisId, portId: n.portId, sysName: n.sysName, mgmt: n.managementAddresses })),
+    [{ localPort: 4, chassisId: SWITCH.routerMac, portId: 'ge-0/0/1', sysName: 'router-prueba', mgmt: ['10.0.0.1'] }],
+  );
+});
+
+test('límite de valores: la tabla queda truncada, el resto no se lee y el equipo queda parcial', async () => {
+  const r = await collect(V2C, { maxValues: 100 });
+  assert.equal(r.status, 'partial');
+  assert.equal(r.reason, 'limit');
+  assert.equal(r.truncated, true);
+  assert.equal(r.tables.ifTable.status, 'truncated');
+  assert.equal(r.tables.lldpRemTable.status, 'skipped');
+  assert.equal(r.values, 100);
+  assert.ok(r.data, 'lo leído hasta el límite se conserva');
+});
+
+test('equipo que no responde: falla en el primer pedido, sin seguir con las tablas', async () => {
+  const r = await collect(V2C, { timeoutMs: 500, retries: 0 }, '127.0.0.2');
+  assert.equal(r.status, 'failed');
+  assert.equal(r.reason, 'timeout');
+  assert.equal(r.data, null);
+  assert.equal(r.requests, 1);
+  assert.deepEqual(r.tables, {});
+});
+
+/* ---------------------------------------------------------------- servicio */
+
+function fakeSafeStorage() {
+  return {
+    isEncryptionAvailable: () => true,
+    encryptString: (s) => Buffer.concat([Buffer.from('v10'), Buffer.from(s).map((b) => b ^ 0x5a)]),
+    decryptString: (b) => Buffer.from(b.subarray(3)).map((x) => x ^ 0x5a).toString(),
+  };
+}
+
+function setup(snmpLimits = {}) {
+  const db = openDatabase(':memory:');
+  const repo = createTopologyRepository(db);
+  const credentials = createSnmpCredentialService({ repo: createSnmpCredentialRepository(db), vault: createSecretVault({ safeStorage: fakeSafeStorage(), platform: 'win32' }) });
+  const events = [];
+  const service = createTopologyService({
+    exec: null,
+    jobs: new JobManager({ maxConcurrent: 1 }),
+    repo,
+    networkInfo: { getSnapshot: async () => ({ primaryIndex: null, adapters: [] }) },
+    broadcast: (_ch, e) => events.push(e),
+    snmpCredentials: credentials,
+    testOverrides: { allowLoopback: true, readNeighbors: async () => ({ entries: [], errors: [] }), snmpPort: agent.port, snmpLimits: { pauseMs: 0, timeoutMs: 600, retries: 0, ...snmpLimits } },
+  });
+  const finished = (jobId) =>
+    new Promise((resolve) => {
+      const t = setInterval(() => {
+        const f = events.find((e) => e.type === 'finished' && e.jobId === jobId);
+        if (f && !service.getState().running) {
+          clearInterval(t);
+          resolve(f);
+        }
+      }, 20);
+    });
+  const networkId = repo.createNetwork({ name: 'Laboratorio' }).id;
+  return { db, repo, credentials, service, events, finished, networkId };
+}
+
+const AUTH = { by: 'Prueba de integración', note: null, confirmed: true };
+
+test('corrida: validaciones antes de enviar nada', async () => {
+  const { service, credentials, repo, networkId } = setup();
+  const cred = credentials.create({ networkId, name: 'Lab v3', credential: V3 });
+  const other = repo.createNetwork({ name: 'Otra' }).id;
+  const otherCred = credentials.create({ networkId: other, name: 'Ajena', credential: V2C });
+  const start = (over) => service.startSnmp({ networkId, targets: [{ ip: '127.0.0.1', credentialId: cred.id }], credential: null, authorization: AUTH, ...over });
+  await assert.rejects(start({ authorization: { ...AUTH, confirmed: false } }), { code: 'E_INVALID_ARG', message: /autoriz/ });
+  await assert.rejects(start({ targets: [{ ip: '8.8.8.8', credentialId: cred.id }] }), { code: 'E_INVALID_ARG', message: /privada/ });
+  await assert.rejects(start({ targets: [{ ip: '127.0.0.1', credentialId: null }] }), { code: 'E_INVALID_ARG', message: /credencial/ });
+  await assert.rejects(start({ targets: [{ ip: '127.0.0.1', credentialId: otherCred.id }] }), { code: 'E_INVALID_ARG', message: /no es de esta red/ });
+  await assert.rejects(start({ networkId: 999 }), { code: 'E_INVALID_ARG' });
+  assert.equal(repo.listActivity(networkId).filter((a) => a.action === 'run-authorized').length, 0, 'nada se autoriza si la validación falla');
+});
+
+test('corrida completa: credencial guardada y sin guardar, un equipo que no responde, sin secretos guardados', async () => {
+  const { db, service, credentials, repo, finished, networkId, events } = setup();
+  const cred = credentials.create({ networkId, name: 'Lab v3', credential: V3 });
+  const { jobId, targets } = await service.startSnmp({
+    networkId,
+    targets: [{ ip: '127.0.0.1', credentialId: cred.id }, { ip: '127.0.0.2', credentialId: null }],
+    credential: { version: '2c', community: 'public' },
+    authorization: { by: 'Responsable TI', note: 'laboratorio', confirmed: true },
+  });
+  assert.deepEqual(targets, [{ ip: '127.0.0.1', credential: 'Lab v3', version: '3' }, { ip: '127.0.0.2', credential: '(sin guardar)', version: '2c' }]);
+  await assert.rejects(service.start({ networkId, scope: ['127.0.0.1'], methods: { icmp: false, tcp: false, dns: false }, authorization: AUTH, confirmRouted: false }), { code: 'E_BUSY', message: /SNMP/ });
+  const f = await finished(jobId);
+  assert.equal(f.status, 'partial');
+  assert.deepEqual(f.targets.map((t) => [t.ip, t.status, t.reason]), [['127.0.0.1', 'ok', null], ['127.0.0.2', 'failed', 'timeout']]);
+  assert.ok(events.some((e) => e.kind === 'snmp' && e.type === 'progress' && e.data.step === 'lldpRemTable'));
+
+  const [run] = service.listSnmpRuns({ networkId });
+  assert.equal(run.kind, 'snmp');
+  assert.equal(run.status, 'partial');
+  assert.equal(run.authorizedBy, 'Responsable TI');
+  assert.deepEqual(run.methods, ['snmp']);
+  assert.deepEqual(run.scope, ['127.0.0.1', '127.0.0.2']);
+  assert.equal(run.details.targets[1].credential.defaultCommunity, true, 'comunidad conocida por defecto, para el hallazgo de la §5');
+  assert.equal(run.details.targets[0].system.name, 'agente-prueba');
+  assert.equal(service.listRuns({ networkId }).length, 0, 'no cuenta como relevamiento');
+
+  const detail = service.getSnmpRun({ runId: run.id });
+  assert.equal(detail.devices.length, 1, 'una observación por equipo leído');
+  assert.equal(detail.devices[0].ip, '127.0.0.1');
+  assert.equal(detail.devices[0].vlans.length, 2);
+
+  const activity = repo.listActivity(networkId);
+  const authorized = activity.find((a) => a.action === 'run-authorized');
+  assert.deepEqual(authorized.detail.targets, [{ ip: '127.0.0.1', credential: 'Lab v3', version: '3', stored: true }, { ip: '127.0.0.2', credential: '(sin guardar)', version: '2c', stored: false }]);
+  assert.ok(activity.some((a) => a.action === 'run-finished' && a.detail.kind === 'snmp'));
+
+  // Ni la comunidad sin guardar ni las claves aparecen en la base, salvo cifradas.
+  const everything = db.prepare(`SELECT name FROM sqlite_schema WHERE type = 'table'`).all().map((t) => JSON.stringify(db.prepare(`SELECT * FROM ${t.name}`).all(), (_k, v) => (v instanceof Uint8Array ? '[blob]' : v))).join('\n');
+  for (const secret of ['"public"', USERS.sha256aes128.authKey, USERS.sha256aes128.privKey]) assert.equal(everything.includes(secret), false, secret);
+  assert.throws(() => service.getSnmpRun({ runId: 999 }), { code: 'E_INVALID_ARG' });
+});
+
+test('cancelación: los equipos que faltaban quedan como cancelados', async () => {
+  const { service, finished, networkId } = setup({ timeoutMs: 2000, retries: 1 });
+  const { jobId } = await service.startSnmp({ networkId, targets: [{ ip: '127.0.0.2', credentialId: null }, { ip: '127.0.0.3', credentialId: null }], credential: V2C, authorization: AUTH });
+  setTimeout(() => service.cancel(jobId), 100);
+  const f = await finished(jobId);
+  assert.equal(f.status, 'cancelled');
+  const [run] = service.listSnmpRuns({ networkId });
+  assert.equal(run.status, 'cancelled');
+  assert.deepEqual(run.details.targets.map((t) => t.status), ['cancelled', 'cancelled']);
+});

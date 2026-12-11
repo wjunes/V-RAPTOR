@@ -35,6 +35,87 @@ export async function freeUdpPort() {
   return port;
 }
 
+/**
+ * Datos de muestra de un switch de capa 3, inventados para la prueba (MAC administradas
+ * localmente 02:00:…, red 10.0.0.0/24). Cuatro puertos de bridge (ifIndex 1–4):
+ * - puerto 1: un equipo (VLAN 1); puerto 2: dos equipos (VLAN 1); puerto 3: una cámara (VLAN 20);
+ * - puerto 4: enlace hacia "router-prueba", informado por LLDP.
+ */
+export const SWITCH = Object.freeze({
+  bridgeMac: '02:00:00:00:00:FE',
+  routerMac: '02:00:00:00:04:01',
+  hosts: Object.freeze([
+    { mac: '02:00:00:00:01:01', port: 1, vlan: 1, ip: '10.0.0.10' },
+    { mac: '02:00:00:00:02:01', port: 2, vlan: 1, ip: null },
+    { mac: '02:00:00:00:02:02', port: 2, vlan: 1, ip: null },
+    { mac: '02:00:00:00:03:01', port: 3, vlan: 20, ip: null },
+    { mac: '02:00:00:00:04:01', port: 4, vlan: 1, ip: '10.0.0.1' },
+  ]),
+});
+
+const mac = (text) => Buffer.from(text.replace(/:/g, ''), 'hex');
+
+function addSwitchTables(agent) {
+  const ro = snmp.MaxAccess['read-only'];
+  const na = snmp.MaxAccess['not-accessible'];
+  const T = snmp.ObjectType;
+  const scalar = (name, oid, scalarType) => agent.registerProvider({ name, type: snmp.MibProviderType.Scalar, oid, scalarType, maxAccess: ro });
+  const table = (name, oid, columns, index) =>
+    agent.registerProvider({
+      name,
+      type: snmp.MibProviderType.Table,
+      oid,
+      maxAccess: na,
+      tableColumns: columns.map(([number, colName, type, access = ro]) => ({ number, name: colName, type, maxAccess: access })),
+      tableIndex: index,
+    });
+  scalar('ipForwarding', '1.3.6.1.2.1.4.1', T.Integer);
+  scalar('dot1dBaseBridgeAddress', '1.3.6.1.2.1.17.1.1', T.OctetString);
+  scalar('dot1dBaseNumPorts', '1.3.6.1.2.1.17.1.2', T.Integer);
+  scalar('lldpLocChassisIdSubtype', '1.0.8802.1.1.2.1.3.1', T.Integer);
+  scalar('lldpLocChassisId', '1.0.8802.1.1.2.1.3.2', T.OctetString);
+  scalar('lldpLocSysName', '1.0.8802.1.1.2.1.3.3', T.OctetString);
+  table('dot1dBasePortTable', '1.3.6.1.2.1.17.1.4.1', [[1, 'dot1dBasePort', T.Integer], [2, 'dot1dBasePortIfIndex', T.Integer]], [{ columnName: 'dot1dBasePort' }]);
+  table('dot1qVlanStaticTable', '1.3.6.1.2.1.17.7.1.4.3.1', [[1, 'dot1qVlanStaticName', T.OctetString], [2, 'dot1qVlanStaticEgressPorts', T.OctetString], [4, 'dot1qVlanStaticUntaggedPorts', T.OctetString], [99, 'dot1qVlanIndex', T.Integer, na]], [{ columnName: 'dot1qVlanIndex' }]);
+  table('dot1qVlanCurrentTable', '1.3.6.1.2.1.17.7.1.4.2.1', [[1, 'dot1qVlanTimeMark', T.TimeTicks, na], [2, 'dot1qVlanIndexC', T.Integer, na], [4, 'dot1qVlanFdbId', T.Gauge]], [{ columnName: 'dot1qVlanTimeMark' }, { columnName: 'dot1qVlanIndexC' }]);
+  table('dot1qPortVlanTable', '1.3.6.1.2.1.17.7.1.4.5.1', [[1, 'dot1qPvid', T.Gauge], [99, 'dot1qPortIdx', T.Integer, na]], [{ columnName: 'dot1qPortIdx' }]);
+  table('dot1qTpFdbTable', '1.3.6.1.2.1.17.7.1.2.2.1', [[1, 'dot1qTpFdbAddress', T.OctetString, na], [2, 'dot1qTpFdbPort', T.Integer], [3, 'dot1qTpFdbStatus', T.Integer], [99, 'dot1qFdbId', T.Gauge, na]], [{ columnName: 'dot1qFdbId' }, { columnName: 'dot1qTpFdbAddress', length: 6 }]);
+  table('lldpLocPortTable', '1.0.8802.1.1.2.1.3.7.1', [[1, 'lldpLocPortNum', T.Integer, na], [2, 'lldpLocPortIdSubtype', T.Integer], [3, 'lldpLocPortId', T.OctetString], [4, 'lldpLocPortDesc', T.OctetString]], [{ columnName: 'lldpLocPortNum' }]);
+  table('lldpRemTable', '1.0.8802.1.1.2.1.4.1.1', [
+    [1, 'lldpRemTimeMark', T.TimeTicks, na], [2, 'lldpRemLocalPortNum', T.Integer, na], [3, 'lldpRemIndex', T.Integer, na],
+    [4, 'lldpRemChassisIdSubtype', T.Integer], [5, 'lldpRemChassisId', T.OctetString], [6, 'lldpRemPortIdSubtype', T.Integer], [7, 'lldpRemPortId', T.OctetString],
+    [8, 'lldpRemPortDesc', T.OctetString], [9, 'lldpRemSysName', T.OctetString], [10, 'lldpRemSysDesc', T.OctetString], [11, 'lldpRemSysCapSupported', T.OctetString], [12, 'lldpRemSysCapEnabled', T.OctetString],
+  ], [{ columnName: 'lldpRemTimeMark' }, { columnName: 'lldpRemLocalPortNum' }, { columnName: 'lldpRemIndex' }]);
+  table('lldpRemManAddrTable', '1.0.8802.1.1.2.1.4.2.1', [
+    [1, 'lldpRemManAddrSubtype', T.Integer, na], [2, 'lldpRemManAddr', T.OctetString, na], [3, 'lldpRemManAddrIfSubtype', T.Integer],
+    [91, 'mTimeMark', T.TimeTicks, na], [92, 'mLocalPort', T.Integer, na], [93, 'mRemIndex', T.Integer, na],
+  ], [{ columnName: 'mTimeMark' }, { columnName: 'mLocalPort' }, { columnName: 'mRemIndex' }, { columnName: 'lldpRemManAddrSubtype' }, { columnName: 'lldpRemManAddr' }]);
+  table('ipAddressTable', '1.3.6.1.2.1.4.34.1', [[1, 'ipAddressAddrType', T.Integer, na], [2, 'ipAddressAddr', T.OctetString, na], [3, 'ipAddressIfIndex', T.Integer], [4, 'ipAddressType', T.Integer], [5, 'ipAddressPrefix', T.OID]], [{ columnName: 'ipAddressAddrType' }, { columnName: 'ipAddressAddr' }]);
+  table('ipNetToPhysicalTable', '1.3.6.1.2.1.4.35.1', [[1, 'ipNetToPhysicalIfIndex', T.Integer, na], [2, 'ipNetToPhysicalNetAddressType', T.Integer, na], [3, 'ipNetToPhysicalNetAddress', T.OctetString, na], [4, 'ipNetToPhysicalPhysAddress', T.OctetString], [6, 'ipNetToPhysicalType', T.Integer]], [{ columnName: 'ipNetToPhysicalIfIndex' }, { columnName: 'ipNetToPhysicalNetAddressType' }, { columnName: 'ipNetToPhysicalNetAddress' }]);
+
+  const mib = agent.getMib();
+  mib.setScalarValue('ipForwarding', 1);
+  mib.setScalarValue('dot1dBaseBridgeAddress', mac(SWITCH.bridgeMac));
+  mib.setScalarValue('dot1dBaseNumPorts', 4);
+  mib.setScalarValue('lldpLocChassisIdSubtype', 4);
+  mib.setScalarValue('lldpLocChassisId', mac(SWITCH.bridgeMac));
+  mib.setScalarValue('lldpLocSysName', 'agente-prueba');
+  for (let p = 1; p <= 4; p++) {
+    mib.addTableRow('dot1dBasePortTable', [p, p]);
+    mib.addTableRow('dot1qPortVlanTable', [p === 3 ? 20 : 1, p]);
+    mib.addTableRow('lldpLocPortTable', [p, 5, `puerto-${p}`, `Puerto ${p}`]);
+  }
+  mib.addTableRow('dot1qVlanStaticTable', ['default', Buffer.from([0xf0]), Buffer.from([0xc0]), 1]);
+  mib.addTableRow('dot1qVlanStaticTable', ['camaras', Buffer.from([0x30]), Buffer.from([0x20]), 20]);
+  mib.addTableRow('dot1qVlanCurrentTable', [0, 1, 1]);
+  mib.addTableRow('dot1qVlanCurrentTable', [0, 20, 20]);
+  for (const h of SWITCH.hosts) mib.addTableRow('dot1qTpFdbTable', [mac(h.mac), h.port, 3, h.vlan]);
+  mib.addTableRow('lldpRemTable', [0, 4, 1, 4, mac(SWITCH.routerMac), 5, 'ge-0/0/1', 'enlace al switch', 'router-prueba', 'Router de prueba (datos de muestra)', Buffer.from([0x28, 0]), Buffer.from([0x08, 0])]);
+  mib.addTableRow('lldpRemManAddrTable', [1, Buffer.from([10, 0, 0, 1]), 2, 0, 4, 1]);
+  mib.addTableRow('ipAddressTable', [1, Buffer.from([10, 0, 0, 2]), 1, 1, '1.3.6.1.2.1.4.32.1.5.1.1.4.10.0.0.0.24']);
+  for (const h of SWITCH.hosts.filter((x) => x.ip)) mib.addTableRow('ipNetToPhysicalTable', [1, 1, Buffer.from(h.ip.split('.').map(Number)), mac(h.mac), 3]);
+}
+
 export async function startAgent() {
   const port = await freeUdpPort();
   const agent = snmp.createAgent({ port, address: '127.0.0.1', transport: 'udp4' }, () => {});
@@ -74,6 +155,7 @@ export async function startAgent() {
   for (let i = 1; i <= IF_ROWS; i++) {
     mib.addTableRow('ifTable', [i, `puerto-${i}`, Buffer.from([0x02, 0, 0, 0, 0, i]), i * 10]);
   }
+  addSwitchTables(agent);
   return {
     port,
     close: () => new Promise((resolve) => { agent.close(); setTimeout(resolve, 20); }),

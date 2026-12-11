@@ -9,6 +9,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 - **SNMP** (fase 12, bloque 11, en curso; ver [la especificación](docs/fase-12-bloque-11-snmp-especificacion.md)):
   - 11.1: dependencia `net-snmp` 3.29.3 (MIT) y cliente SNMPv2c/v3 de **solo lectura** (GET, GETNEXT, GETBULK y recorrido de tablas) con ritmo, límite de valores, cancelación y errores sin datos sensibles. Todavía no se usa desde la interfaz.
   - 11.2: migración v5 de la base (corridas y observaciones SNMP, credenciales) y **credenciales SNMP** por red con los secretos cifrados por `safeStorage`; sin almacén seguro no se guardan. La interfaz nunca recibe el secreto. Canales `snmp:*`; todavía sin pantalla.
+  - 11.3: lectura de las MIB estándar (sistema, interfaces, direcciones, ARP, bridge, VLAN, tabla de reenvío, LLDP y CDP) y **corrida SNMP** de solo lectura con autorización registrada, destinos privados (hasta 32), un equipo a la vez, límites, cancelación y credencial guardada o sin guardar. Se guarda lo leído; todavía no cambia el inventario ni el mapa.
 
 ## [1.2.0] - 2026-12-10
 

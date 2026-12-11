@@ -32,6 +32,8 @@ import { ANONYMOUS_NETWORK, anonymize, buildArchitecture, buildPlan, proposalTab
 import { blocksToHtml, blocksToMarkdown, documentBlocks, exportTable, topologyFileName } from '../reports/topology.js';
 import { BUILTIN_PROFILES, ENDPOINTS, PROFILE_DEFAULTS, SERVICES, TRUST_LEVELS, PROPOSAL_DOCUMENT, documentFromCurrent, emptyDocument, priorityTemplate, suggestAddressing, suggestAssignment, validateProposal } from '../services/topology/planner.js';
 import { localDay } from '../core/dates.js';
+import { createClient as defaultSnmpClient } from '../services/snmp/client.js';
+import { SNMP_LIMITS, runSnmp, runStatus, validateSnmpTargets } from '../services/snmp/run.js';
 
 const JOB_TIMEOUT_MS = 20 * 60 * 1000;
 const OS_NAME = { win32: 'Windows', linux: 'Linux' };
@@ -112,6 +114,8 @@ export function createTopologyService({
   appVersion = 'dev',
   logoDataUri = null,
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+  snmpCredentials = null,
+  createSnmpClient = defaultSnmpClient,
 }) {
   const readNeighbors = testOverrides?.readNeighbors ?? createNeighborReader({ exec, platform });
   const pingOnce = createPingOnce({ exec, platform });
@@ -124,7 +128,7 @@ export function createTopologyService({
   }
 
   async function start({ networkId, scope, methods, authorization, confirmRouted }) {
-    if (running) throw new VRaptorError(ErrorCode.BUSY, { message: running.kind === 'isolation' ? 'Hay una verificación de aislamiento en curso.' : 'Ya hay un relevamiento en curso.' });
+    if (running) throw new VRaptorError(ErrorCode.BUSY, { message: busyMessage() });
     const network = repo.getNetwork(networkId);
     if (!network) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La red indicada no existe.', detail: `network ${networkId}` });
     if (!authorization.confirmed || !authorization.by.trim()) {
@@ -327,7 +331,7 @@ export function createTopologyService({
    * ping y una conexión TCP (sin enviar datos) a cada destino interno que indica el usuario.
    */
   async function startIsolation({ networkId, origin, targets, icmp, authorization }) {
-    if (running) throw new VRaptorError(ErrorCode.BUSY, { message: running.kind === 'isolation' ? 'Ya hay una verificación en curso.' : 'Hay un relevamiento en curso.' });
+    if (running) throw new VRaptorError(ErrorCode.BUSY, { message: busyMessage() });
     requireNetwork(networkId);
     if (!authorization.confirmed || !authorization.by.trim()) {
       throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Indique quién autorizó la verificación y confirme que tiene autorización.', detail: 'sin autorización' });
@@ -398,6 +402,133 @@ export function createTopologyService({
       if (running?.jobId === id) running = null;
     });
     return { jobId: id, probes: v.targets.reduce((n, t) => n + t.ports.length + (icmp ? 1 : 0), 0), origin: originData };
+  }
+
+  /* ---------- SNMP (bloque 11.3) ---------- */
+
+  const busyMessage = () => ({ discovery: 'Hay un relevamiento en curso.', isolation: 'Hay una verificación de aislamiento en curso.', snmp: 'Ya hay una consulta SNMP en curso.' })[running?.kind] ?? 'Hay una tarea de topología en curso.';
+
+  /**
+   * Consulta SNMP de solo lectura (especificación §4 y §8). Cada destino usa una credencial
+   * guardada de la red o la credencial sin guardar (`credential`), que solo vive en memoria
+   * durante la corrida (S-D4). La autorización queda registrada antes de enviar nada.
+   */
+  async function startSnmp({ networkId, targets, credential, authorization }) {
+    if (running) throw new VRaptorError(ErrorCode.BUSY, { message: busyMessage() });
+    if (!snmpCredentials) throw new VRaptorError(ErrorCode.INTERNAL, { detail: 'credenciales SNMP no disponibles' });
+    requireNetwork(networkId);
+    if (!authorization.confirmed || !authorization.by.trim()) {
+      throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Indique quién autorizó la consulta SNMP y confirme que tiene autorización.', detail: 'sin autorización' });
+    }
+    const limits = { ...SNMP_LIMITS, ...testOverrides?.snmpLimits };
+    const v = validateSnmpTargets(targets, { allowLoopback, maxTargets: limits.maxTargets });
+    if (!v.ok) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: v.errors[0], detail: v.errors.join(' | ') });
+    if (v.targets.some((t) => t.credentialId === null) && !credential) {
+      throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Elija una credencial para cada equipo o escriba una credencial sin guardar.', detail: 'sin credencial' });
+    }
+    // Credenciales resueltas antes de empezar: un error de descifrado o de otra red se informa ya.
+    const resolved = new Map();
+    const resolve = (id) => {
+      if (!resolved.has(id)) {
+        const r = snmpCredentials.resolve(id);
+        if (r.meta.networkId !== networkId) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La credencial indicada no es de esta red.', detail: `credential ${id}` });
+        resolved.set(id, r);
+      }
+      return resolved.get(id);
+    };
+    const inline = credential ? snmpCredentials.inline(credential) : null;
+    const plan = v.targets.map((t) => {
+      const r = t.credentialId === null ? inline : resolve(t.credentialId);
+      return { ip: t.ip, credential: r.credential, label: { credentialId: t.credentialId, name: r.meta.name, version: r.meta.version, level: r.meta.level ?? null, stored: t.credentialId !== null, defaultCommunity: r.defaultCommunity } };
+    });
+
+    repo.logRunAuthorized(networkId, { kind: 'snmp', targets: plan.map((p) => ({ ip: p.ip, credential: p.label.name, version: p.label.version, stored: p.label.stored })), authorizedBy: authorization.by.trim(), note: authorization.note || null });
+
+    const startedAt = now().toISOString();
+    const t0 = performance.now();
+    const port = testOverrides?.snmpPort ?? 161;
+    let release;
+    const finished = new Promise((r) => (release = r));
+    const { id } = jobs.start(
+      'topology-snmp',
+      async ({ id: jobId, signal }) => {
+        const emit = (event) => broadcast('topo:event', { jobId, kind: 'snmp', networkId, ...event });
+        let outcome = { results: [], cancelled: false };
+        let error = null;
+        try {
+          outcome = await runSnmp({ targets: plan, createClient: createSnmpClient, signal, limits, port, progress: (data) => {
+            if (running) running.progress = data;
+            emit({ type: 'progress', data });
+          } });
+        } catch (err) {
+          error = serializeError(err);
+        }
+        const reasonCode = signal.aborted ? serializeError(signal.reason).code : null;
+        if (signal.aborted) error ??= serializeError(signal.reason);
+        const status = error && outcome.results.length === 0 && !signal.aborted ? 'failed' : runStatus(outcome.results, { aborted: signal.aborted, timedOut: reasonCode === ErrorCode.TIMEOUT });
+        const byIp = new Map(plan.map((p) => [p.ip, p.label]));
+        const summaries = outcome.results.map((r) => ({
+          ip: r.ip,
+          credential: byIp.get(r.ip),
+          status: r.status,
+          reason: r.reason,
+          error: r.error,
+          tables: r.tables,
+          requests: r.requests,
+          values: r.values,
+          truncated: r.truncated,
+          durationMs: r.durationMs,
+          system: r.data ? { name: r.data.system.name, descr: r.data.system.descr?.slice(0, 200) ?? null, enterprise: r.data.system.enterprise } : null,
+        }));
+        let saved = null;
+        try {
+          saved = repo.saveRun(
+            {
+              networkId,
+              kind: 'snmp',
+              startedAt,
+              durationMs: performance.now() - t0,
+              status,
+              errorCode: error?.code ?? null,
+              errorMessage: error?.message ?? null,
+              scope: plan.map((p) => p.ip),
+              addressCount: plan.length,
+              methods: ['snmp'],
+              authorizedBy: authorization.by.trim(),
+              authorizationNote: authorization.note || null,
+              interfaceName: null,
+              details: { platform, limits: { ...limits, ...(port !== 161 ? { port } : {}) }, targets: summaries },
+            },
+            {
+              observations: outcome.results
+                .filter((r) => r.data)
+                .map((r) => ({ observedAt: startedAt, method: 'snmp', ip: r.ip, mac: null, hostname: r.data.system.name, data: { status: r.status, tables: r.tables, truncated: r.truncated, ...r.data } })),
+            },
+          );
+        } catch (err) {
+          error ??= serializeError(new VRaptorError(ErrorCode.DB_UNAVAILABLE, { detail: err?.message }));
+        }
+        emit({ type: 'finished', status, error, runId: saved?.runId ?? null, targets: summaries.map((s) => ({ ip: s.ip, status: s.status, reason: s.reason })) });
+        release();
+        return saved;
+      },
+      { timeoutMs: limits.runTimeoutMs },
+    );
+    running = { jobId: id, kind: 'snmp', networkId, startedAt, progress: null };
+    finished.then(() => {
+      if (running?.jobId === id) running = null;
+    });
+    return { jobId: id, targets: plan.map((p) => ({ ip: p.ip, credential: p.label.name, version: p.label.version })) };
+  }
+
+  /** Corridas SNMP de una red (sin observaciones). */
+  const listSnmpRuns = ({ networkId }) => repo.listRuns(networkId, { kind: 'snmp' });
+
+  /** Una corrida SNMP con lo leído de cada equipo. */
+  function getSnmpRun({ runId }) {
+    const run = repo.getRun(runId);
+    if (!run || run.kind !== 'snmp') throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La consulta SNMP indicada no existe.', detail: `run ${runId}` });
+    return { run, devices: repo.listObservations(runId).map((o) => ({ ip: o.ip, observedAt: o.observedAt, ...o.data })) };
   }
 
   /* ---------- Segmentación (bloque 5) ---------- */
@@ -792,6 +923,9 @@ export function createTopologyService({
       return publicAnalysis((await analyze(scope)).analysis);
     },
     start,
+    startSnmp,
+    listSnmpRuns,
+    getSnmpRun,
     cancel: (jobId) => ({ cancelled: running?.jobId === jobId ? jobs.cancel(jobId) : false }),
     listNetworks: () => repo.listNetworks(),
     createNetwork: (input) => repo.createNetwork(input),

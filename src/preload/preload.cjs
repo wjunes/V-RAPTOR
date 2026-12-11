@@ -109,6 +109,9 @@ const api = Object.freeze({
     exportTable: invoke('topo:exportTable'),
     setFindingStatus: invoke('topo:setFindingStatus'),
     startIsolation: invoke('topo:startIsolation'),
+    startSnmp: invoke('topo:startSnmp'),
+    listSnmpRuns: invoke('topo:listSnmpRuns'),
+    getSnmpRun: invoke('topo:getSnmpRun'),
     onEvent: subscribe('topo:event'),
   }),
   snmp: Object.freeze({

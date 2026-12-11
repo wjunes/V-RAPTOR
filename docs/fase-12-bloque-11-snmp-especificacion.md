@@ -119,7 +119,7 @@ No se avanza sin validar el anterior.
 | --- | --- |
 | 11.1 ✔ | Dependencia `net-snmp`, módulo de solo lectura, agente de prueba local, documentación de la dependencia. **Hecho** (2026-12-11): ver §13 |
 | 11.2 ✔ | Migración v5 y credenciales con `safeStorage` (IPC, repositorio, pruebas). **Hecho** (2026-12-11): ver §13 |
-| 11.3 | Consulta e interpretación de las MIB de la §4; corrida SNMP con autorización, límites y cancelación |
+| 11.3 ✔ | Consulta e interpretación de las MIB de la §4; corrida SNMP con autorización, límites y cancelación. **Hecho** (2026-12-11): ver §13 |
 | 11.4 | Modelo: tipo del equipo, enlaces físicos, VLAN observadas, tabla ARP del router, detecciones y hallazgos |
 | 11.5 | Interfaz: panel SNMP, inventario, mapa, segmentación y seguridad |
 | 11.6 | Planificador, plan y exportaciones con los datos SNMP |
@@ -183,4 +183,34 @@ No se avanza sin validar el anterior.
   - Unitarias con un doble de `safeStorage`, incluidos los casos sin almacén seguro y con `basic_text`.
   - Autoverificación con el `safeStorage` real (DPAPI): crear v3 (SHA-256 y DES) y v2c, renombrar, comprobar que el secreto no vuelve a la interfaz y que el proceso principal lo descifra.
   - `npm test`: 378 pruebas, 374 pasan y 4 se omiten (las mismas de 11.1).
+
+### 11.3 (2026-12-11)
+
+- **Interpretación** (`services/snmp/mibs.js`, pura):
+  - **Sistema:** sin `sysContact`. El número de empresa de `sysObjectID` se muestra como número.
+  - **Interfaces:** `ifHighSpeed` tiene prioridad sobre `ifSpeed`.
+  - **IP-MIB:** las tablas modernas, con las antiguas como respaldo. En la ARP se descartan las entradas inválidas.
+  - **BRIDGE y Q-BRIDGE:** PortList en puertos; FDB id convertido en VLAN solo si `dot1qVlanCurrentTable` lo asocia a una única VLAN. Si no, la VLAN queda desconocida, no supuesta.
+  - **LLDP:** identificadores según su subtipo, capacidades y direcciones de administración tomadas del índice.
+  - **CDP.**
+- **Lectura de un equipo** (`collect.js`):
+  - un GET de escalares y luego un recorrido por columna, solo de las columnas que se usan;
+  - no se leen las tablas antiguas si están las nuevas, ni la de reenvío de BRIDGE si está la de Q-BRIDGE;
+  - estado por tabla: `ok`, `unavailable` (vacía o inexistente: no es error), `truncated`, `error` y `skipped`;
+  - si falla el primer GET, el equipo queda `failed` sin seguir; un error de credencial o dos tiempos agotados seguidos cortan la lectura de ese equipo (`partial`); el límite de valores también la corta.
+- **Corrida** (`run.js` y `main/topology.js`, `startSnmp`):
+  - destinos privados, sin repetir, hasta 32;
+  - credencial guardada por destino o una sin guardar, que solo vive en memoria;
+  - autorización registrada antes de enviar nada;
+  - un equipo a la vez y una tarea de topología a la vez; 10 minutos como máximo; cancelable, y los equipos que faltaban quedan como cancelados;
+  - estado `completed`, `partial`, `failed`, `cancelled` o `timeout`;
+  - se guarda como `kind = 'snmp'`, con una observación por equipo leído, sin secretos;
+  - no toca el inventario ni el mapa: eso es 11.4.
+- **Agente de prueba:** ahora simula un switch de capa 3 de muestra, con 4 puertos, VLAN 1 y 20, tabla de reenvío, vecino LLDP, dirección propia y ARP, con índices compuestos como los de un equipo real. Lo usan las pruebas de integración y la autoverificación (importado desde `tests/` solo en desarrollo, como el servidor ndt7 de prueba).
+- **Pruebas:**
+  - unitarias del intérprete con valores armados según cada MIB;
+  - integración: lectura completa, límite, equipo sin respuesta y la corrida del servicio (validaciones, credencial guardada y sin guardar, cancelación, sin secretos en la base);
+  - autoverificación: SNMPv3 con DES y credencial guardada, de punta a punta en la app real.
+  - `npm test`: 396 pruebas, 392 pasan y 4 se omiten (las mismas); `test:package` aprobado.
+- **Corrección en la interfaz:** la vista de relevamiento ignoraba solo los eventos de aislamiento. Los de SNMP rompían su barra de progreso (lo detectó la autoverificación). Ahora solo atiende los de relevamiento.
 

@@ -33,7 +33,10 @@
  *  topo:exportTable { networkId, kind, proposalId, version, format, anonymize }
  *  topo:setFindingStatus { findingId, status, note } → estado que asigna el usuario
  *  topo:startIsolation { networkId, origin, targets, icmp, authorization } → { jobId } (se cancela con topo:cancel)
- * Eventos: 'topo:event' (ver preload); los de la verificación llevan kind = 'isolation'.
+ *  SNMP (bloque 11.3), de solo lectura; se cancela con topo:cancel:
+ *  topo:startSnmp { networkId, targets: [{ ip, credentialId|null }], credential|null, authorization } → { jobId }
+ *  topo:listSnmpRuns { networkId } · topo:getSnmpRun { runId } → corrida y lo leído de cada equipo
+ * Eventos: 'topo:event' (ver preload); los de la verificación llevan kind = 'isolation'; los de SNMP, 'snmp'.
  */
 import { arrayOf, boolean, integer, none, nullable, object, oneOf, optional, string } from '../../../core/validation.js';
 import { CRITICALITY, DEVICE_TYPES, FINDING_STATUS } from '../../../core/topology-model.js';
@@ -41,6 +44,8 @@ import { ISOLATION_LIMITS } from '../../../services/topology/security.js';
 import { PROFILE_DEFAULTS, PROPOSAL_DOCUMENT } from '../../../services/topology/planner.js';
 import { TABLE_KINDS } from '../../../reports/topology.js';
 import { MAX_ENTRIES } from '../../../services/topology/scope.js';
+import { SNMP_LIMITS } from '../../../services/snmp/run.js';
+import { CREDENTIAL } from './snmp.js';
 
 const id = integer({ min: 1 });
 const jobId = string({ minLength: 36, maxLength: 36, pattern: /^[0-9a-f-]{36}$/ });
@@ -107,6 +112,13 @@ export const SCHEMAS = Object.freeze({
     icmp: boolean(),
     authorization,
   }),
+  startSnmp: object({
+    networkId: id,
+    targets: arrayOf(object({ ip: ipText, credentialId: nullable(id) }), { minLength: 1, maxLength: SNMP_LIMITS.maxTargets }),
+    credential: nullable(CREDENTIAL),
+    authorization,
+  }),
+  getSnmpRun: object({ runId: id }),
   updateDevice: object({
     id,
     userName: optional(nullable(string({ maxLength: 80 }))),
@@ -157,5 +169,8 @@ export function registerTopologyHandlers(router, service) {
   router.register('topo:exportTable', { validate: SCHEMAS.exportTable, handler: (input) => service.exportTable(input) });
   router.register('topo:setFindingStatus', { validate: SCHEMAS.setFindingStatus, handler: (input) => service.setFindingStatus(input) });
   router.register('topo:startIsolation', { validate: SCHEMAS.startIsolation, handler: (input) => service.startIsolation(input) });
+  router.register('topo:startSnmp', { validate: SCHEMAS.startSnmp, handler: (input) => service.startSnmp(input) });
+  router.register('topo:listSnmpRuns', { validate: SCHEMAS.byNetwork, handler: (input) => service.listSnmpRuns(input) });
+  router.register('topo:getSnmpRun', { validate: SCHEMAS.getSnmpRun, handler: (input) => service.getSnmpRun(input) });
   router.register('topo:suggestAssignment', { validate: SCHEMAS.suggestAssignment, handler: (input) => service.suggestAssignment(input) });
 }

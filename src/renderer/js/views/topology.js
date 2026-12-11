@@ -171,8 +171,10 @@ function runSummary(e) {
 export async function render({ signal }) {
   let [state, networks, suggestions] = await Promise.all([api.topo.getState(), api.topo.listNetworks(), api.topo.suggestScopes().catch(() => [])]);
   let networkId = state.running?.networkId ?? networks[0]?.id ?? null;
-  // jobId es el del relevamiento; una verificación de aislamiento en curso se sigue en la pestaña Seguridad.
-  let jobId = state.running?.kind === 'isolation' ? null : (state.running?.jobId ?? null);
+  // jobId es el del relevamiento; una verificación de aislamiento en curso se sigue en la pestaña Seguridad,
+  // y una consulta SNMP (bloque 11) todavía no tiene panel: sus eventos se ignoran aquí.
+  const isDiscovery = (kind) => kind === undefined || kind === 'discovery';
+  let jobId = isDiscovery(state.running?.kind) ? (state.running?.jobId ?? null) : null;
   let isolationBusy = state.running?.kind === 'isolation';
   let preview = null;
   let activeTab = 'relevamiento';
@@ -450,7 +452,7 @@ export async function render({ signal }) {
   };
 
   const unsubscribe = api.topo.onEvent((e) => {
-    if (signal.aborted || e.kind === 'isolation' || (jobId && e.jobId !== jobId)) return;
+    if (signal.aborted || !isDiscovery(e.kind) || (jobId && e.jobId !== jobId)) return;
     if (e.type === 'progress') {
       const d = e.data;
       stageText.textContent = `${DISCOVERY_STAGE[d.stage] ?? d.stage}${d.total ? ` · ${d.done} de ${d.total}` : ''}${Number.isInteger(d.found) ? ` · ${d.found} equipo(s) encontrados` : ''}`;

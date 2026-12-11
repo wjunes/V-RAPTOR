@@ -59,7 +59,7 @@ test('v2c: walk de una tabla completa en varias consultas y de un subárbol inex
     assert.equal(values[0].oid, `${IF_ENTRY}.1.1`);
     assert.deepEqual(values.find((v) => v.oid === `${IF_ENTRY}.6.7`), { oid: `${IF_ENTRY}.6.7`, type: 'octets', value: '020000000007' });
     assert.ok(c.stats().requests >= Math.ceil((IF_ROWS * IF_COLUMNS) / 20));
-    assert.deepEqual(await c.walk('1.3.6.1.2.1.17'), { values: [], truncated: false });
+    assert.deepEqual(await c.walk('1.3.6.1.2.1.99'), { values: [], truncated: false });
   });
 });
 

@@ -315,6 +315,14 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
       return db.prepare('SELECT * FROM discovery_runs WHERE network_id = ? AND kind = ? ORDER BY started_at DESC, id DESC LIMIT ?').all(networkId, kind, limit).map(toRun);
     },
 
+    /** Observaciones de una corrida (en el orden en que se guardaron). */
+    listObservations(runId) {
+      return db
+        .prepare('SELECT id, observed_at, method, ip, mac, hostname, data_json FROM observations WHERE run_id = ? ORDER BY id')
+        .all(runId)
+        .map((r) => ({ id: r.id, observedAt: r.observed_at, method: r.method, ip: r.ip, mac: r.mac, hostname: r.hostname, data: JSON.parse(r.data_json) }));
+    },
+
     getRun(id) {
       return toRun(db.prepare('SELECT * FROM discovery_runs WHERE id = ?').get(id));
     },

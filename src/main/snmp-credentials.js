@@ -57,6 +57,16 @@ export function createSnmpCredentialService({ repo, vault }) {
     },
 
     /**
+     * Credencial sin guardar, para una sola corrida (S-D4): se valida y vive solo en memoria.
+     * Mismo formato que resolve, con nombre "(sin guardar)".
+     */
+    inline(credential) {
+      normalizeCredential(credential);
+      const meta = { id: null, networkId: null, name: '(sin guardar)', version: credential.version, user: credential.user ?? null, level: credential.level ?? null };
+      return { meta, credential: { ...credential }, defaultCommunity: credential.version === '2c' && DEFAULT_COMMUNITIES.has(credential.community) };
+    },
+
+    /**
      * Solo proceso principal (bloque 11.3): la credencial completa para el cliente SNMP, y si
      * es una comunidad conocida por defecto. Nunca se envía a la interfaz.
      */

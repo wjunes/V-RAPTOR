@@ -224,9 +224,12 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       svg: [{ name: 'Imagen SVG', extensions: ['svg'] }],
       png: [{ name: 'Imagen PNG', extensions: ['png'] }],
     };
+    // Credenciales SNMP (bloque 11): secretos cifrados con safeStorage, que ya está listo (app ready).
+    const snmpCredentials = createSnmpCredentialService({ repo: snmpRepo, vault: createSecretVault({ safeStorage }) });
     registerTopologyHandlers(
       router,
       createTopologyService({
+        snmpCredentials,
         exec,
         jobs,
         repo: topoRepo,
@@ -248,8 +251,6 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       }),
     );
 
-    // Credenciales SNMP (bloque 11): secretos cifrados con safeStorage, que ya está listo (app ready).
-    const snmpCredentials = createSnmpCredentialService({ repo: snmpRepo, vault: createSecretVault({ safeStorage }) });
     registerSnmpHandlers(router, snmpCredentials);
 
     registerHistoryHandlers(
@@ -311,7 +312,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       mainWindow.webContents.once('did-finish-load', async () => {
         const loaded = new URL(mainWindow.webContents.getURL());
         loaded.hash = '';
-        const ok = loaded.href === APP_ENTRY_URL && (await runSelfTest(mainWindow, selfTestOut, { consoleErrors, exportDir: selfTestTargets?.exportDir, startupMs: process.uptime() * 1000, getMetrics: () => app.getAppMetrics(), logFile: log.file, snmpCredentials }));
+        const ok = loaded.href === APP_ENTRY_URL && (await runSelfTest(mainWindow, selfTestOut, { consoleErrors, exportDir: selfTestTargets?.exportDir, startupMs: process.uptime() * 1000, getMetrics: () => app.getAppMetrics(), logFile: log.file, snmpCredentials, probeArgs: { snmpCredential: selfTestTargets?.snmp?.credential ?? null } }));
         app.exit(ok ? 0 : 1);
       });
       mainWindow.webContents.once('did-fail-load', () => app.exit(1));
