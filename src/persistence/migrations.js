@@ -380,4 +380,74 @@ export const MIGRATIONS = Object.freeze([
       CREATE INDEX idx_snmp_credentials_network ON snmp_credentials (network_id);
     `,
   },
+  {
+    // Fase 13 (monitoreo): línea base, eventos de cambio y programaciones. discovery_runs suma
+    // schedule_id (nulo en los relevamientos manuales). activity_log se reconstruye para admitir
+    // las acciones nuevas (el CHECK no se puede cambiar con ALTER TABLE), como en v5.
+    version: 6,
+    name: 'monitoring',
+    rebuildsTables: true,
+    sql: `
+      CREATE TABLE monitor_schedules (
+        id                  INTEGER PRIMARY KEY,
+        network_id          INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        reference_run_id    INTEGER REFERENCES discovery_runs (id) ON DELETE SET NULL,
+        scope_json          TEXT    NOT NULL,
+        methods_json        TEXT    NOT NULL,
+        interval_minutes    INTEGER NOT NULL CHECK (interval_minutes >= 60),
+        valid_until         TEXT    NOT NULL,
+        authorized_by       TEXT    NOT NULL CHECK (length(trim(authorized_by)) > 0),
+        authorization_note  TEXT,
+        gateway_mac         TEXT,
+        status              TEXT    NOT NULL CHECK (status IN ('active', 'paused', 'expired')),
+        next_run_at         TEXT,
+        created_at          TEXT    NOT NULL,
+        updated_at          TEXT    NOT NULL
+      ) STRICT;
+      CREATE INDEX idx_monitor_schedules_network ON monitor_schedules (network_id);
+
+      ALTER TABLE discovery_runs ADD COLUMN schedule_id INTEGER REFERENCES monitor_schedules (id) ON DELETE SET NULL;
+
+      CREATE TABLE baseline_devices (
+        id           INTEGER PRIMARY KEY,
+        network_id   INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        identity     TEXT    NOT NULL CHECK (identity GLOB 'mac:*' OR identity GLOB 'ip:*'),
+        approved_at  TEXT    NOT NULL,
+        note         TEXT,
+        UNIQUE (network_id, identity)
+      ) STRICT;
+
+      CREATE TABLE monitor_events (
+        id             INTEGER PRIMARY KEY,
+        network_id     INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        before_run_id  INTEGER REFERENCES discovery_runs (id) ON DELETE SET NULL,
+        after_run_id   INTEGER REFERENCES discovery_runs (id) ON DELETE SET NULL,
+        kind           TEXT    NOT NULL CHECK (kind IN ('new', 'returned', 'missing', 'ip-changed', 'mac-changed', 'name-changed', 'ports-opened', 'ports-closed', 'type-changed', 'snmp-name-changed', 'snmp-location-changed', 'snmp-vlan-changed', 'snmp-link-added', 'snmp-link-removed')),
+        identity       TEXT    NOT NULL,
+        fingerprint    TEXT    NOT NULL,
+        certainty      TEXT    NOT NULL CHECK (certainty IN ('confirmed', 'probable', 'possible', 'unverifiable')),
+        detail_json    TEXT    NOT NULL,
+        status         TEXT    NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'reviewed', 'expected')),
+        status_note    TEXT,
+        created_at     TEXT    NOT NULL,
+        updated_at     TEXT    NOT NULL,
+        UNIQUE (network_id, fingerprint)
+      ) STRICT;
+      CREATE INDEX idx_monitor_events_network ON monitor_events (network_id, status);
+
+      CREATE TABLE activity_log_v6 (
+        id           INTEGER PRIMARY KEY,
+        at           TEXT    NOT NULL,
+        network_id   INTEGER REFERENCES networks (id) ON DELETE SET NULL,
+        action       TEXT    NOT NULL CHECK (action IN ('network-created', 'network-updated', 'network-deleted', 'run-authorized', 'run-finished', 'proposal-version-created', 'proposal-accepted', 'plan-generated', 'export', 'credential-created', 'credential-updated', 'credential-deleted', 'baseline-approved', 'baseline-removed', 'schedule-created', 'schedule-updated', 'schedule-deleted', 'run-skipped')),
+        detail_json  TEXT    NOT NULL
+      ) STRICT;
+      INSERT INTO activity_log_v6 SELECT * FROM activity_log;
+      DROP TABLE activity_log;
+      ALTER TABLE activity_log_v6 RENAME TO activity_log;
+      CREATE INDEX idx_activity_log_at ON activity_log (at);
+      CREATE TRIGGER activity_log_immutable BEFORE UPDATE OF at, action, detail_json ON activity_log
+      BEGIN SELECT RAISE(ABORT, 'el registro de actividad no se modifica'); END;
+    `,
+  },
 ]);

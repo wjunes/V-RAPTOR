@@ -52,6 +52,19 @@ function insertCredential(db, networkId, c, name = 'c') {
     .run(networkId, name, c.version, c.user_name ?? null, c.level ?? null, c.auth_protocol ?? null, c.priv_protocol ?? null, c.secret_blob ?? Buffer.from([1, 2, 3]), NOW, NOW).lastInsertRowid;
 }
 
+let eventSeq = 0;
+function insertEvent(db, networkId, e = {}) {
+  return db
+    .prepare('INSERT INTO monitor_events (network_id, kind, identity, fingerprint, certainty, detail_json, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(networkId, e.kind ?? 'new', e.identity ?? 'ip:192.168.1.20', e.fingerprint ?? `fp-${++eventSeq}`, e.certainty ?? 'confirmed', '{}', e.status ?? 'new', NOW, NOW).lastInsertRowid;
+}
+
+function insertSchedule(db, networkId, s = {}) {
+  return db
+    .prepare('INSERT INTO monitor_schedules (network_id, scope_json, methods_json, interval_minutes, valid_until, authorized_by, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(networkId, '[]', '[]', s.interval ?? 60, s.validUntil ?? NOW, s.by ?? 'Responsable TI', s.status ?? 'active', NOW, NOW).lastInsertRowid;
+}
+
 /** Ejecuta fn dentro de una transacción que siempre se revierte. */
 function attempt(db, fn) {
   db.exec('SAVEPOINT intento;');
@@ -76,9 +89,9 @@ test('actualiza una base 1.1.0 (v3) a la versión actual sin perder datos', (t) 
   db.close();
 
   db = openDatabase(file);
-  assert.equal(currentSchemaVersion(db), 5);
+  assert.equal(currentSchemaVersion(db), 6);
   assert.equal(count(db, 'diagnostics'), 1);
-  for (const table of ['networks', 'discovery_runs', 'observations', 'segments', 'devices', 'device_evidence', 'links', 'segment_profiles', 'proposals', 'proposal_versions', 'findings', 'plans', 'activity_log', 'snmp_credentials']) {
+  for (const table of ['networks', 'discovery_runs', 'observations', 'segments', 'devices', 'device_evidence', 'links', 'segment_profiles', 'proposals', 'proposal_versions', 'findings', 'plans', 'activity_log', 'snmp_credentials', 'baseline_devices', 'monitor_events', 'monitor_schedules']) {
     assert.equal(count(db, table), 0, table);
   }
   db.close();
@@ -104,6 +117,10 @@ test('las restricciones CHECK admiten exactamente los valores de topology-model.
     ['snmp_credentials', 'version', M.SNMP_VERSIONS, (v) => insertCredential(db, ids.net, v === '2c' ? { version: v } : { version: v, user_name: 'u', level: 'noAuthNoPriv' })],
     ['snmp_credentials', 'level', M.SNMP_LEVELS, (v) => insertCredential(db, ids.net, { version: '3', user_name: 'u', level: v, auth_protocol: v === 'noAuthNoPriv' ? null : 'sha', priv_protocol: v === 'authPriv' ? 'aes128' : null })],
     ['snmp_credentials', 'auth_protocol', M.SNMP_AUTH_PROTOCOLS, (v) => insertCredential(db, ids.net, { version: '3', user_name: 'u', level: 'authNoPriv', auth_protocol: v })],
+    ['monitor_events', 'kind', M.CHANGE_KINDS, (v) => insertEvent(db, ids.net, { kind: v })],
+    ['monitor_events', 'status', M.EVENT_STATUS, (v) => insertEvent(db, ids.net, { status: v })],
+    ['monitor_events', 'certainty', M.CERTAINTY, (v) => insertEvent(db, ids.net, { certainty: v })],
+    ['monitor_schedules', 'status', M.SCHEDULE_STATUS, (v) => insertSchedule(db, ids.net, { status: v })],
     ['snmp_credentials', 'priv_protocol', M.SNMP_PRIV_PROTOCOLS, (v) => insertCredential(db, ids.net, { version: '3', user_name: 'u', level: 'authPriv', auth_protocol: 'sha', priv_protocol: v })],
   ];
   for (const [table, column, values, apply] of cases) {
@@ -183,7 +200,7 @@ test('migración v5: actualiza una base 1.2.0 (v4) con datos, sin perder filas n
   const runRow = db.prepare('SELECT * FROM discovery_runs WHERE id = ?').get(ids.runId);
   db.close();
 
-  db = openDatabase(file);
+  db = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 5) });
   assert.equal(currentSchemaVersion(db), 5);
   assert.deepEqual(Object.fromEntries(tables.map((x) => [x, count(db, x)])), before);
   assert.deepEqual({ ...db.prepare('SELECT * FROM observations WHERE id = ?').get(ids.obs) }, { ...obsRow });
@@ -225,5 +242,51 @@ test('snmp_credentials: coherencia entre versión, nivel y protocolos; nombre ú
   assert.ok(!ok({ version: '2c' }, 'switches'), 'nombre único por red, sin distinguir mayúsculas');
   db.prepare('DELETE FROM networks WHERE id = ?').run(ids.net);
   assert.equal(count(db, 'snmp_credentials'), 0);
+  db.close();
+});
+
+test('migración v6: actualiza una base 1.3.0 (v5) con datos; línea base, eventos y programaciones', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'vraptor-v6-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'v.db');
+  let db = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 5) });
+  const ids = seed(db);
+  insertCredential(db, ids.net, { version: '2c' });
+  const tables = ['networks', 'discovery_runs', 'observations', 'devices', 'device_evidence', 'findings', 'plans', 'activity_log', 'snmp_credentials'];
+  const before = Object.fromEntries(tables.map((x) => [x, count(db, x)]));
+  const logRows = db.prepare('SELECT * FROM activity_log ORDER BY id').all().map((r) => ({ ...r }));
+  db.close();
+
+  db = openDatabase(file);
+  assert.equal(currentSchemaVersion(db), 6);
+  assert.deepEqual(Object.fromEntries(tables.map((x) => [x, count(db, x)])), before);
+  assert.deepEqual(db.prepare('SELECT * FROM activity_log ORDER BY id').all().map((r) => ({ ...r })), logRows);
+  assert.equal(db.prepare('SELECT schedule_id FROM discovery_runs WHERE id = ?').get(ids.runId).schedule_id, null, 'los relevamientos anteriores son manuales');
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  const names = db.prepare(`SELECT name FROM sqlite_schema WHERE type IN ('index', 'trigger')`).all().map((r) => r.name);
+  for (const n of ['idx_activity_log_at', 'activity_log_immutable', 'idx_monitor_events_network', 'idx_monitor_schedules_network']) assert.ok(names.includes(n), n);
+  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM sqlite_schema WHERE name GLOB '*_v6'`).get().n, 0, 'sin tablas temporales');
+  assert.throws(() => db.prepare(`UPDATE activity_log SET action = 'export'`).run(), /no se modifica/);
+
+  // Restricciones.
+  const ins = (sql, ...p) => attempt(db, () => db.prepare(sql).run(...p));
+  assert.ok(ins(`INSERT INTO baseline_devices (network_id, identity, approved_at) VALUES (?, 'mac:aa:bb:cc:00:11:22', ?)`, ids.net, NOW));
+  assert.ok(!ins(`INSERT INTO baseline_devices (network_id, identity, approved_at) VALUES (?, '192.168.1.20', ?)`, ids.net, NOW), 'identidad con prefijo');
+  db.prepare(`INSERT INTO baseline_devices (network_id, identity, approved_at) VALUES (?, 'ip:192.168.1.20', ?)`).run(ids.net, NOW);
+  assert.ok(!ins(`INSERT INTO baseline_devices (network_id, identity, approved_at) VALUES (?, 'ip:192.168.1.20', ?)`, ids.net, NOW), 'única por red');
+  insertEvent(db, ids.net, { fingerprint: 'unico' });
+  assert.ok(!attempt(db, () => insertEvent(db, ids.net, { fingerprint: 'unico' })), 'fingerprint único por red');
+  assert.ok(!attempt(db, () => insertSchedule(db, ids.net, { interval: 59 })), 'intervalo mínimo 60 minutos (M-D3)');
+  assert.ok(!attempt(db, () => insertSchedule(db, ids.net, { by: '  ' })), 'autorización obligatoria');
+  const sched = insertSchedule(db, ids.net);
+  db.prepare('UPDATE discovery_runs SET schedule_id = ? WHERE id = ?').run(sched, ids.runId);
+  db.prepare('DELETE FROM monitor_schedules WHERE id = ?').run(sched);
+  assert.equal(db.prepare('SELECT schedule_id FROM discovery_runs WHERE id = ?').get(ids.runId).schedule_id, null, 'borrar la programación no borra sus relevamientos');
+
+  // Borrar la red borra la línea base, los eventos y las programaciones.
+  insertSchedule(db, ids.net);
+  db.prepare('DELETE FROM networks WHERE id = ?').run(ids.net);
+  for (const table of ['baseline_devices', 'monitor_events', 'monitor_schedules']) assert.equal(count(db, table), 0, table);
   db.close();
 });

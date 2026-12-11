@@ -233,3 +233,58 @@ test('repositorio (fase 13): lectura SNMP de un momento (M-D6) e identidades vis
   const seen = repo.listSeenIdentities(net.id, '2026-12-11T12:00:00.000Z');
   assert.deepEqual([[...seen.macs], [...seen.ips]], [['AA:AA:AA:AA:AA:05'], ['10.0.0.5']]);
 });
+
+test('eventos y línea base (fase 13, 13.2): al terminar un relevamiento completo se guardan los cambios a revisar', { skip: !realTools && 'requiere Windows o Linux', timeout: 120000 }, async (t) => {
+  const { repo, service, finished } = setup();
+  const net = service.createNetwork({ name: 'Eventos', client: null, location: null, notes: null });
+  const base = { networkId: net.id, scope: ['127.0.0.1'], methods: { icmp: true, tcp: true, dns: false }, authorization: AUTH, confirmRouted: false };
+  const go = async () => {
+    const { jobId } = await service.start(base);
+    const f = await finished(jobId);
+    assert.equal(f.status, 'completed');
+    return f;
+  };
+
+  const f1 = await go();
+  assert.equal(f1.monitor, null, 'sin relevamiento anterior no hay eventos');
+  const [first] = service.listRuns({ networkId: net.id });
+
+  // Línea base desde el primer relevamiento.
+  const approved = service.approveBaseline({ networkId: net.id, runId: first.id, note: 'equipo de prueba' });
+  assert.equal(approved.added, 1);
+  assert.deepEqual(approved.baseline.map((b) => [b.identity, b.note]), [['ip:127.0.0.1', 'equipo de prueba']]);
+  assert.equal(service.approveBaseline({ networkId: net.id, all: true }).added, 0, 'lo ya aprobado no se duplica');
+  assert.throws(() => service.approveBaseline({ networkId: net.id }), /Indique qué aprobar/);
+  assert.throws(() => service.approveBaseline({ networkId: net.id, deviceIds: [9999] }), /no existe/);
+
+  // Un servicio de administración nuevo entre relevamientos (puertos que la regla manda revisar).
+  const server = await listenOnFree([8443, 8080, 5060]);
+  if (!server) return t.skip('ningún puerto de administración libre en 127.0.0.1');
+  let f2;
+  try {
+    f2 = await go();
+  } finally {
+    await server.close();
+  }
+  assert.ok(f2.monitor && f2.monitor.created >= 1, JSON.stringify(f2.monitor));
+  const { events, counts } = service.listEvents({ networkId: net.id });
+  const ev = events.find((e) => e.kind === 'ports-opened');
+  assert.ok(ev, JSON.stringify(events));
+  assert.ok(ev.detail.ports.includes(server.port));
+  assert.equal(ev.detail.device.approved, true, 'el equipo está en la línea base');
+  assert.equal(ev.status, 'new');
+  assert.equal(counts.new, events.length);
+
+  // El estado se conserva si el mismo cambio vuelve a aparecer.
+  const marked = service.setEventStatus({ id: ev.id, status: 'expected', note: '  servicio de prueba  ' });
+  assert.deepEqual([marked.status, marked.statusNote], ['expected', 'servicio de prueba']);
+  const [after, before] = service.listRuns({ networkId: net.id });
+  repo.syncEvents(net.id, { beforeRunId: before.id, afterRunId: after.id }, [{ kind: ev.kind, identity: ev.identity, certainty: ev.certainty, fingerprint: ev.fingerprint, detail: ev.detail }]);
+  assert.equal(service.listEvents({ networkId: net.id, status: 'expected' }).events[0].id, ev.id);
+  assert.throws(() => service.setEventStatus({ id: 9999, status: 'reviewed' }), /no existe/);
+
+  const removed = service.removeBaseline({ networkId: net.id, identities: ['ip:127.0.0.1'] });
+  assert.deepEqual([removed.removed, removed.baseline.length], [1, 0]);
+  const actions = repo.listActivity(net.id).map((a) => a.action);
+  assert.ok(actions.includes('baseline-approved') && actions.includes('baseline-removed'), actions.join(','));
+});

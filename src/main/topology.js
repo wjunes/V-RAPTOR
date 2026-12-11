@@ -35,7 +35,7 @@ import { localDay } from '../core/dates.js';
 import { createClient as defaultSnmpClient } from '../services/snmp/client.js';
 import { SNMP_LIMITS, runSnmp, runStatus, validateSnmpTargets } from '../services/snmp/run.js';
 import { applySnmp } from '../services/snmp/model.js';
-import { compareRuns as compareSnapshots, snapshotRun } from '../services/topology/compare.js';
+import { compareRuns as compareSnapshots, eventsFromComparison, snapshotRun } from '../services/topology/compare.js';
 
 const JOB_TIMEOUT_MS = 20 * 60 * 1000;
 const OS_NAME = { win32: 'Windows', linux: 'Linux' };
@@ -223,7 +223,16 @@ export function createTopologyService({
         } catch (err) {
           error ??= serializeError(new VRaptorError(ErrorCode.DB_UNAVAILABLE, { detail: err?.message }));
         }
-        emit({ type: 'finished', status, error, runId: saved?.runId ?? null, deviceCount: result?.devices.length ?? 0, stats: result?.stats ?? null, warnings: result?.warnings ?? [] });
+        // Fase 13: cambios desde el relevamiento completo anterior. Un error acá no invalida la corrida.
+        let monitor = null;
+        if (saved && status === 'completed') {
+          try {
+            monitor = monitorAfterRun(networkId, saved.runId);
+          } catch (err) {
+            monitor = { error: serializeError(err) };
+          }
+        }
+        emit({ type: 'finished', status, error, runId: saved?.runId ?? null, deviceCount: result?.devices.length ?? 0, stats: result?.stats ?? null, warnings: result?.warnings ?? [], monitor });
         release();
         if (error && !result) throw new VRaptorError(error.code, { message: error.message, detail: error.detail });
         return saved;
@@ -557,10 +566,71 @@ export function createTopologyService({
       if (beforeRunId === null || afterRunId === null || beforeRunId === afterRunId) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Elija dos relevamientos distintos.', detail: 'comparación incompleta' });
       runs = [pick(beforeRunId), pick(afterRunId)].sort((x, y) => x.startedAt.localeCompare(y.startedAt) || x.id - y.id);
     }
-    const [before, after] = runs.map((run) => snapshotRun({ run, observations: repo.listObservations(run.id) }));
+    return { available: true, ...compareRunPair(networkId, runs[0], runs[1]) };
+  }
+
+  function compareRunPair(networkId, beforeRun, afterRun) {
+    const [before, after] = [beforeRun, afterRun].map((run) => snapshotRun({ run, observations: repo.listObservations(run.id) }));
     const at = (s) => s.run.endedAt;
     const snmp = { before: repo.listSnmpReadings(networkId, { at: at(before), graceMs: SNMP_GRACE_MS }), after: repo.listSnmpReadings(networkId, { at: at(after), graceMs: SNMP_GRACE_MS }) };
-    return { available: true, ...compareSnapshots({ before, after, earlier: repo.listSeenIdentities(networkId, after.run.startedAt), inventory: repo.listDevices(networkId), snmp }) };
+    const baseline = new Set(repo.listBaseline(networkId).map((b) => b.identity));
+    return compareSnapshots({ before, after, earlier: repo.listSeenIdentities(networkId, after.run.startedAt), inventory: repo.listDevices(networkId), snmp, baseline });
+  }
+
+  /**
+   * Después de un relevamiento completo: lo compara con el completo anterior y guarda los
+   * cambios a revisar como eventos (fase 13, §6). Sin un anterior, no hay eventos.
+   */
+  function monitorAfterRun(networkId, runId) {
+    const run = repo.getRun(runId);
+    if (!run || run.status !== 'completed' || run.kind !== 'discovery') return null;
+    const previous = repo
+      .listRuns(networkId, { limit: 500 })
+      .find((r) => r.id !== runId && r.status === 'completed' && (r.startedAt < run.startedAt || (r.startedAt === run.startedAt && r.id < run.id)));
+    if (!previous) return null;
+    const result = compareRunPair(networkId, previous, run);
+    return { ...repo.syncEvents(networkId, { beforeRunId: previous.id, afterRunId: run.id }, eventsFromComparison(result)), review: result.review };
+  }
+
+  /* ---------- Línea base y eventos (fase 13, bloque 13.2) ---------- */
+
+  function listBaseline({ networkId }) {
+    requireNetwork(networkId);
+    return repo.listBaseline(networkId);
+  }
+
+  /** Aprueba equipos: los indicados del inventario, todos los del inventario o todos los de un relevamiento. */
+  function approveBaseline({ networkId, deviceIds = null, runId = null, all = false, note = null }) {
+    requireNetwork(networkId);
+    const sources = [deviceIds?.length ? 1 : 0, runId !== null ? 1 : 0, all ? 1 : 0].reduce((a, b) => a + b, 0);
+    if (sources !== 1) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Indique qué aprobar: equipos del inventario, un relevamiento o todo el inventario.', detail: 'origen de la aprobación' });
+    let identities;
+    if (runId !== null) {
+      const run = repo.getRun(runId);
+      if (!run || run.networkId !== networkId || run.kind !== 'discovery') throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El relevamiento indicado no existe en esta red.', detail: `run ${runId}` });
+      identities = snapshotRun({ run, observations: repo.listObservations(run.id) }).hosts.map((h) => h.identity);
+    } else {
+      const devices = repo.listDevices(networkId);
+      const chosen = all ? devices : devices.filter((d) => deviceIds.includes(d.id));
+      if (!all && chosen.length !== new Set(deviceIds).size) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Algún equipo indicado no existe en esta red.', detail: 'device ids' });
+      identities = chosen.map((d) => d.identity);
+    }
+    return { ...repo.approveBaseline(networkId, identities, note?.trim() || null), baseline: repo.listBaseline(networkId) };
+  }
+
+  function removeBaseline({ networkId, identities }) {
+    requireNetwork(networkId);
+    return { ...repo.removeBaseline(networkId, identities), baseline: repo.listBaseline(networkId) };
+  }
+
+  function listEvents({ networkId, status = null }) {
+    requireNetwork(networkId);
+    return { events: repo.listEvents(networkId, { status }), counts: repo.countEvents(networkId) };
+  }
+
+  function setEventStatus({ id, status, note = null }) {
+    if (!repo.getEvent(id)) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El evento indicado no existe.', detail: `event ${id}` });
+    return repo.setEventStatus(id, status, note?.trim() || null);
   }
 
   /** Corridas SNMP de una red (sin observaciones). */
@@ -980,6 +1050,11 @@ export function createTopologyService({
     startSnmp,
     listSnmpRuns,
     compareRuns,
+    listBaseline,
+    approveBaseline,
+    removeBaseline,
+    listEvents,
+    setEventStatus,
     getSnmpRun,
     cancel: (jobId) => ({ cancelled: running?.jobId === jobId ? jobs.cancel(jobId) : false }),
     listNetworks: () => repo.listNetworks(),

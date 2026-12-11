@@ -45,7 +45,38 @@ export const ACTIVITY_ACTIONS = Object.freeze([
   'credential-created',
   'credential-updated',
   'credential-deleted',
+  'baseline-approved',
+  'baseline-removed',
+  'schedule-created',
+  'schedule-updated',
+  'schedule-deleted',
+  'run-skipped',
 ]);
+
+/**
+ * Monitoreo (fase 13, migración v6). Tipos de cambio entre dos relevamientos (§3.1), estado de un
+ * evento (§6) y de una programación (§5.2).
+ */
+export const CHANGE_KINDS = Object.freeze([
+  'new',
+  'returned',
+  'missing',
+  'ip-changed',
+  'mac-changed',
+  'name-changed',
+  'ports-opened',
+  'ports-closed',
+  'type-changed',
+  'snmp-name-changed',
+  'snmp-location-changed',
+  'snmp-vlan-changed',
+  'snmp-link-added',
+  'snmp-link-removed',
+]);
+export const EVENT_STATUS = Object.freeze(['new', 'reviewed', 'expected']);
+export const SCHEDULE_STATUS = Object.freeze(['active', 'paused', 'expired']);
+/** Límites de una programación (M-D3): intervalo mínimo en minutos y vigencia máxima en días. */
+export const SCHEDULE_LIMITS = Object.freeze({ minIntervalMinutes: 60, maxValidityDays: 90 });
 
 /**
  * Credenciales SNMP (bloque 11, migración v5). Sin SNMPv1 (S-D2). AES-192 no existe en el

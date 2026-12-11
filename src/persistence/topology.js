@@ -40,6 +40,7 @@ const toRun = (r) =>
     authorizationNote: r.authorization_note,
     interfaceName: r.interface_name,
     details: JSON.parse(r.details_json),
+    scheduleId: r.schedule_id ?? null,
   };
 
 const toDevice = (r) =>
@@ -111,6 +112,23 @@ const toVersion = (r, { withDocument = true } = {}) => {
     ...(withDocument ? { document: JSON.parse(r.document_json), validation } : { ok: validation.ok, errorCount: validation.errors.length, warningCount: validation.warnings.length }),
   };
 };
+
+const toEvent = (r) =>
+  r && {
+    id: r.id,
+    networkId: r.network_id,
+    beforeRunId: r.before_run_id,
+    afterRunId: r.after_run_id,
+    kind: r.kind,
+    identity: r.identity,
+    fingerprint: r.fingerprint,
+    certainty: r.certainty,
+    detail: JSON.parse(r.detail_json),
+    status: r.status,
+    statusNote: r.status_note,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
 
 const DEVICE_USER_FIELDS = { userName: 'user_name', userType: 'user_type', userCriticality: 'user_criticality', userNotes: 'user_notes' };
 
@@ -234,8 +252,8 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
         const runId = Number(
           db
             .prepare(
-              `INSERT INTO discovery_runs (network_id, kind, started_at, duration_ms, status, error_code, error_message, scope_json, address_count, methods_json, authorized_by, authorization_note, interface_name, details_json)
-               VALUES (:network_id, :kind, :started_at, :duration_ms, :status, :error_code, :error_message, :scope_json, :address_count, :methods_json, :authorized_by, :authorization_note, :interface_name, :details_json)`,
+              `INSERT INTO discovery_runs (network_id, kind, started_at, duration_ms, status, error_code, error_message, scope_json, address_count, methods_json, authorized_by, authorization_note, interface_name, details_json, schedule_id)
+               VALUES (:network_id, :kind, :started_at, :duration_ms, :status, :error_code, :error_message, :scope_json, :address_count, :methods_json, :authorized_by, :authorization_note, :interface_name, :details_json, :schedule_id)`,
             )
             .run({
               network_id: run.networkId,
@@ -252,6 +270,7 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
               authorization_note: run.authorizationNote ?? null,
               interface_name: run.interfaceName ?? null,
               details_json: JSON.stringify(run.details ?? {}),
+              schedule_id: run.scheduleId ?? null,
             }).lastInsertRowid,
         );
 
@@ -617,6 +636,84 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
           return { ...f, id, status: row.status, statusNote: row.status_note, firstDetectedAt: row.created_at };
         });
       });
+    },
+
+    /* ---------- Monitoreo (fase 13, migración v6) ---------- */
+
+    /** Equipos aprobados de la línea base de una red. */
+    listBaseline(networkId) {
+      return db.prepare('SELECT identity, approved_at, note FROM baseline_devices WHERE network_id = ? ORDER BY identity').all(networkId).map((r) => ({ identity: r.identity, approvedAt: r.approved_at, note: r.note }));
+    },
+
+    /** Aprueba identidades (las ya aprobadas se conservan con su fecha). Devuelve cuántas se agregaron. */
+    approveBaseline(networkId, identities, note = null) {
+      requireNetwork(networkId);
+      return tx(() => {
+        const ins = db.prepare('INSERT OR IGNORE INTO baseline_devices (network_id, identity, approved_at, note) VALUES (?, ?, ?, ?)');
+        const at = ts();
+        const added = [...new Set(identities)].filter((id) => ins.run(networkId, id, at, note).changes > 0);
+        if (added.length) logActivity('baseline-approved', networkId, { count: added.length, identities: added, note });
+        return { added: added.length };
+      });
+    },
+
+    /** Quita identidades de la línea base. */
+    removeBaseline(networkId, identities) {
+      requireNetwork(networkId);
+      return tx(() => {
+        const del = db.prepare('DELETE FROM baseline_devices WHERE network_id = ? AND identity = ?');
+        const removed = [...new Set(identities)].filter((id) => del.run(networkId, id).changes > 0);
+        if (removed.length) logActivity('baseline-removed', networkId, { count: removed.length, identities: removed });
+        return { removed: removed.length };
+      });
+    },
+
+    /**
+     * Guarda los eventos de una comparación. Un evento con un fingerprint ya conocido conserva su
+     * estado y su nota (y la fecha en que apareció); solo se actualiza el par de relevamientos.
+     */
+    syncEvents(networkId, { beforeRunId, afterRunId }, events) {
+      requireNetwork(networkId);
+      return tx(() => {
+        const find = db.prepare('SELECT id FROM monitor_events WHERE network_id = ? AND fingerprint = ?');
+        const ins = db.prepare(
+          `INSERT INTO monitor_events (network_id, before_run_id, after_run_id, kind, identity, fingerprint, certainty, detail_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+        const upd = db.prepare('UPDATE monitor_events SET before_run_id = ?, after_run_id = ?, certainty = ?, detail_json = ?, updated_at = ? WHERE id = ?');
+        let created = 0;
+        for (const e of events) {
+          const prev = find.get(networkId, e.fingerprint);
+          if (prev) upd.run(beforeRunId, afterRunId, e.certainty, JSON.stringify(e.detail), ts(), prev.id);
+          else {
+            ins.run(networkId, beforeRunId, afterRunId, e.kind, e.identity, e.fingerprint, e.certainty, JSON.stringify(e.detail), ts(), ts());
+            created++;
+          }
+        }
+        return { created, total: events.length };
+      });
+    },
+
+    listEvents(networkId, { status = null, limit = 500 } = {}) {
+      const rows = status
+        ? db.prepare('SELECT * FROM monitor_events WHERE network_id = ? AND status = ? ORDER BY created_at DESC, id DESC LIMIT ?').all(networkId, status, limit)
+        : db.prepare('SELECT * FROM monitor_events WHERE network_id = ? ORDER BY created_at DESC, id DESC LIMIT ?').all(networkId, limit);
+      return rows.map(toEvent);
+    },
+
+    countEvents(networkId) {
+      return Object.fromEntries(db.prepare('SELECT status, COUNT(*) AS n FROM monitor_events WHERE network_id = ? GROUP BY status').all(networkId).map((r) => [r.status, r.n]));
+    },
+
+    getEvent(id) {
+      return toEvent(db.prepare('SELECT * FROM monitor_events WHERE id = ?').get(id));
+    },
+
+    /** Estado que asigna el usuario a un evento (nuevo, revisado, esperado). */
+    setEventStatus(id, status, note) {
+      const r = db.prepare('UPDATE monitor_events SET status = ?, status_note = ?, updated_at = ? WHERE id = ?').run(status, note, ts(), id);
+      if (!r.changes) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El evento indicado no existe.', detail: `event ${id}` });
+      return this.getEvent(id);
     },
 
     getFinding(id) {

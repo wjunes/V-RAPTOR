@@ -23,6 +23,7 @@ import { classifyDevice } from './classify.js';
 import { isLocallyAdministeredMac } from './neighbors.js';
 import { analyzeScope, inScope } from './scope.js';
 import { applySnmp } from '../snmp/model.js';
+import { CHANGE_KINDS } from '../../core/topology-model.js';
 
 const OS_NAME = { win32: 'Windows', linux: 'Linux' };
 const RANK = { unverifiable: 0, possible: 1, probable: 2, confirmed: 3 };
@@ -32,22 +33,7 @@ const INFRA = new Set(['router', 'switch', 'firewall', 'access-point']);
 export const REVIEW_PORTS = Object.freeze([22, 80, 443, 445, 3389, 5060, 8080, 8443]);
 const PRESENCE = new Set(['interface', 'route', 'neighbor', 'icmp', 'tcp']);
 
-export const CHANGE_KINDS = Object.freeze([
-  'new',
-  'returned',
-  'missing',
-  'ip-changed',
-  'mac-changed',
-  'name-changed',
-  'ports-opened',
-  'ports-closed',
-  'type-changed',
-  'snmp-name-changed',
-  'snmp-location-changed',
-  'snmp-vlan-changed',
-  'snmp-link-added',
-  'snmp-link-removed',
-]);
+export { CHANGE_KINDS };
 
 const identityOf = (h) => (h.mac ? `mac:${h.mac}` : `ip:${h.ip}`);
 
@@ -121,8 +107,9 @@ export function snapshotRun({ run, observations }) {
  * @param {{ macs: Set<string>, ips: Set<string> }} [input.earlier] identidades vistas en relevamientos que empezaron antes del posterior
  * @param {object[]} [input.inventory] inventario actual (para nombres, tipo y criticidad del usuario)
  * @param {{ before: object[], after: object[] }} [input.snmp] lecturas SNMP de cada momento (listSnmpReadings)
+ * @param {Set<string>|null} [input.baseline] identidades aprobadas (fase 13, §4); null si todavía no se usa
  */
-export function compareRuns({ before, after, earlier = { macs: new Set(), ips: new Set() }, inventory = [], snmp = null }) {
+export function compareRuns({ before, after, earlier = { macs: new Set(), ips: new Set() }, inventory = [], snmp = null, baseline = null }) {
   const comparability = assessComparability(before, after);
   const changes = [];
   const outOfScope = [];
@@ -134,7 +121,8 @@ export function compareRuns({ before, after, earlier = { macs: new Set(), ips: n
   const nameOf = (h) => inv(h)?.userName ?? h.hostnames?.[0] ?? null;
   const critical = (h) => inv(h)?.userCriticality === 'critical';
   const infra = (h) => INFRA.has(inv(h)?.userType ?? h.type);
-  const ref = (h) => ({ ip: h.ip, mac: h.mac, macRandom: h.macRandom, name: nameOf(h), type: inv(h)?.userType ?? h.type, deviceId: inv(h)?.id ?? null });
+  const approved = (h) => (baseline ? baseline.has(h.identity) || (h.mac ? false : baseline.has(`ip:${h.ip}`)) : null);
+  const ref = (h) => ({ ip: h.ip, mac: h.mac, macRandom: h.macRandom, name: nameOf(h), type: inv(h)?.userType ?? h.type, deviceId: inv(h)?.id ?? null, approved: approved(h) });
   const push = (kind, h, certainty, detail, extra = {}) => {
     const c = { kind, identity: h.identity, device: ref(h), certainty, review: false, detail, ...extra };
     changes.push(c);
@@ -177,7 +165,7 @@ export function compareRuns({ before, after, earlier = { macs: new Set(), ips: n
   for (const a of afterRest) {
     const seen = a.mac ? earlier.macs.has(a.mac) : earlier.ips.has(a.ip);
     if (seen) push('returned', a, 'confirmed', `${label(a)} no estaba en el relevamiento anterior, pero ya se había visto antes en esta red.`);
-    else push('new', a, 'confirmed', `${label(a)} no se había visto antes en esta red.`).review = true;
+    else push('new', a, 'confirmed', `${label(a)} no se había visto antes en esta red.${approved(a) ? ' Está aprobado en la línea base.' : ''}`).review = !approved(a);
   }
 
   // 4. Los que no respondieron en el posterior.
@@ -341,4 +329,28 @@ function compareSnmp({ before, after, pairs, snmp, push, critical }) {
   for (const [k, l] of la) if (!lb.has(k)) push('snmp-link-added', fake(l), 'confirmed', `Enlace ${l.source.toUpperCase()} nuevo: ${k}.`, { link: k });
   for (const [k, l] of lb) if (!la.has(k)) push('snmp-link-removed', fake(l), 'probable', `Enlace ${l.source.toUpperCase()} que ya no se informa: ${k}. Puede estar desconectado o el vecino dejó de anunciarse.`, { link: k });
   return { available: true, readings: { before: snmp.before.length, after: snmp.after.length } };
+}
+
+/**
+ * Eventos (avisos) de una comparación (fase 13, §6): los cambios marcados para revisar. El
+ * `fingerprint` es estable para que el estado que les da el usuario se conserve:
+ * - un equipo nuevo, una MAC que cambió en una IP, puertos nuevos o una VLAN distinta son el
+ *   mismo evento si se repiten igual (por ejemplo, una MAC que vuelve a alternar);
+ * - "no respondió" y "volvió" son de ese par de relevamientos.
+ */
+export function eventsFromComparison(result) {
+  const afterId = result.after.id;
+  return result.changes
+    .filter((c) => c.review)
+    .map((c) => {
+      let fingerprint;
+      if (c.kind === 'new') fingerprint = `new:${c.identity}`;
+      else if (c.kind === 'mac-changed') fingerprint = `mac-changed:${c.device.ip}:${c.before.mac}>${c.after.mac}`;
+      else if (c.kind === 'ports-opened') fingerprint = `ports-opened:${c.identity}:${c.ports.join(',')}`;
+      else if (c.kind === 'snmp-vlan-changed') fingerprint = `snmp-vlan-changed:${c.identity}:${c.before.vlans.join(',')}>${c.after.vlans.join(',')}`;
+      else fingerprint = `${c.kind}:${c.identity}:${afterId}`;
+      const { kind, identity, certainty, detail, device, ...rest } = c;
+      delete rest.review;
+      return { kind, identity, certainty, fingerprint, detail: { text: detail, device, ...rest } };
+    });
 }

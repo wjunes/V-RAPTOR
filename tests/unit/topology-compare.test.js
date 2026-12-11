@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assessComparability, compareRuns, snapshotRun } from '../../src/services/topology/compare.js';
+import { assessComparability, compareRuns, eventsFromComparison, snapshotRun } from '../../src/services/topology/compare.js';
 
 const SUBNETS = [{ interfaceName: 'Wi-Fi', type: 'wifi', ipv4: ['192.168.0.10/24'], gateways: ['192.168.0.1'] }];
 const ALL = ['passive', 'icmp', 'neighbors', 'tcp', 'dns'];
@@ -194,4 +194,29 @@ test('SNMP: puerto, VLAN, nombre del sistema y enlaces LLDP entre dos lecturas',
   // Sin lectura en uno de los dos momentos: no se muestra.
   const none = compareRuns({ before, after, snmp: { before: [], after: [sw(2, 20, 'sw-b', false)] } });
   assert.deepEqual([none.snmp.available, none.changes.length], [false, 0]);
+});
+
+test('línea base: un equipo nuevo aprobado no se marca para revisar; cada cambio dice si está aprobado', () => {
+  const before = snap(run(1, { startedAt: '2026-12-11T10:00:00.000Z' }), [GW()]);
+  const after = snap(run(2, { startedAt: '2026-12-11T11:00:00.000Z' }), [GW(), host('192.168.0.50', { mac: '00:11:22:33:44:50' }), host('192.168.0.51', { mac: '00:11:22:33:44:51' }), host('192.168.0.52', { icmp: true })]);
+  const res = compareRuns({ before, after, baseline: new Set(['mac:00:11:22:33:44:50', 'ip:192.168.0.52']) });
+  const byIp = Object.fromEntries(res.changes.map((c) => [c.device.ip, c]));
+  assert.deepEqual([byIp['192.168.0.50'].review, byIp['192.168.0.50'].device.approved], [false, true]);
+  assert.deepEqual([byIp['192.168.0.51'].review, byIp['192.168.0.51'].device.approved], [true, false]);
+  assert.deepEqual([byIp['192.168.0.52'].review, byIp['192.168.0.52'].device.approved], [false, true], 'sin MAC, por IP');
+  assert.equal(compareRuns({ before, after }).changes[0].device.approved, null, 'sin línea base: no se sabe');
+});
+
+test('eventos: solo lo que hay que revisar, con fingerprint estable entre comparaciones', () => {
+  const before = snap(run(1, { startedAt: '2026-12-11T10:00:00.000Z' }), [GW(), host('192.168.0.40', { mac: '00:11:22:33:44:40', ports: [9100] })]);
+  const mk = (id, startedAt) =>
+    snap(run(id, { startedAt }), [host('192.168.0.1', { mac: '66:77:88:99:AA:01', gateway: true, ports: [53, 80] }), host('192.168.0.40', { mac: '00:11:22:33:44:40', ports: [9100, 3389, 631] }), host('192.168.0.50', { mac: '00:11:22:33:44:50' })]);
+  const e1 = eventsFromComparison(compareRuns({ before, after: mk(2, '2026-12-11T11:00:00.000Z') }));
+  const e2 = eventsFromComparison(compareRuns({ before, after: mk(3, '2026-12-11T12:00:00.000Z') }));
+  assert.deepEqual(e1.map((e) => e.kind).sort(), ['mac-changed', 'new', 'ports-opened']);
+  assert.deepEqual(e1.map((e) => e.fingerprint).sort(), e2.map((e) => e.fingerprint).sort(), 'el mismo cambio, el mismo evento');
+  assert.ok(e1.some((e) => e.fingerprint === 'mac-changed:192.168.0.1:00:11:22:33:44:01>66:77:88:99:AA:01'));
+  assert.ok(e1.some((e) => e.fingerprint === 'ports-opened:mac:00:11:22:33:44:40:631,3389'));
+  const ev = e1.find((e) => e.kind === 'ports-opened');
+  assert.deepEqual([ev.detail.ports, typeof ev.detail.text, 'review' in ev.detail], [[631, 3389], 'string', false]);
 });

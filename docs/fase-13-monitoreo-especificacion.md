@@ -134,7 +134,7 @@ Los eventos se guardan solo para conservar su estado: el cambio en sí sigue sal
 | M-D4 | **Sin SNMP programado** en esta fase: solo manual. |
 | M-D5 | **Notificación del sistema** genérica (sin datos de la red), desactivable. |
 | M-D6 | Ventana para asociar una lectura SNMP a un relevamiento: la última anterior a su fin, o hasta **1 hora** después. |
-| M-D7 | Retención: ninguna por defecto; se decide en 13.1 con el tamaño medido. |
+| M-D7 | Retención: ninguna por defecto; se decide en 13.1 con el tamaño medido. **Decidido** (2026-12-11, con la medición del 13.1): sin retención automática; se revisa en la aceptación (13.6). |
 | M-D8 | Aceptación en la red propia del usuario (§10). |
 
 ## 12. Plan por bloques
@@ -144,7 +144,7 @@ No se avanza sin validar el anterior.
 | Bloque | Contenido |
 | --- | --- |
 | 13.1 ✔ | Comparación derivada al leer (§3) con pruebas; medición del tamaño de un relevamiento. **Hecho** (2026-12-11): ver §14 |
-| 13.2 | Migración v6, línea base y eventos (§4, §6 sin notificación) |
+| 13.2 ✔ | Migración v6, línea base y eventos (§4, §6 sin notificación). **Hecho** (2026-12-11): ver §14 |
 | 13.3 | Interfaz: comparación, línea base, repetir relevamiento, inventario y mapa |
 | 13.4 | Programación (§5.2) y notificación del sistema |
 | 13.5 | Seguridad y exportaciones (§7) |
@@ -177,3 +177,14 @@ No se avanza sin validar el anterior.
 - **Servicio:** `compareRuns({ networkId, beforeRunId, afterRunId })` en `main/topology.js`; sin ids, los dos últimos relevamientos completos. Todavía sin canal IPC ni pantalla (13.3).
 - **Pruebas:** 8 unitarias (`tests/unit/topology-compare.test.js`) y 2 de integración (`tests/integration/topology.test.js`): dos relevamientos reales de 127.0.0.1 con un puerto abierto entre ambos, y la lectura SNMP de cada momento.
 - **Tamaño de un relevamiento (M-D7):** medido en una base de muestra (cargada con los datos de prueba de la fase 12, no con una red real): un relevamiento con 7 equipos, 17 observaciones y 8 evidencias ocupa unos **4 KB** en el archivo, con los índices (relevamiento duplicado 200 veces y compactado). Unos 580 bytes por equipo. Estimación por cálculo, no medida: un relevamiento por hora durante 90 días (2160) con 7 equipos son unos 9 MB; con 100 equipos, unos 125 MB. La retención se decide al hacer 13.2 con este dato; la medición en una red real queda para la aceptación (13.6).
+
+### 13.2 (2026-12-11)
+
+- **Migración v6** (`monitoring`): tablas `baseline_devices`, `monitor_events` y `monitor_schedules` (esta última se usa desde 13.4), columna `discovery_runs.schedule_id` y `activity_log` reconstruida con las acciones nuevas. Constantes en `core/topology-model.js` (`CHANGE_KINDS`, `EVENT_STATUS`, `SCHEDULE_STATUS`, `SCHEDULE_LIMITS`), con la prueba de que coinciden con los `CHECK`.
+- **Línea base** (§4): `approveBaseline` por equipos del inventario, por todo el inventario o por todos los equipos de un relevamiento (reconstruido desde sus observaciones); `removeBaseline`; `listBaseline`. Lo ya aprobado conserva su fecha. Cada aprobación y cada quita queda en el registro de actividad, con las identidades.
+- **Comparación con línea base:** cada cambio indica si el equipo está aprobado (`device.approved`); un equipo nuevo aprobado deja de marcarse para revisar. Un equipo sin MAC se busca también por `ip:…`.
+- **Eventos** (§6, sin notificación): `eventsFromComparison` toma los cambios a revisar y les da una huella estable (nuevo: la identidad; MAC distinta: IP y par de MAC; puertos nuevos: identidad y puertos; VLAN: identidad y par de VLAN; los demás, también el relevamiento posterior). `syncEvents` los guarda conservando el estado y la nota de los ya conocidos. `listEvents`, `countEvents`, `setEventStatus` (`new`, `reviewed`, `expected`).
+- **Al terminar un relevamiento completo**, el servicio lo compara con el completo anterior y guarda los eventos; el evento `finished` lleva `monitor` (`created`, `total`, `review`). Un error en esta parte no invalida el relevamiento.
+- **Retención (M-D7):** sin retención automática.
+- Todavía sin canales IPC ni pantalla (13.3).
+- **Pruebas:** esquema (migración v6 desde una base 1.3.0 con datos, restricciones, `CHECK` contra las constantes, borrado en cascada), 2 unitarias más de la comparación (línea base y huella de los eventos) y 1 de integración (relevamientos reales de 127.0.0.1 con un servicio de administración abierto entre ambos: evento generado, línea base, estado conservado, registro de actividad).
