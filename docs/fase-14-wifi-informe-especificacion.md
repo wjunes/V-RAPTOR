@@ -1,0 +1,231 @@
+# Fase 14: análisis Wi-Fi e informe para el cliente (especificación)
+
+> Estado: **aprobada** por el usuario (2026-12-11), decisiones W-D1 a W-D4 y R-D1 a R-D3 con las recomendaciones de §8 · Versión objetivo: **1.5.0** · Base: 1.4.0 (`232f1ac`) · Sigue a [la fase 13](fase-13-monitoreo-especificacion.md)
+
+## 1. Objetivo
+
+1. **Análisis Wi-Fi:** escanear las redes inalámbricas que ve este equipo (propias y vecinas), con su canal, banda, intensidad de señal y seguridad. Medir la cobertura en varios puntos del lugar, detectar superposición de canales y configuraciones inseguras, y sugerir canales con fundamento.
+2. **Informe para el cliente:** un documento consolidado por red (estado, inventario, seguridad, cambios, Wi-Fi, rendimiento, propuesta y conclusiones del técnico), listo para entregar en PDF.
+
+Siguen vigentes las reglas de siempre:
+
+- V-RAPTOR **no modifica ningún equipo**: no cambia canales ni configura puntos de acceso, solo sugiere;
+- releva solo redes autorizadas;
+- toda conclusión lleva su evidencia y su certeza;
+- un dato que no se midió se informa como no medido.
+
+## 2. Lo que ya existe (auditoría de 1.4.0)
+
+- **Windows:** `src/platform/win32/network-info.ps1` ejecuta `netsh wlan show interfaces` y `parseNetshWlan` lo interpreta sin depender del idioma. Solo describe **la conexión actual**: SSID, BSSID, señal en %, RSSI en dBm, tipo de radio y banda.
+- **Linux:** `src/services/network-info/linux.js` ejecuta `nmcli -t -f IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,DEVICE device wifi list --rescan no` y ya recibe **todas** las redes visibles, pero solo usa la que está en uso.
+- **Informes:** cada tipo de prueba tiene su exportación (CSV, JSON, PDF) y la topología tiene sus documentos (arquitectura, plan), sus tablas y su comparación (CSV, JSON, PDF, Markdown). Los PDF se generan con `printToPDF` (`src/main/report-window.js`).
+- **Lo que no existe:**
+  - escaneo de redes vecinas;
+  - historial de mediciones Wi-Fi;
+  - un documento que junte todo lo de una red.
+- **Relación entre pruebas y redes:** las pruebas de Internet, LAN y diagnóstico **no están asociadas** a una red de la topología. Solo guardan la interfaz.
+
+### 2.1 Lo que entrega Windows (verificado el 2026-12-11 en este equipo, Windows 11 26H2)
+
+`netsh wlan show networks mode=bssid` devuelve, por cada BSSID:
+
+- SSID, autenticación y cifrado;
+- señal en **%**, tipo de radio, banda y canal;
+- cuando el punto de acceso la anuncia, la carga del BSS: estaciones conectadas y uso del canal.
+
+**Limitaciones de netsh:**
+
+- No hace un escaneo: muestra **el último que hizo Windows**. En la prueba vio una sola red.
+- No da RSSI en dBm de las redes vecinas ni el **ancho de canal** (20, 40, 80 o 160 MHz).
+- Las etiquetas vienen en el idioma de Windows («Señal», «Canal», «Banda»).
+
+La API nativa de Wi-Fi de Windows (`wlanapi.dll`) resuelve esas tres limitaciones:
+
+- `WlanScan` pide un escaneo nuevo;
+- `WlanGetNetworkBssList` entrega el RSSI en dBm, la frecuencia y los elementos de información (IE) de cada BSSID, sin textos traducidos.
+
+Desde PowerShell se usa con `Add-Type` y declaraciones P/Invoke. Ver la decisión W-D1.
+
+En las versiones recientes de Windows 11, el acceso a los datos Wi-Fi puede requerir el **permiso de ubicación** para aplicaciones de escritorio. Si falta, Windows devuelve un mensaje. La app lo muestra y explica cómo habilitar el permiso, sin intentar evitarlo.
+
+## 3. Análisis Wi-Fi
+
+### 3.1 Escaneo
+
+Cada escaneo se hace a pedido del usuario, sin programación. Opcionalmente se asocia a:
+
+- **una red de la topología**, para que entre en su informe;
+- **un punto de medición** de texto libre, por ejemplo «Recepción» o «Oficina 2, junto a la ventana».
+
+Se guarda lo siguiente:
+
+| Dato | Windows (API, W-D1) | Windows (netsh) | Linux (nmcli) |
+| --- | --- | --- | --- |
+| SSID (o red oculta) | Sí | Sí | Sí |
+| BSSID | Sí | Sí | Sí |
+| Señal | dBm y % | Solo % | Solo % |
+| Frecuencia, banda y canal principal | Sí | Banda y canal | Sí |
+| Ancho de canal | De los IE (HT, VHT, HE) | No | `BANDWIDTH`, si la versión de nmcli lo ofrece (a verificar en Ubuntu 24.04) |
+| Seguridad (abierta, WEP, WPA, WPA2, WPA3, Enterprise; cifrado) | De los IE (RSN, WPA) | Sí, como texto traducido | `SECURITY` |
+| Estándar (802.11n/ac/ax/be) | De los IE | Sí | No |
+| Estaciones y uso del canal (si el AP lo anuncia) | IE BSS Load | Sí | No |
+| ¿Es la red a la que está conectado este equipo? | Sí | Sí | Sí |
+| Escaneo nuevo o resultados guardados | Nuevo (`WlanScan` y espera de 4 s) | Lo último de Windows | `--rescan yes`; si el sistema no lo permite, lo último guardado, y se informa |
+
+- **Privacidad:** se guardan solo los campos de la tabla, nunca los IE en crudo, porque pueden traer el nombre o el modelo del equipo (WPS). Los SSID y BSSID vecinos son datos de terceros: quedan en la base local y la anonimización de las exportaciones los reemplaza (§5).
+- **Sin datos de la placa:** si el equipo no tiene Wi-Fi, si la placa está apagada o si falta el permiso, el escaneo se registra como **fallido**, con el mensaje del sistema. No se guarda una lista vacía como si no hubiera redes.
+
+### 3.2 Redes propias
+
+Por cada red de la topología, el usuario marca qué **SSID** le pertenecen, por ejemplo «Oficina» y «Oficina-Invitados». Con eso el análisis distingue puntos de acceso **propios** y **vecinos**.
+
+No se intenta deducir que un BSSID pertenece a un equipo del inventario a partir de su MAC: en muchos equipos el BSSID es una MAC derivada y la relación no se puede afirmar.
+
+### 3.3 Qué se analiza (se calcula al leer, no se guarda)
+
+**Ocupación por canal y banda:**
+- **2,4 GHz:** redes por canal. Se considera **superposición** cuando los canales principales están a 1, 2 o 3 canales de distancia, porque un canal de 20 MHz ocupa unos 4 canales de 5 MHz. Dos redes en **el mismo canal** comparten el tiempo de aire, que no es lo mismo que interferir, y se informa por separado.
+  - Con el ancho conocido (40 MHz), la superposición se calcula sobre el rango real.
+  - Sin el ancho (netsh), se asume 20 MHz y se dice.
+- **5 GHz:** redes por canal principal. Con el ancho conocido se calcula qué canales cubre cada red. Los canales **DFS** (52 a 144) se marcan como informativos: el punto de acceso puede tener que dejarlos por un radar.
+- **6 GHz:** se listan las redes, sin análisis de superposición, porque hay muchos canales libres y los datos son pocos.
+
+**Cobertura por punto:** para cada SSID propio, la mejor señal en cada punto de medición.
+- Con dBm se clasifica según la referencia habitual de diseño, que **no** es una norma: ≥ −67 dBm buena para voz y video; −67 a −70 aceptable para datos; −70 a −80 débil; < −80 muy débil.
+- Con solo % no se clasifica, porque la relación entre % y dBm de cada sistema no está documentada. Se muestra el valor tal cual.
+
+**Sugerencia de canal (solo sugerencia, nunca se aplica):**
+- **En 2,4 GHz:** el canal entre 1, 6 y 11 con menor ocupación ponderada por la señal de las redes vecinas en todos los puntos medidos.
+- **En 5 GHz:** el canal no DFS con menos redes.
+
+Junto a la sugerencia se muestra el cálculo y su límite: refleja lo que vio **este equipo en estos puntos y en ese momento**, no lo que ven los clientes ni el punto de acceso, y no mide interferencias que no son Wi-Fi.
+
+**Puntos de acceso propios en el mismo canal:** dos BSSID propios en el mismo canal y con buena señal en el mismo punto se informan como *probable* competencia por el canal.
+
+### 3.4 Hallazgos de Seguridad
+
+Se integran al motor de reglas existente, sobre los SSID **propios** de la red y su último escaneo. Las redes vecinas solo se informan; no generan hallazgos.
+
+| Regla | Severidad | Certeza |
+| --- | --- | --- |
+| `wifi-open`: SSID propio sin cifrado | Alta (Media si el usuario lo marcó como de invitados y el segmento tiene aislamiento) | Confirmado |
+| `wifi-wep`: WEP | Crítica | Confirmado |
+| `wifi-legacy-wpa`: solo WPA o TKIP | Alta | Confirmado |
+| `wifi-no-wpa3`: WPA2-Personal sin WPA3 | Baja (informativa) | Confirmado |
+| `wifi-unknown-bssid-own-ssid`: un BSSID con un SSID propio que no estaba en escaneos anteriores | Media | Posible: puede ser un punto de acceso nuevo legítimo o uno falso. El usuario lo puede aprobar, como la línea base de la fase 13. |
+
+### 3.5 Interfaz
+
+- Nueva vista **Wi-Fi** en el menú lateral:
+  - botón **Escanear**, con selector de red y de punto de medición;
+  - tabla de redes vistas, con filtros por banda y entre propias y vecinas;
+  - gráfico de ocupación por canal, con `chart.js`, que ya es dependencia;
+  - tabla de cobertura por punto;
+  - sugerencia de canal con su fundamento;
+  - historial de escaneos.
+- La vista **Adaptadores** muestra además el canal de la conexión actual cuando el sistema lo informa.
+- Exportación de un escaneo y de la cobertura: CSV, CSV en español, JSON, PDF y Markdown, con anonimización (§5).
+
+## 4. Informe para el cliente
+
+### 4.1 Contenido
+
+Un documento **por red de la topología**. El usuario elige las secciones, todas marcadas por defecto si tienen datos. Una sección sin datos no se incluye vacía: se omite, y el índice lo dice.
+
+1. **Portada:** red, cliente y ubicación (los datos de la red), fecha y «Elaborado por», un texto opcional que se guarda en Configuración.
+2. **Resumen:** frases **calculadas a partir de los datos**, sin texto generado ni valoraciones. Por ejemplo: «Se relevaron 42 equipos en 3 segmentos», «7 hallazgos activos: 1 alto, 4 medios, 2 bajos», «Señal propia buena en 3 de 4 puntos medidos».
+3. **Inventario:** el último relevamiento completo, con equipos por tipo y por segmento, infraestructura y lo leído por SNMP. Reutiliza `documentBlocks`.
+4. **Seguridad:** hallazgos activos ordenados por severidad, con impacto, recomendación, certeza y limitaciones (todos esos campos ya existen en `findings`). Los aceptados y los falsos positivos se resumen aparte.
+5. **Cambios:** eventos de monitoreo del período elegido y su estado (fase 13).
+6. **Wi-Fi:** el último escaneo de cada punto de medición de la red, la cobertura, la ocupación de canales, la sugerencia y los hallazgos.
+7. **Rendimiento:** pruebas de Internet, LAN y diagnósticos del período, con su resumen estadístico (mediana, mínimo y máximo de lo medido).
+   - Como esas pruebas no están asociadas a una red (§2), el usuario las elige: primero un rango de fechas y después una lista con casillas.
+   - El informe aclara que las eligió el técnico.
+8. **Propuesta:** si hay una propuesta aceptada, un resumen (segmentos, VLAN, cantidad de pasos y equipos afectados) y la indicación de que el plan completo es un documento aparte. El plan no se copia entero.
+9. **Conclusiones y recomendaciones del técnico:** texto libre escrito por el usuario. Es la **única** parte con texto que no sale de los datos, y se rotula como tal.
+10. **Metodología y limitaciones:** cómo se midió cada sección y las limitaciones de cada herramienta. Ya existen en `definitions.js`, en los documentos de topología y en §3.
+
+### 4.2 Formatos y guardado
+
+- **PDF**, el entregable principal: tamaño A4 vertical, índice, encabezado con el nombre de la red, pie con la página y logo de V-RAPTOR (decisión R-D2).
+- **Markdown y JSON**, el segundo con los mismos datos estructurados.
+- **Anonimización:** la misma de las exportaciones de topología y de la fase 13, ampliada a los SSID y BSSID (§5).
+- **Borrador por red:** se guardan las conclusiones, las secciones elegidas, el período y las pruebas marcadas, para que generar el informe otra vez dé el mismo resultado.
+- **Registro de informes generados:** fecha, secciones, período y huella SHA-256 del PDF. No se guarda una copia del archivo.
+
+### 4.3 Interfaz
+
+En **Topología**, pestaña **Informe** de cada red: el formulario de secciones, el período, las pruebas, las conclusiones y la anonimización, una **vista previa** en HTML dentro de la app y el botón **Generar**.
+
+## 5. Anonimización
+
+A lo que ya se anonimiza (IP, MAC, nombres y notas) se suman:
+- los **SSID**, propios y vecinos, que pasan a «Red propia 1» y «Red vecina 3»;
+- los **BSSID**, con la misma regla de MAC.
+
+Se anonimizan además los datos de portada (cliente, ubicación, «Elaborado por») y los **puntos de medición**, que pasan a «Punto 1».
+
+## 6. Base de datos (migración v7)
+
+| Tabla | Contenido |
+| --- | --- |
+| `wifi_scans` | Un registro por escaneo con estos datos: `network_id` (opcional, `ON DELETE SET NULL`), punto de medición, interfaz, fuente (`wlanapi`, `netsh` o `nmcli`), escaneo nuevo o guardado, estado, mensaje, inicio y fin. |
+| `wifi_bss` | Un registro por BSSID visto en un escaneo, `ON DELETE CASCADE`, con los campos de §3.1. **Inmutable**, con el disparador de `observations`. |
+| `network_ssids` | SSID propios de cada red: nombre, nota de invitados y fecha. |
+| `wifi_bssid_approvals` | BSSID aprobados para la regla `wifi-unknown-bssid-own-ssid`. |
+| `client_reports` | Por red: borrador (conclusiones, secciones, período, pruebas) e historial de informes generados (fecha, opciones, SHA-256). |
+
+- Sin retención automática, igual que la decisión M-D7.
+- El usuario puede borrar escaneos.
+
+## 7. Seguridad de Electron y procesos
+
+- **Windows:**
+  - un script de PowerShell aparte, `wifi-scan.ps1`, que se pasa codificado como hoy;
+  - debe entrar en el límite de `safe-exec.js` (`MAX_ARG_LENGTH` de 16 384 caracteres);
+  - si no entra, se sube el límite dentro de `MAX_COMMAND_LINE`, y el cambio se documenta en `docs/auditoria-seguridad.md`;
+  - `Add-Type` compila el código P/Invoke con el compilador de .NET Framework que trae Windows, como un proceso hijo de PowerShell. Es el mismo caso que `netsh`, que hoy ya se lanza desde el script.
+- **Linux:** `nmcli`, que ya está en la lista permitida. Ninguna herramienta nueva (`iw` necesita privilegios de administrador para escanear).
+- Ninguna dependencia nueva, ningún canal IPC sin validar sus argumentos y ningún cambio en el sandbox, el aislamiento ni los fuses.
+
+## 8. Decisiones para aprobar
+
+| Id | Decisión | Recomendación |
+| --- | --- | --- |
+| **W-D1** | Cómo escanear en Windows | **API nativa** (`WlanScan` y `WlanGetNetworkBssList` desde PowerShell con `Add-Type`). Escanea en el momento, da dBm y ancho de canal y no depende del idioma. Si `Add-Type` falla (por ejemplo, una política bloquea el compilador), el escaneo cae a `netsh` y se informa como parcial: sin dBm, sin ancho y con los resultados guardados por Windows. La otra opción es usar solo `netsh`: es más simple, pero con las limitaciones de §2.1 y sin clasificación de cobertura. |
+| **W-D2** | Clasificación de la señal | Solo con dBm, con los umbrales de §3.3 rotulados como referencia de diseño. Con % no se clasifica. |
+| **W-D3** | Redes vecinas en las exportaciones | Se incluyen y la anonimización las reemplaza. |
+| **W-D4** | Escaneo programado | Fuera de esta fase. |
+| **R-D1** | Pruebas en el informe | Rango de fechas y casillas, aclarado en el informe (§4.1, punto 7). |
+| **R-D2** | Logo del informe | El de V-RAPTOR. Un logo propio, elegido como archivo, queda para más adelante. |
+| **R-D3** | Texto del técnico | Una sola sección libre (conclusiones y recomendaciones). El resto sale de los datos. |
+
+## 9. Bloques
+
+Cada bloque se valida y se autoriza su commit antes de seguir.
+
+| Bloque | Contenido |
+| --- | --- |
+| **14.1** | **Hecho.** Captura: `wifi-scan.ps1` y su intérprete, lectura de los IE (canal, ancho, seguridad, estándar, carga del BSS) y `nmcli` con todas las redes. Pruebas unitarias con salidas **reales** capturadas en este equipo y, para Linux, en Ubuntu 24.04. Si no se pueden capturar, quedan pendientes y se dice. Resultado: escaneo real verificado en Windows 11 26H2 (14 BSSID en 2,4 y 5 GHz con la API; `netsh` mostraba 1), en unos 7 s; respaldo con `netsh` verificado simulando la falla de `Add-Type`. En modo de lenguaje restringido de PowerShell no corre ningún script de V-RAPTOR (`New-Object` falla), tampoco este. **Pendiente:** salida real de `nmcli` en Ubuntu 24.04; hoy se prueba con una muestra sintética rotulada. |
+| **14.2** | Migración v7, persistencia, servicio de escaneo (con `jobs`, cancelable) y canales IPC. Pruebas de integración. |
+| **14.3** | Análisis derivado: ocupación, superposición, cobertura por punto, sugerencia de canal y reglas de Seguridad Wi-Fi. Pruebas unitarias. |
+| **14.4** | Vista Wi-Fi, SSID propios en la red, canal en Adaptadores y exportaciones del escaneo. Autoverificación. |
+| **14.5** | Informe para el cliente: modelo del informe (función pura), bloques, PDF, Markdown y JSON, borrador e historial, pestaña Informe con vista previa y anonimización. Pruebas unitarias, de integración y autoverificación. |
+| **14.6** | Validación final (`npm test`, `test:package`, `test:installer`), documentación (manual, limitaciones, privacidad, arquitectura, base de datos, auditoría de seguridad, CHANGELOG) y versión 1.5.0. |
+
+## 10. Aceptación en la red del usuario
+
+1. Escanear en al menos 3 puntos de su red y confirmar canales y bandas contra la configuración de su punto de acceso, que se consulta a mano sin modificarla.
+2. Confirmar que el ancho de canal y la seguridad informados coinciden con esa configuración.
+3. Generar el informe de su red con todas las secciones y revisarlo impreso o en pantalla: datos correctos, nada inventado y anonimización completa en la versión anonimizada.
+4. Linux: escaneo con `nmcli` en Ubuntu 24.04.
+
+## 11. Fuera de alcance
+
+- Cambiar la configuración de puntos de acceso o routers.
+- Mapas de calor sobre un plano.
+- Escaneo programado.
+- Análisis de espectro (interferencias que no son Wi-Fi).
+- Captura de tráfico o modo monitor.
+- Logo propio en el informe.
+- Envío del informe por correo.

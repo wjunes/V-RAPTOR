@@ -1,0 +1,22 @@
+ 
+Nombre de interfaz : Wi-Fi 
+Actualmente hay 1 redes visibles. 
+
+SSID 1 : RedEjemplo-5G
+    Tipo de red             : Infraestructura
+    Autenticación           : WPA2-Personal
+    Cifrado                 : CCMP 
+    BSSID 1                 : 02:00:00:00:00:01
+         Señal             : 100%  
+         Tipo de radio         : 802.11ac
+         Banda               : 5 GHz
+         Canal            : 153 
+         Carga Bss:
+             Estaciones conectadas:          1
+             Uso del canal:          7 (2 %)
+             Capacidad disponible media: 0 (0 us/s)
+mscs QoS          admitidos: 0
+         Asignación de QoS admitida: 0
+  Velocidades básicas (Mbps): 6 12 24
+    Otras velocidades (Mbps): 9 18 36 48 54
+
