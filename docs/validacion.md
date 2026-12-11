@@ -97,3 +97,16 @@ Estado al 2026-11-27, en el equipo de trabajo: Ubuntu 24.04.5 LTS x64, Wi-Fi 5 G
 | L5. Accesibilidad | 2026-11-27 | **Aprobada por el usuario:** teclado y temas claro y oscuro. |
 
 **Sin probar:** Ubuntu 22.04 y Debian 12, que la especificación incluye como objetivo (L-D1).
+
+## 7. Topología y segmentación (Fase 12)
+
+Versión 1.2.0, Windows 11 (equipo de desarrollo), 2026-12-10.
+
+| Verificación | Resultado |
+| --- | --- |
+| `npm test` (unitarias, integración y autoverificación de Electron) | 339 pruebas: 336 pasan, 0 fallan, 3 omitidas (exclusivas de Linux); autoverificación de Electron en verde (115 verificaciones) |
+| Aceptación en la red propia del usuario (bloque 10) | Aprobada, con tres errores encontrados y corregidos: detalle en [fase-12-topologia-especificacion.md](fase-12-topologia-especificacion.md#98-bloque-10-validación-final-y-aceptación) |
+| Tiempo de relevamiento de una /24 (ping, TCP y DNS) | 22,6, 23,7 y 24,1 s en tres corridas (Wi-Fi, 8 equipos) |
+| Instalador de Windows 1.2.0 | `npm run test:package` (7 pasan, 1 omitida) y `npm run test:installer` aprobadas. `out/V-RAPTOR-Setup-1.2.0.exe`, SHA-256 `27c340270d34c498134f3424bb8f6e241e3d470fc15146964b8dc2eaa2fe5bb7`. Las pruebas manuales A1 a A5 no se repitieron con 1.2.0 |
+
+**Sin probar:** el relevamiento en un Linux real (§11 de la especificación) y una red con VLAN o con más de una subred.

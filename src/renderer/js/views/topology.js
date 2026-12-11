@@ -17,7 +17,7 @@ import { el } from '../dom.js';
 import { errorState, infoAlert } from '../components/states.js';
 import { metricCard, toneBadge } from '../components/metric-card.js';
 import { formatDateTime, formatMs } from '../lib/format.js';
-import { CERTAINTY, CRITICALITY, DEVICE_TYPE, DISCOVERY_STAGE, TEST_STATUS, labelOf, toneOf } from '../lib/labels.js';
+import { CERTAINTY, CRITICALITY, DEVICE_TYPE, DISCOVERY_STAGE, TEST_STATUS, labelOf, toneOf, portsText } from '../lib/labels.js';
 import { createMapPanel } from './topology-map.js';
 import { createSegmentsPanel } from './topology-segments.js';
 import { createPlannerPanel } from './topology-planner.js';
@@ -129,7 +129,7 @@ function inventoryTable(devices, ports, onEdit) {
             ),
             el('td', {}, d.inferredOs ? [d.inferredOs, ' ', certaintyBadge(d.inferredOsCertainty)] : '—'),
             el('td', { class: 'wrap', text: d.segmentLabel ?? '—' }),
-            el('td', { class: 'wrap', text: d.openPorts.length ? d.openPorts.map((p) => `${p} ${service.get(p) ?? ''}`.trim()).join(', ') : '—' }),
+            el('td', { class: 'wrap', text: portsText(d.openPorts.map((p) => `${p} ${service.get(p) ?? ''}`.trim()), d.tcpProbed) ?? '—' }),
             el('td', { text: responseText(d) }),
             el('td', { class: 'wrap' }, evidenceDetails(d)),
             el('td', { text: formatDateTime(d.lastSeenAt) }),

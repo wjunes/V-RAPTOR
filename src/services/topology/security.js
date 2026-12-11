@@ -17,6 +17,7 @@ import { parseIp, specialRangesOf, parseCidr, isPrivateScope } from '../../core/
 import { criticalityOf, deviceLabel, effectiveType, isSelfDevice } from './segmentation.js';
 import { SERVICES } from './planner.js';
 import { mapLimit } from './discovery.js';
+import { localDay } from '../../core/dates.js';
 
 /** Reglas de hallazgos, con su nombre para la interfaz. */
 export const SECURITY_RULES = Object.freeze({
@@ -44,7 +45,7 @@ export function sortFindings(list) {
 }
 
 const finding = (o) => ({ evidence: [], refs: {}, ...o });
-const dateOf = (iso) => (iso ? iso.slice(0, 10) : '¿?');
+const dateOf = (iso) => (iso ? localDay(iso) ?? '¿?' : '¿?');
 
 /* ---------- Red actual ---------- */
 

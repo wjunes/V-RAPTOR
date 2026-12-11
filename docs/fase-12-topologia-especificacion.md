@@ -1,6 +1,6 @@
 # Fase 12: Topología y segmentación (especificación)
 
-> Estado: **APROBADO** (2026-12-10) con las decisiones de la §8 · Versiones objetivo: **1.2.0** (sin SNMP) y **1.3.0** (SNMP) · Base: 1.1.0 (`973d023`)
+> Estado: **APROBADO** (2026-12-10) con las decisiones de la §8 · Versiones objetivo: **1.2.0** (sin SNMP) y **1.3.0** (SNMP) · Base: 1.1.0 (`973d023`) · **1.2.0 cerrada en Windows** (2026-12-10, bloque 10); Linux pendiente (§11)
 
 ## 1. Objetivo
 
@@ -294,7 +294,7 @@ No se avanza al bloque siguiente sin validar el anterior.
 | 7 | Análisis de seguridad y verificación de aislamiento. **Hecho** (2026-12-10): ver §9.5 | 1.2.0 |
 | 8 | Simulación. **Hecho** (2026-12-10): ver §9.6 | 1.2.0 |
 | 9 | Plan de implementación y exportación. **Hecho** (2026-12-10): ver §9.7 | 1.2.0 |
-| 10 | Validación final y aceptación en una red propia | 1.2.0 |
+| 10 | Validación final y aceptación en una red propia. **Hecho en Windows** (2026-12-10): ver §9.8 | 1.2.0 |
 | 11 | SNMP | 1.3.0 |
 
 ### 9.1 Bloque 3: lo implementado
@@ -516,6 +516,38 @@ Decisiones tomadas al implementarlo, dentro de §3.8 y §5:
 
 Validación en Windows 11 (2026-12-10): `npm test` (335 pruebas, 3 saltadas por ser de Linux; 9 nuevas del plan y las exportaciones) y autoverificación de Electron (115 verificaciones). Las verificaciones nuevas generan un plan desde la pestaña, lo muestran, lo exportan a Markdown anonimizado desde la interfaz y a PDF, exportan el inventario a CSV para Excel desde la interfaz y la tabla de VLAN a JSON, y verifican que IPC rechace formatos desconocidos, la matriz sin propuesta y argumentos fuera de esquema (como una ruta). Las pantallas se revisaron con un perfil temporal sembrado. **No se usó ninguna red real.**
 
+### 9.8 Bloque 10: validación final y aceptación
+
+**Aceptación en la red propia del usuario** (2026-12-10, autorizada por él): Windows 11, Wi-Fi, 192.168.0.0/24. Se usaron los servicios reales de la app (los del proceso principal: `safe-exec`, tabla de vecinos, ping del sistema, conexión TCP, DNS e información de red) desde un script, con una base de datos aparte; el perfil del usuario no se tocó. Resultados de la última corrida, con las correcciones de abajo:
+
+| Verificación | Resultado |
+| --- | --- |
+| Alcance sugerido | 192.168.0.0/24 (Wi-Fi), 254 direcciones; los adaptadores virtuales de Hyper-V y WSL aparecen marcados como virtuales y demasiado grandes (/20) |
+| Relevamiento completo (ping, TCP a 12 puertos, DNS inverso) | Completo en 22,6, 23,7 y 24,1 s (tres corridas con la duración registrada); 253 direcciones sondeadas, 8 equipos, 10 puertos abiertos |
+| Gateway y este equipo | 192.168.0.1: router *confirmado* (gateway de la tabla de rutas); 192.168.0.10: Windows *confirmado* (informado por el sistema) |
+| Frente a `ARP.EXE` | Todas las IP de `ARP.EXE` están en el inventario, con la misma MAC. Los equipos que el inventario tiene de más respondieron al ping y ya no estaban en `ARP.EXE` al leerlo al final (las entradas vencen) |
+| Clasificación | Dos cámaras IP (puerto 554, RTSP) y el gateway; el resto, *no verificable* (sin puertos que indiquen el tipo) |
+| Segmentación | Un segmento observado, 192.168.0.0/24 con su gateway; sin detecciones |
+| Seguridad | 6 hallazgos de servicios expuestos (SMB y SSH en un equipo, HTTP y RTSP en las cámaras, HTTP en el gateway), todos con la evidencia del puerto que aceptó la conexión |
+| Verificación de aislamiento (origen «interno») | Gateway: ping y 53, 80 y 443 abiertos; otro equipo: responde al ping, los 4 puertos sin respuesta. Coincide con el relevamiento. Hallazgos: gateway alcanzable por 80 y 443 (bajo) y el otro equipo por ping (informativo) |
+| Planificador | Plantilla, direccionamiento sugerido sobre 10.20.0.0/16 y asignación sugerida (este equipo a «Usuarios»; las cámaras y los equipos de tipo desconocido, sin asignar, porque la plantilla no tiene un segmento para ellos) |
+| Simulación y aceptación | 0 errores, 2 avisos reconocidos; impacto: DHCP de un segmento nuevo, este equipo sin acceso de administración al gateway, 2 cámaras, 1 cambio de subred |
+| Plan | Generado desde la versión aceptada (12 pasos); exportado a Markdown y JSON, normal y anonimizado. Los anonimizados no contienen MAC, nombres de equipos ni el nombre de la red |
+| Cancelación | Corrida «Cancelada» a los ~10 s con lo relevado; el inventario conserva tipos y puertos (ver abajo) |
+| Registro de actividad | Autorizaciones, corridas, versiones, aceptación, plan y exportaciones |
+
+**Errores encontrados y corregidos** (los tres eran de bloques anteriores y no aparecían con las pruebas en 127.0.0.1):
+
+1. **DNS inverso desde el archivo hosts.** `resolver.reverse` (gethostbyaddr de c-ares) lee antes el archivo `hosts` local: Docker Desktop había escrito ahí `192.168.0.4 gateway.docker.internal` y ese nombre aparecía como si lo diera el DNS, también en un hallazgo. Ahora es una consulta PTR (`resolvePtr` sobre `in-addr.arpa` / `ip6.arpa`, `ptrName` en `core/cidr.js`) a los servidores DNS del sistema. Verificado: 192.168.0.4 ya no tiene nombre y 1.1.1.1 sigue dando `one.one.one.one`.
+2. **Una corrida sin TCP borraba lo observado.** El inventario muestra los datos de la última corrida en que se vio cada equipo; una corrida solo con ping, o cancelada antes de la etapa TCP, dejaba la lista de puertos vacía (como si no hubiera ninguno abierto), las cámaras volvían a «desconocido» y los hallazgos de puertos desaparecían. Ahora, si la corrida no completó la etapa TCP y los datos del equipo vienen de una que sí, solo se actualiza su presencia (visto por última vez, MAC, nombre): se conservan tipo, sistema, evidencias, puertos y ping de esa corrida. Si la IP cambió, se reemplaza todo (los puertos anteriores ya no se pueden atribuir). `listDevices` agrega `tcpProbed`; el inventario, el mapa y las exportaciones dicen «No probados» o «(prueba incompleta)» en vez de una lista vacía.
+3. **Fechas en UTC.** Las evidencias («relevamiento del …») y los nombres de los archivos exportados (también los del historial) usaban el día UTC: en Uruguay, lo hecho después de las 21:00 salía con la fecha del día siguiente. Ahora usan el día local (`core/dates.js`).
+
+Además, **adaptadores virtuales internos**: los switches virtuales de Hyper-V y WSL de este equipo aparecían como segmentos observados de la red relevada y en el origen de la verificación de aislamiento. Ahora se omiten, salvo que tengan gateway (por ejemplo, una VPN) o que el relevamiento haya salido por ellos. En la segmentación se filtra al leer, así que también vale para corridas anteriores.
+
+**Pruebas automáticas** después de las correcciones (Windows 11): ver los números en [validacion.md](validacion.md#7-topología-y-segmentación-fase-12). Pruebas nuevas: `ptrName`, `localDay`, la conservación de lo observado ante una corrida sin TCP y el filtro de adaptadores virtuales.
+
+**Pendiente:** revisar en la interfaz de la app (`npm start`) una red real relevada desde ahí, con el PDF del plan; y todo el §11 en Linux.
+
 ## 10. Riesgos
 
 1. **Tamaño:** mayor que las fases 1 a 10 juntas. Por eso el corte en dos versiones.
@@ -573,7 +605,9 @@ La autoverificación releva 127.0.0.1 desde la interfaz (sección Topología), m
    - el tiempo total para una /24 (anotarlo en `docs/validacion.md`);
    - en la pestaña Seguridad, una verificación de aislamiento hacia el gateway y otro equipo de la red, revisando que los resultados (abierto, cerrado, sin respuesta) coincidan con lo esperado;
    - en el Planificador, una propuesta desde la plantilla con direccionamiento y equipos asignados: simularla y revisar que los equipos que cambian de dirección, este equipo y las dependencias detectadas correspondan a la red.
-   - aceptar esa propuesta, generar el plan en la pestaña "Plan de implementación" y exportarlo a PDF, Markdown y JSON, con y sin anonimizar: el PDF y el Markdown deben abrirse bien, y el anonimizado no debe contener MAC ni nombres de equipos.
+   - aceptar esa propuesta, generar el plan en la pestaña "Plan de implementación" y exportarlo a PDF, Markdown y JSON, con y sin anonimizar: el PDF y el Markdown deben abrirse bien, y el anonimizado no debe contener MAC ni nombres de equipos;
+   - después, un relevamiento solo con ping (o cancelado antes de la etapa TCP): el inventario debe conservar los tipos y los puertos del relevamiento completo (§9.8);
+   - que los nombres por DNS inverso salgan del DNS y no de `/etc/hosts` (agregar una línea de prueba en `/etc/hosts` para una IP de la red y comprobar que no aparece), y que las interfaces virtuales (Docker, `virbr0`) no aparezcan como segmentos.
 
 **5. Diferencias esperables con Windows**, a confirmar:
 

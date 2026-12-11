@@ -4,7 +4,7 @@ Aplicación de escritorio para **medir y diagnosticar redes e Internet** en Wind
 
 Linux se agrega en la versión 1.1.0 (fase 11): verificado en Ubuntu 24.04; Ubuntu 22.04 y Debian 12 son objetivo pero todavía no se probaron.
 
-**Versión 1.1.0** (Linux). En Windows, la versión validada es 1.0.0; el instalador 1.1.0 se publicará cuando pase las pruebas en Windows. Ver el [registro de cambios](CHANGELOG.md).
+**Versión 1.2.0** (Windows): agrega **Topología y segmentación**. En Linux, la versión validada es 1.1.0; la topología en Linux falta probarla en un equipo real. Ver el [registro de cambios](CHANGELOG.md).
 
 ## Qué hace
 
@@ -16,6 +16,7 @@ Linux se agrega en la versión 1.1.0 (fase 11): verificado en Ubuntu 24.04; Ubun
 | **Diagnóstico** | Diagnóstico guiado, ping, traceroute, DNS, conexión TCP y HTTP(S) |
 | **Adaptadores** | Información completa de los adaptadores de red según el sistema |
 | **Historial** | Filtros, comparación, eliminación y exportación a CSV, JSON y PDF |
+| **Topología** | Relevamiento de redes autorizadas, mapa, segmentación, hallazgos de seguridad y verificación de aislamiento, planificador de segmentación con simulación, y plan de implementación neutral respecto del fabricante. No modifica ningún equipo de la red |
 
 Cada dato indica su origen: lo que **informa el sistema** (Windows o Linux), lo que **mide V-RAPTOR** y lo que **declara el usuario**. La velocidad de enlace, la contratada y la medida nunca se mezclan.
 
@@ -45,6 +46,7 @@ Detalles, instalación desatendida y ubicación de los datos en [docs/instalacio
 - [Validación y criterios de aceptación](docs/validacion.md)
 - [Especificación original (Fase 1)](docs/fase-1-especificacion.md)
 - [Adaptación a Linux (Fase 11)](docs/fase-11-linux-especificacion.md)
+- [Topología y segmentación (Fase 12)](docs/fase-12-topologia-especificacion.md)
 
 ### Desarrollo
 

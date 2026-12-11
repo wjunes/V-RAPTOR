@@ -1,6 +1,6 @@
 # Arquitectura implementada
 
-> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 10 (2026-11-26) · versión 1.0.0 (2026-11-27) · versión 1.1.0 (2026-11-27), fase 11 (Linux): ver [Linux (Fase 11)](#linux-fase-11).
+> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 10 (2026-11-26) · versión 1.0.0 (2026-11-27) · versión 1.1.0 (2026-11-27), fase 11 (Linux): ver [Linux (Fase 11)](#linux-fase-11) · versión 1.2.0 (2026-12-10), fase 12: ver [Topología y segmentación](#topología-y-segmentación-fase-12).
 > La metodología de cada dato está en [metodologia-medicion.md](metodologia-medicion.md).
 
 ## Runtime verificado
@@ -164,11 +164,12 @@ Renderer ──internet:start──▶ Main (internet-test.js)
 - **Logo:** `src/img/V-RAPTOR.png` se muestra en la barra lateral y en "Acerca de". El protocolo `app://` monta `src/img` en `/img/` con las mismas protecciones contra path traversal; el archivo no se duplica dentro del renderer.
 - **Ícono:** `src/icons/V-RAPTOR.ico` (256×256) es el ícono de la ventana y de la barra de tareas. El ícono del ejecutable y del instalador se configura en el empaquetado (Fase 10).
 
-## Topología y segmentación (Fase 12, en curso)
+## Topología y segmentación (Fase 12)
 
 Especificación y plan por bloques: [fase-12-topologia-especificacion.md](fase-12-topologia-especificacion.md). Implementado hasta el bloque 8 (relevamiento, mapa, segmentación, planificador, seguridad y simulación):
 
-- `core/cidr.js`: cálculo de direcciones IPv4 e IPv6 con `BigInt`, todo puro. Incluye bloques CIDR (prefijo o máscara), rangos y su cobertura mínima en CIDR, relaciones (contener, solapar), hosts asignables (/31 y /127 incluidos), validación de gateway, rangos especiales (RFC 6890) y la condición de alcance privado del relevamiento.
+- `core/cidr.js`: cálculo de direcciones IPv4 e IPv6 con `BigInt`, todo puro. Incluye bloques CIDR (prefijo o máscara), rangos y su cobertura mínima en CIDR, relaciones (contener, solapar), hosts asignables (/31 y /127 incluidos), validación de gateway, rangos especiales (RFC 6890), la condición de alcance privado del relevamiento y el nombre de la consulta PTR (`ptrName`, para el DNS inverso, que consulta solo al DNS y no al archivo `hosts`).
+- `core/dates.js`: el día local (`AAAA-MM-DD`) para las evidencias y los nombres de archivo; `toISOString()` daría el día UTC.
 - `core/topology-model.js`: valores permitidos del modelo (tipos de equipo, certeza, orígenes, métodos, severidades…) y límites de alcance. Coinciden con los `CHECK` de la migración v4.
 - Migración v4: ver [base-de-datos.md](base-de-datos.md#topología-y-segmentación-v4-fase-12).
 - `services/topology/`: el relevamiento, sin Electron ni base de datos (todo lo externo llega inyectado, para probarlo con dobles):

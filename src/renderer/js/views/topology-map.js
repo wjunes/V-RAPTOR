@@ -13,7 +13,7 @@ import { el } from '../dom.js';
 import { errorState, infoAlert } from '../components/states.js';
 import { toneBadge } from '../components/metric-card.js';
 import { formatDateTime } from '../lib/format.js';
-import { CERTAINTY, DEVICE_TYPE, LINK_KIND, labelOf, toneOf } from '../lib/labels.js';
+import { CERTAINTY, DEVICE_TYPE, LINK_KIND, labelOf, toneOf, portsText } from '../lib/labels.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -208,7 +208,7 @@ export function createMapPanel({ signal }) {
           row('Nombre', n.name),
           row('Tipo', typeText(n)),
           row('Sistema', n.os ? [n.os, ' ', toneBadge(labelOf(CERTAINTY, n.osCertainty), toneOf(CERTAINTY, n.osCertainty))] : null),
-          row('Servicios abiertos', n.openPorts.length ? n.openPorts.join(', ') : null),
+          row('Servicios abiertos', portsText(n.openPorts, n.tcpProbed)),
           row('Rol', n.isSelf ? 'Este equipo' : n.kind === 'gateway' ? 'Gateway predeterminado' : null),
           row('Visto por última vez', n.lastSeenAt ? formatDateTime(n.lastSeenAt) : 'No está en el inventario (solo en la tabla de rutas)'),
         ),

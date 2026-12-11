@@ -118,6 +118,11 @@ function uniqueViolation(err) {
   return /UNIQUE constraint failed/i.test(err?.message ?? '');
 }
 
+/** Si una corrida completó la etapa TCP (todas las direcciones presentes probadas en los 12 puertos). */
+function tcpCompleted(details) {
+  return Array.isArray(details?.stagesDone) && details.stagesDone.includes('tcp');
+}
+
 export function createTopologyRepository(db, { now = () => new Date() } = {}) {
   const ts = () => now().toISOString();
   const tx = (fn) => {
@@ -264,16 +269,32 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
            WHERE id = ?`,
         );
         const insEv = db.prepare('INSERT INTO device_evidence (device_id, run_id, kind, detail, supports, certainty) VALUES (?, ?, ?, ?, ?, ?)');
+        // Una corrida que no completó la etapa TCP (sin TCP o cancelada antes de terminarla) no sabe
+        // qué puertos tiene cada equipo: si los datos actuales del equipo vienen de una corrida que sí
+        // la completó, solo se actualiza su presencia y se conservan tipo, sistema, evidencias y puertos.
+        const presence = db.prepare('UPDATE devices SET identity = ?, mac = ?, mac_random = ?, hostname = COALESCE(?, hostname), last_seen_at = ?, updated_at = ? WHERE id = ?');
+        const tcpDone = tcpCompleted(run.details);
+        const runDetails = db.prepare('SELECT details_json FROM discovery_runs WHERE id = ?');
+        const sourceHasTcp = (id) => {
+          const row = id ? runDetails.get(id) : null;
+          return row ? tcpCompleted(JSON.parse(row.details_json)) : false;
+        };
 
         let created = 0;
         let updated = 0;
+        let kept = 0;
         for (const d of devices) {
           const identity = d.mac ? `mac:${d.mac}` : `ip:${d.ip}`;
           let existing = byIdentity.get(run.networkId, identity);
           if (!existing && d.mac) existing = byIdentity.get(run.networkId, `ip:${d.ip}`);
           const at = run.startedAt;
           let deviceId;
-          if (existing) {
+          if (existing && !tcpDone && existing.ip === d.ip && sourceHasTcp(existing.last_run_id)) {
+            presence.run(identity, d.mac, d.macRandom ? 1 : 0, d.hostname, at, ts(), existing.id);
+            deviceId = existing.id;
+            updated++;
+            kept++;
+          } else if (existing) {
             updDev.run(identity, d.ip, d.mac, d.macRandom ? 1 : 0, d.hostname, at, runId, d.type, d.typeCertainty, d.os, d.osCertainty, ts(), existing.id);
             deviceId = existing.id;
             updated++;
@@ -284,8 +305,8 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
           for (const e of d.evidence ?? []) insEv.run(deviceId, runId, e.kind, e.detail, e.supports, e.certainty);
         }
 
-        logActivity('run-finished', run.networkId, { runId, kind: run.kind ?? 'discovery', status: run.status, devices: devices.length, created, updated });
-        return { runId, created, updated };
+        logActivity('run-finished', run.networkId, { runId, kind: run.kind ?? 'discovery', status: run.status, devices: devices.length, created, updated, kept });
+        return { runId, created, updated, kept };
       });
     },
 
@@ -304,7 +325,15 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
       const evidence = db.prepare('SELECT kind, detail, supports, certainty FROM device_evidence WHERE device_id = ? AND run_id = ? ORDER BY id');
       const ports = db.prepare(`SELECT data_json FROM observations WHERE run_id = ? AND ip = ? AND method = 'tcp'`);
       const icmp = db.prepare(`SELECT data_json FROM observations WHERE run_id = ? AND ip = ? AND method = 'icmp'`);
+      const runDetails = db.prepare('SELECT details_json FROM discovery_runs WHERE id = ?');
+      const tcpByRun = new Map();
+      const tcpOf = (id) => {
+        if (!tcpByRun.has(id)) tcpByRun.set(id, tcpCompleted(JSON.parse(runDetails.get(id)?.details_json ?? '{}')));
+        return tcpByRun.get(id);
+      };
       for (const d of devices) {
+        // Si la corrida de origen no completó la etapa TCP, una lista vacía no significa "sin puertos abiertos".
+        d.tcpProbed = d.lastRunId ? tcpOf(d.lastRunId) : false;
         d.evidence = d.lastRunId ? evidence.all(d.id, d.lastRunId).map((r) => ({ ...r })) : [];
         const tcp = d.lastRunId ? ports.all(d.lastRunId, d.ip).map((r) => JSON.parse(r.data_json)) : [];
         d.openPorts = tcp.filter((t) => t.state === 'open').map((t) => t.port).sort((a, b) => a - b);

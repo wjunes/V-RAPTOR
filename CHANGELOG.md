@@ -4,10 +4,14 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+## [1.2.0] - 2026-12-10
+
+Para Windows. En Linux, el relevamiento de topología todavía no se validó en un equipo real: ver la §11 de [la especificación de la fase 12](docs/fase-12-topologia-especificacion.md#11-pendientes-en-linux).
+
 ### Agregado
 
 - **Desarrollado por:** logo del autor en la barra superior y en "Acerca de".
-- **Topología y segmentación** (fase 12, en curso):
+- **Topología y segmentación** (fase 12, sin SNMP):
   - Modelo de datos (migración v4 de la base) y cálculo de direcciones IPv4/IPv6.
   - Sección **Topología** con el relevamiento de redes autorizadas: redes registradas, alcance validado (solo redes privadas, máximo 1024 direcciones), autorización registrada, etapas pasiva (tabla de vecinos), ping, conexión TCP a 12 puertos y DNS inverso, con límites de concurrencia y ritmo, y cancelación. Inventario con tipo y sistema estimados, cada uno con su certeza y sus evidencias. Validado en Windows; en Linux, pendiente.
   - Pestaña **Topología**: mapa lógico (Internet, gateways, subredes y equipos) donde cada conexión indica su tipo y su fundamento. Zoom, desplazamiento, selección con panel de propiedades, búsqueda, filtros (tipo, subred y VLAN), vista de tabla equivalente y exportación a SVG y PNG.
@@ -21,6 +25,11 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ### Corregido
 
+- Topología, encontrado en la aceptación en una red real:
+  - Los nombres por DNS inverso podían salir del archivo `hosts` local (por ejemplo, los que escribe Docker Desktop) en vez del DNS. Ahora es una consulta PTR a los servidores DNS del sistema.
+  - Un relevamiento sin la etapa TCP completa (solo ping, o cancelado) dejaba los equipos sin puertos y con el tipo sin evidencias, y los hallazgos de puertos desaparecían. Ahora conserva lo observado por el último relevamiento con TCP completo e indica «No probados» cuando nunca se probaron.
+  - Los adaptadores virtuales internos del equipo (Hyper-V, WSL, Docker) aparecían como segmentos de la red y en el origen de la verificación de aislamiento.
+- Fechas de las evidencias y de los nombres de los archivos exportados (también los del historial): se usaba el día UTC, y lo hecho de noche salía con la fecha del día siguiente. Ahora, el día local.
 - PDF grandes: un informe de más de 1,5 MB aproximadamente (por ejemplo, el historial con muchos registros) fallaba con `ERR_INVALID_URL` por el límite de las URL `data:`. Ahora el documento se carga desde un archivo temporal que se borra al terminar.
 
 - Exportación del mapa a PNG: en Windows 11 con aceleración por GPU, la captura fallaba con `UnknownVizError`. Ahora se espera el primer cuadro antes de capturar.

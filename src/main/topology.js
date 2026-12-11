@@ -16,6 +16,7 @@ import dns from 'node:dns';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { ErrorCode, VRaptorError, serializeError } from '../core/errors.js';
+import { ptrName } from '../core/cidr.js';
 import { tcpProbe as defaultTcpProbe } from '../services/connectivity.js';
 import * as winPing from '../services/diagnostics/ping.js';
 import * as linuxPing from '../services/diagnostics/ping-linux.js';
@@ -30,9 +31,12 @@ import { simulateProposal } from '../services/topology/simulation.js';
 import { ANONYMOUS_NETWORK, anonymize, buildArchitecture, buildPlan, proposalTables } from '../services/topology/plan.js';
 import { blocksToHtml, blocksToMarkdown, documentBlocks, exportTable, topologyFileName } from '../reports/topology.js';
 import { BUILTIN_PROFILES, ENDPOINTS, PROFILE_DEFAULTS, SERVICES, TRUST_LEVELS, PROPOSAL_DOCUMENT, documentFromCurrent, emptyDocument, priorityTemplate, suggestAddressing, suggestAssignment, validateProposal } from '../services/topology/planner.js';
+import { localDay } from '../core/dates.js';
 
 const JOB_TIMEOUT_MS = 20 * 60 * 1000;
 const OS_NAME = { win32: 'Windows', linux: 'Linux' };
+
+const isVirtual = (a) => Boolean(a.virtual) || a.type === 'virtual';
 
 /** Quita los BigInt internos del análisis para enviarlo por IPC. */
 export function publicAnalysis(a) {
@@ -57,13 +61,19 @@ export function createPingOnce({ exec, platform = process.platform }) {
   };
 }
 
-/** Resolución inversa con tiempo máximo (los servidores DNS del sistema). */
+/**
+ * DNS inverso con tiempo máximo: consulta PTR a los servidores DNS del sistema. No usa `resolver.reverse`
+ * porque esa función (gethostbyaddr de c-ares) lee antes el archivo hosts local: un nombre
+ * escrito ahí por otro programa (por ejemplo, Docker Desktop) aparecería como si lo diera la red.
+ */
 export async function reverseLookup(ip, { timeoutMs }) {
+  const name = ptrName(ip);
+  if (!name) return [];
   const resolver = new dns.promises.Resolver({ timeout: timeoutMs, tries: 1 });
   let timer;
   try {
     return await Promise.race([
-      resolver.reverse(ip),
+      resolver.resolvePtr(name),
       new Promise((_, reject) => {
         timer = setTimeout(() => {
           resolver.cancel();
@@ -240,7 +250,7 @@ export function createTopologyService({
     const { network, model, layout, svg } = buildMap(networkId, filter);
     if (!chooseSavePath || !writeFile || (format === 'png' && !renderPng)) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La exportación no está disponible.', detail: 'sin dependencias de exportación' });
     const safe = network.name.replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'red';
-    const defaultName = `v-raptor-topologia-${safe}-${now().toISOString().slice(0, 10)}.${format}`;
+    const defaultName = `v-raptor-topologia-${safe}-${localDay(now())}.${format}`;
     const file = await chooseSavePath({ defaultName, format });
     if (!file) return { saved: false };
     const data = format === 'svg' ? `<?xml version="1.0" encoding="UTF-8"?>\n${svg}\n` : await renderPng(svg, { width: layout.width, height: layout.height });
@@ -253,7 +263,9 @@ export function createTopologyService({
 
   /** Subredes y gateways IPv4 de las interfaces activas de este equipo (origen de una verificación). */
   const originOf = (snapshot) => {
-    const up = (snapshot?.adapters ?? []).filter((a) => a.status === 'up' && a.ipv4.length);
+    // Sin los adaptadores virtuales internos de este equipo (Hyper-V, WSL, Docker): no son la red
+    // a la que está conectado. Un adaptador virtual con gateway (por ejemplo, una VPN) sí cuenta.
+    const up = (snapshot?.adapters ?? []).filter((a) => a.status === 'up' && a.ipv4.length && !(isVirtual(a) && !a.gateways?.ipv4?.length));
     return {
       interfaces: up.map((a) => a.name),
       subnets: up.flatMap((a) => a.ipv4.map((x) => `${x.address}/${x.prefixLength}`)),

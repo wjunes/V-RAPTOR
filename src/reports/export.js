@@ -2,6 +2,7 @@
  * Generación de informes (funciones puras): CSV, JSON y HTML para PDF.
  */
 import { COLUMNS, KIND_TITLE, LIMITATIONS, observationsOf } from './definitions.js';
+import { localDay } from '../core/dates.js';
 
 /* ---------- CSV ---------- */
 
@@ -145,6 +146,6 @@ ${
 /** Nombre de archivo sugerido: v-raptor-internet-2026-11-26.csv */
 export function suggestedFileName(kind, format, now = new Date()) {
   const ext = format === 'pdf' ? 'pdf' : format === 'json' ? 'json' : 'csv';
-  const day = now.toISOString().slice(0, 10);
+  const day = localDay(now);
   return `v-raptor-${kind}-${day}.${ext}`;
 }

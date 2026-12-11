@@ -19,6 +19,7 @@ import { parseCidr, parseIp, relation } from '../../core/cidr.js';
 import { containerLabel, criticalityOf, deviceLabel, effectiveType, inBlock, isSelfDevice } from './segmentation.js';
 import { SERVICES } from './planner.js';
 import { TYPE_LABEL } from './map.js';
+import { localDay } from '../../core/dates.js';
 
 /** Servicio de la matriz que corresponde a cada puerto del relevamiento. */
 export const PORT_SERVICE = Object.freeze({ 22: 'ssh', 53: 'dns', 80: 'http', 443: 'https', 445: 'smb', 3389: 'rdp', 631: 'printing', 9100: 'printing', 554: 'rtsp', 5060: 'sip', 8080: 'http', 8443: 'https' });
@@ -206,7 +207,7 @@ export function simulateProposal(doc, { devices = [], segmentation, profiles = [
   for (const s of doc.segments) {
     const d = s.gateway && deviceByIp.get(s.gateway);
     if (!d || currentGateways.has(s.gateway) || INFRA.has(effectiveType(d))) continue;
-    push(checks, { id: `gateway-in-use:${s.key}`, code: 'gateway-in-use', level: 'warning', area: 'gateway', title: `${name(s)}: el gateway propuesto ${s.gateway} hoy lo usa ${deviceLabel(d)}.`, detail: 'Si ese equipo conserva la dirección, habrá un conflicto con el router del segmento.', evidence: [`Visto en el relevamiento del ${(d.lastSeenAt ?? '').slice(0, 10) || '¿?'}.`], refs: [s.key] });
+    push(checks, { id: `gateway-in-use:${s.key}`, code: 'gateway-in-use', level: 'warning', area: 'gateway', title: `${name(s)}: el gateway propuesto ${s.gateway} hoy lo usa ${deviceLabel(d)}.`, detail: 'Si ese equipo conserva la dirección, habrá un conflicto con el router del segmento.', evidence: [`Visto en el relevamiento del ${localDay(d.lastSeenAt ?? '') ?? '¿?'}.`], refs: [s.key] });
   }
 
   // Segmentos sin salida.

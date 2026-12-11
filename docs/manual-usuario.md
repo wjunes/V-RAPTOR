@@ -1,6 +1,6 @@
 # Manual de usuario de V-RAPTOR
 
-Versión 1.1.0 · Windows 10 y 11 y Linux (desde 1.1.0): las diferencias se indican con **En Linux**.
+Versión 1.2.0 · Windows 10 y 11 y Linux (desde 1.1.0): las diferencias se indican con **En Linux**. La sección Topología (1.2.0) se validó en Windows; en Linux, todavía no.
 
 V-RAPTOR mide y diagnostica redes e Internet. Cada dato indica su origen, para no confundir lo que informa el sistema operativo con lo que se midió:
 
@@ -103,11 +103,13 @@ La red elegida arriba (cliente o sitio) es común a las seis pestañas: **Releva
    - Solo se aceptan redes privadas (10/8, 172.16/12, 192.168/16 y sus equivalentes IPv6) y de enlace local. En IPv6, solo direcciones individuales.
    - Máximo 1024 direcciones por relevamiento; a partir de 256 se avisa que puede tardar.
    - **Revisar alcance** muestra cuántas direcciones se van a recorrer, sin enviar nada. Si alguna entrada está fuera de las subredes de este equipo (se llega a través del router), hay que confirmarlo: de esos equipos no se obtiene la MAC.
-3. **Métodos**, de menor a mayor impacto. La lectura pasiva (tabla de vecinos, interfaces y rutas) se hace siempre y no genera tráfico. Se pueden desactivar el ping, la conexión TCP a 12 puertos conocidos (solo se abre la conexión, no se envían datos) y los nombres por DNS inverso.
+3. **Métodos**, de menor a mayor impacto. La lectura pasiva (tabla de vecinos, interfaces y rutas) se hace siempre y no genera tráfico. Se pueden desactivar el ping, la conexión TCP a 12 puertos conocidos (solo se abre la conexión, no se envían datos) y los nombres por DNS inverso (se consultan a los servidores DNS del sistema; los nombres del archivo `hosts` de este equipo no se usan).
 4. **Autorización:** indique quién autorizó el relevamiento (y, si quiere, una referencia: orden de trabajo, correo) y confirme. Queda registrado junto con la fecha y el alcance.
 5. **Iniciar relevamiento.** Se ve la etapa y el avance; se puede cancelar. Mientras corre, no se pueden hacer otras pruebas. El tiempo depende de cuántas direcciones haya y de cuántas respondan (todavía no se midió en una red real).
 
 **Inventario:** un equipo por fila, con IP, MAC (indica si es aleatoria), nombre, tipo y sistema estimados, servicios abiertos, cómo respondió y cuándo se vio por última vez. El tipo y el sistema son **estimaciones**: cada una indica su certeza (*Confirmado*, *Probable*, *Posible* o *No verificable*) y, en **Evidencias**, en qué se basa. Por ejemplo, el gateway de la tabla de rutas es un router confirmado; los puertos 9100 y 631 abiertos indican una impresora probable.
+
+Un relevamiento sin la conexión TCP (solo ping, o cancelado antes de esa etapa) no sabe qué puertos tiene cada equipo: actualiza cuándo se vio, pero conserva el tipo, el sistema, las evidencias y los puertos del último relevamiento completo. Si un equipo nunca se probó por TCP, la columna dice **No probados**; si la prueba quedó a medias, **(prueba incompleta)**.
 
 **Sus datos de cada equipo:** con **Editar** (debajo de la IP) puede indicar el nombre, el tipo (reemplaza al estimado), la **criticidad** (crítico, normal o baja) y notas. Se guardan aparte de lo observado: los relevamientos siguientes no los cambian. La columna **Segmento** indica a qué segmento pertenece el equipo (ver Segmentación).
 

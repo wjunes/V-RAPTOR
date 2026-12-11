@@ -75,6 +75,7 @@ export function buildTopologyModel({ devices, runs, segments: stored = [] }, fil
       osCertainty: d.inferredOsCertainty ?? null,
       criticality: d.userCriticality ?? null,
       openPorts: d.openPorts ?? [],
+      tcpProbed: d.tcpProbed ?? null,
       isSelf: isSelfDevice(d),
       lastSeenAt: d.lastSeenAt,
     });

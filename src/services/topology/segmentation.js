@@ -22,6 +22,7 @@
  * incompletas, sin ping, sin gateway, subred desconocida.
  */
 import { checkGateway, cidrOf, formatIp, parseCidr, parseIp, relation, usableHosts } from '../../core/cidr.js';
+import { localDay } from '../../core/dates.js';
 
 const ipValue = (ip) => parseIp(ip ?? '');
 export const inBlock = (block, ip) => {
@@ -32,7 +33,7 @@ export const effectiveType = (d) => d.userType ?? d.inferredType ?? 'unknown';
 export const isSelfDevice = (d) => (d.evidence ?? []).some((e) => e.kind === 'self');
 export const deviceLabel = (d) => `${d.ip ?? d.mac ?? `equipo ${d.id}`}${d.userName ?? d.hostname ? ` (${d.userName ?? d.hostname})` : ''}`;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const dateOf = (iso) => (iso ? iso.slice(0, 10) : '¿?');
+const dateOf = (iso) => (iso ? localDay(iso) ?? '¿?' : '¿?');
 
 /** Intervalo { family, first, last } de una entrada del alcance ("cidr", "a-b" o una IP). */
 export function scopeSpan(text) {
@@ -101,6 +102,9 @@ export function deriveSegments({ devices = [], runs = [], stored = [] }) {
   // 1. Observados.
   for (const run of runs) {
     for (const s of run.details?.subnets ?? []) {
+      // Los adaptadores virtuales internos de este equipo (Hyper-V, WSL, Docker) no son segmentos de la
+      // red relevada. Cuentan si tienen gateway (por ejemplo, una VPN) o si el relevamiento salió por ellos.
+      if (s.type === 'virtual' && !s.gateways?.length && s.interfaceName !== run.interfaceName) continue;
       for (const text of s.ipv4 ?? []) {
         const [addr, prefix] = text.split('/');
         const block = cidrOf(addr, Number(prefix));

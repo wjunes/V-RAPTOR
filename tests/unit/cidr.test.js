@@ -19,7 +19,9 @@ import {
   addresses,
   specialRangesOf,
   isPrivateScope,
+  ptrName,
 } from '../../src/core/cidr.js';
+import { localDay } from '../../src/core/dates.js';
 
 test('parseIp y formatIp: IPv4', () => {
   assert.deepEqual(parseIp('192.168.1.10'), { family: 4, value: 0xc0a8010an });
@@ -175,4 +177,19 @@ test('rangos especiales y alcance privado', () => {
   for (const t of ['8.8.8.0/24', '0.0.0.0/0', '172.15.0.0/16', '172.0.0.0/8', '100.64.0.0/24', '2001:db8::/64', '192.168.255.250-192.169.0.5']) {
     assert.equal(isPrivateScope(parseCidr(t) ?? parseRange(t)), false, t);
   }
+});
+
+test('ptrName: nombre de la consulta PTR (IPv4 e IPv6), sin aceptar texto que no sea una IP', () => {
+  assert.equal(ptrName('192.168.0.4'), '4.0.168.192.in-addr.arpa');
+  assert.equal(ptrName('2001:db8::1'), '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa');
+  assert.equal(ptrName('fe80::1%12'), '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa');
+  for (const bad of ['', 'host.local', '192.168.0', null]) assert.equal(ptrName(bad), null, String(bad));
+});
+
+test('localDay: el día según la zona horaria del equipo, no el de UTC', () => {
+  // 22:30 y 00:10 locales: en zonas al oeste de UTC, toISOString() ya da otro día.
+  assert.equal(localDay(new Date(2026, 11, 10, 22, 30)), '2026-12-10');
+  assert.equal(localDay(new Date(2026, 11, 11, 0, 10)), '2026-12-11');
+  assert.equal(localDay(new Date(2026, 11, 10, 22, 30).toISOString()), '2026-12-10');
+  for (const bad of ['', 'no es fecha', null, undefined]) assert.equal(localDay(bad), null, String(bad));
 });

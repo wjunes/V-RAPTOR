@@ -383,6 +383,41 @@ test('repositorio: redes, corridas, consolidación por identidad y datos del usu
   db.close();
 });
 
+test('repositorio: una corrida sin la etapa TCP completa no borra lo que vio la última corrida que la completó', () => {
+  const db = openDatabase(':memory:');
+  const repo = createTopologyRepository(db);
+  const net = repo.createNetwork({ name: 'Casa', client: null, location: null, notes: null });
+  const run = (startedAt, stagesDone, devices, observations = [], status = 'completed') =>
+    repo.saveRun({ networkId: net.id, startedAt, durationMs: 1000, status, scope: [], addressCount: 254, methods: ['passive', 'icmp', 'tcp'], authorizedBy: 'Titular', details: { stagesDone } }, { devices, observations });
+  const cam = (o) => ({ ip: '192.168.0.8', mac: '00:00:5E:00:53:08', macRandom: false, hostname: null, type: 'unknown', typeCertainty: 'unverifiable', os: null, osCertainty: null, evidence: [], ...o });
+  const rtsp = { kind: 'ports', detail: 'Puerto 554 (RTSP) abierto', supports: 'ip-camera', certainty: 'probable' };
+
+  // Equipo visto solo en una corrida cancelada antes de TCP: los puertos son "no probados", no "ninguno".
+  run('2026-12-10T10:00:00.000Z', ['passive', 'icmp'], [cam({ ip: '192.168.0.9', mac: '00:00:5E:00:53:09' })], [], 'cancelled');
+  assert.deepEqual(repo.listDevices(net.id).map((d) => [d.ip, d.tcpProbed, d.openPorts]), [['192.168.0.9', false, []]]);
+
+  // Relevamiento completo: cámara con RTSP.
+  const full = run('2026-12-10T11:00:00.000Z', ['passive', 'icmp', 'neighbors', 'tcp', 'dns'], [cam({ type: 'ip-camera', typeCertainty: 'probable', evidence: [rtsp] })], [{ observedAt: '2026-12-10T11:00:01.000Z', method: 'tcp', ip: '192.168.0.8', mac: null, hostname: null, data: { port: 554, state: 'open' } }]);
+  // Corrida posterior solo con ping (o cancelada antes de TCP): solo actualiza la presencia.
+  const ping = run('2026-12-10T12:00:00.000Z', ['passive', 'icmp', 'neighbors'], [cam({ hostname: 'camara-1' })], [], 'completed');
+  assert.deepEqual([ping.updated, ping.kept], [1, 1]);
+  let d = repo.listDevices(net.id).find((x) => x.ip === '192.168.0.8');
+  assert.deepEqual([d.inferredType, d.inferredTypeCertainty, d.openPorts, d.tcpProbed, d.lastRunId, d.evidence.length], ['ip-camera', 'probable', [554], true, full.runId, 1]);
+  assert.deepEqual([d.lastSeenAt, d.hostname], ['2026-12-10T12:00:00.000Z', 'camara-1']);
+
+  // Si la IP cambió, los puertos de la corrida anterior ya no se pueden atribuir: se reemplaza todo.
+  const moved = run('2026-12-10T13:00:00.000Z', ['passive', 'icmp'], [cam({ ip: '192.168.0.18' })]);
+  assert.equal(moved.kept, 0);
+  d = repo.listDevices(net.id).find((x) => x.mac === '00:00:5E:00:53:08');
+  assert.deepEqual([d.ip, d.inferredType, d.tcpProbed, d.openPorts], ['192.168.0.18', 'unknown', false, []]);
+
+  // Un relevamiento nuevo con TCP completo reemplaza los datos, aunque no encuentre puertos.
+  run('2026-12-10T14:00:00.000Z', ['passive', 'icmp', 'neighbors', 'tcp'], [cam({ ip: '192.168.0.18' })]);
+  d = repo.listDevices(net.id).find((x) => x.mac === '00:00:5E:00:53:08');
+  assert.deepEqual([d.tcpProbed, d.openPorts], [true, []]);
+  db.close();
+});
+
 /* ---------- Esquemas IPC ---------- */
 
 test('IPC: el alcance solo admite caracteres de direcciones; autorización obligatoria', () => {

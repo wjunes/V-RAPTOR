@@ -46,6 +46,17 @@ export function parseIp(text) {
   return null;
 }
 
+/**
+ * Nombre de la consulta PTR de una dirección ("4.0.168.192.in-addr.arpa", "…ip6.arpa").
+ * @returns {string|null}
+ */
+export function ptrName(text) {
+  const ip = parseIp(text);
+  if (!ip) return null;
+  if (ip.family === 4) return `${formatIp(4, ip.value).split('.').reverse().join('.')}.in-addr.arpa`;
+  return `${ip.value.toString(16).padStart(32, '0').split('').reverse().join('.')}.ip6.arpa`;
+}
+
 /** Forma canónica: IPv4 decimal con puntos; IPv6 según RFC 5952 (minúsculas, "::" en la racha de ceros más larga). */
 export function formatIp(family, value) {
   if (family === 4) return [24n, 16n, 8n, 0n].map((sh) => String((value >> sh) & 0xffn)).join('.');

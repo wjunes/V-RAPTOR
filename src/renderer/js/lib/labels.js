@@ -127,6 +127,15 @@ export const NEIGHBOR_STATE = Object.freeze({
   permanent: 'Estática',
 });
 
+/**
+ * Puertos abiertos de un equipo. Si la corrida de origen no completó la etapa TCP, una lista
+ * vacía no significa "sin puertos abiertos" (fase 12, bloque 10). Devuelve null si no hay nada que mostrar.
+ */
+export function portsText(items, tcpProbed) {
+  if (tcpProbed === false) return items.length ? `${items.join(', ')} (prueba incompleta)` : 'No probados';
+  return items.length ? items.join(', ') : null;
+}
+
 export function labelOf(table, key) {
   const v = table[key];
   return Array.isArray(v) ? v[0] : (v ?? String(key));

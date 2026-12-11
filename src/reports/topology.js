@@ -12,6 +12,7 @@
  * como formato.
  */
 import { csvFromColumns, escapeHtml } from './export.js';
+import { localDay } from '../core/dates.js';
 
 const SEVERITY = { critical: 'Crítica', high: 'Alta', medium: 'Media', low: 'Baja', info: 'Informativa' };
 const CERTAINTY = { confirmed: 'Confirmado', probable: 'Probable', possible: 'Posible', unverifiable: 'No verificable' };
@@ -242,7 +243,7 @@ export const TABLES = Object.freeze({
       ['Criticidad', (d) => CRIT[d.userCriticality] ?? null],
       ['Segmento', (d) => d.segmentLabel],
       ['VLAN (indicada)', (d) => d.vlanId],
-      ['Puertos abiertos', (d) => (d.openPorts ?? []).join(' ')],
+      ['Puertos abiertos', (d) => (d.tcpProbed === false ? (d.openPorts?.length ? `${d.openPorts.join(' ')} (prueba incompleta)` : 'no probados') : (d.openPorts ?? []).join(' '))],
       ['Visto por primera vez', (d) => d.firstSeenAt, 'date'],
       ['Visto por última vez', (d) => d.lastSeenAt, 'date'],
       ['Notas', (d) => d.userNotes],
@@ -338,5 +339,5 @@ export function exportTable(kind, rows, { format, meta }) {
 export function topologyFileName(what, networkName, format, now = new Date()) {
   const safe = String(networkName ?? '').replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'red';
   const ext = { 'csv-es': 'csv', markdown: 'md' }[format] ?? format;
-  return `v-raptor-${what}-${safe}-${now.toISOString().slice(0, 10)}.${ext}`;
+  return `v-raptor-${what}-${safe}-${localDay(now)}.${ext}`;
 }

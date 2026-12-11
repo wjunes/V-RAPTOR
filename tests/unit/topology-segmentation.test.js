@@ -63,6 +63,19 @@ test('segmentos: observados, anotados y declarados; cada equipo en el más espec
   assert.ok(servers.scannedBy.length === 1, 'el alcance de la corrida cubrió el segmento declarado');
 });
 
+test('segmentos: los adaptadores virtuales internos de este equipo no son segmentos de la red (salvo con gateway o si el relevamiento salió por ellos)', () => {
+  const subnets = [
+    { interfaceName: 'Wi-Fi', type: 'wifi', ipv4: ['192.168.0.10/24'], gateways: ['192.168.0.1'] },
+    { interfaceName: 'vEthernet (Default Switch)', type: 'virtual', ipv4: ['192.168.96.1/20'], gateways: [] },
+    { interfaceName: 'vEthernet (WSL)', type: 'virtual', ipv4: ['172.29.128.1/20'], gateways: [] },
+    { interfaceName: 'VPN', type: 'virtual', ipv4: ['10.8.0.2/24'], gateways: ['10.8.0.1'] },
+  ];
+  const cidrs = (r) => [...deriveSegments({ devices: [], runs: [r], stored: [] }).segments.values()].map((x) => x.cidr).sort();
+  assert.deepEqual(cidrs(run(1, { interfaceName: 'Wi-Fi', details: { subnets } })), ['10.8.0.0/24', '192.168.0.0/24']);
+  // Relevamiento del switch virtual: entonces sí es el segmento relevado.
+  assert.deepEqual(cidrs(run(1, { interfaceName: 'vEthernet (WSL)', details: { subnets } })), ['10.8.0.0/24', '172.29.128.0/20', '192.168.0.0/24']);
+});
+
 test('detecciones: solapamiento, IP con varias MAC y varios gateways', () => {
   const runs = [
     run(3, { details: { subnets: [{ interfaceName: 'Ethernet', ipv4: ['192.168.0.7/24'], gateways: ['192.168.0.1', '192.168.0.254'] }] } }),

@@ -122,7 +122,7 @@ test('tablas: CSV con protección contra fórmulas, JSON con limitaciones, PDF e
   assert.ok(json.limitations.length);
   const html = exportTable('matrix', [{ from: 'A', to: 'B', services: ['SSH'], justification: '<b>x</b>' }], { format: 'pdf', meta });
   assert.ok(html.includes('&lt;b&gt;x&lt;/b&gt;'));
-  assert.equal(topologyFileName('plan', 'Oficina / Central', 'markdown', new Date('2026-12-10T00:00:00Z')), 'v-raptor-plan-Oficina-Central-2026-12-10.md');
+  assert.equal(topologyFileName('plan', 'Oficina / Central', 'markdown', new Date(2026, 11, 10, 22, 30)), 'v-raptor-plan-Oficina-Central-2026-12-10.md');
 });
 
 function service() {
