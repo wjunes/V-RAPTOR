@@ -34,6 +34,8 @@ function deviceBrief(d) {
   return { id: d.id, ip: d.ip ?? null, mac: d.mac ?? null, deviceName: d.userName ?? d.hostname ?? null, type: effectiveType(d), criticality: criticalityOf(d)?.value ?? null, self: isSelfDevice(d) };
 }
 
+const devText = (d) => `${d.ip ?? `equipo ${d.id}`}${d.deviceName ? ` (${d.deviceName})` : ''}`;
+
 /** Rango y datos de direccionamiento de un segmento propuesto. */
 function addressingOf(s) {
   const c = s.ipv4 ? parseCidr(s.ipv4) : null;
@@ -43,8 +45,17 @@ function addressingOf(s) {
   return { subnet: c.text, mask, firstHost: formatIp(4, h.first), lastHost: formatIp(4, h.last), usable: Number(h.count) };
 }
 
+/** VLAN observadas por SNMP y switches leídos (estado actual); null sin lecturas SNMP. */
+function observedState(segmentation, snmp) {
+  if (!snmp?.available) return null;
+  return {
+    switches: snmp.queried.map((q) => ({ ip: q.ip, deviceName: q.system.name ?? null, type: q.type?.value ?? null, layer3: q.type?.layer3 ?? false, observedAt: q.observedAt, vlans: q.vlans.length })),
+    vlans: (segmentation.observedVlans ?? []).map((v) => ({ id: v.id, name: v.name, switches: v.switches.map((sw) => sw.name ?? sw.ip), devices: v.deviceIds.length, unknownMacs: v.unknownMacs, subnets: v.subnets.map((x) => `${x.cidr ?? '—'} (${x.devices})`) })),
+  };
+}
+
 /** Segmentos actuales (lo que hay hoy), desde la segmentación del bloque 5. */
-function currentState(segmentation, devices, currentFindings) {
+function currentState(segmentation, devices, currentFindings, snmp = null) {
   const byId = new Map(devices.map((d) => [d.id, d]));
   return {
     segments: segmentation.segments.map((s) => ({
@@ -60,6 +71,7 @@ function currentState(segmentation, devices, currentFindings) {
     devices: devices.length,
     infrastructure: devices.filter((d) => INFRA[effectiveType(d)]).map(deviceBrief),
     findings: currentFindings ? summarizeFindings(currentFindings) : null,
+    observed: observedState(segmentation, snmp),
   };
 }
 
@@ -124,7 +136,7 @@ export function proposalTables(doc, { profiles = [], devices = [] } = {}) {
 /**
  * Documento de arquitectura (estado actual y, si se indica, la propuesta). Sin pasos.
  */
-export function buildArchitecture({ network, segmentation, devices, currentFindings = null, proposal = null, profiles = [], generatedAt, appVersion }) {
+export function buildArchitecture({ network, segmentation, devices, currentFindings = null, proposal = null, profiles = [], generatedAt, appVersion, snmp = null }) {
   return {
     schemaVersion: 1,
     kind: 'architecture',
@@ -133,15 +145,17 @@ export function buildArchitecture({ network, segmentation, devices, currentFindi
     appVersion,
     notice: PLAN_NOTICE,
     network: { name: network.name, client: network.client ?? null, location: network.location ?? null },
-    current: currentState(segmentation, devices, currentFindings),
+    current: currentState(segmentation, devices, currentFindings, snmp),
     proposal: proposal ? { name: proposal.name, version: proposal.version, accepted: proposal.accepted, ...proposedArchitecture(proposal.document, { profiles, devices }) } : null,
-    limitations: baseLimitations(),
+    limitations: baseLimitations(snmp),
   };
 }
 
-function baseLimitations() {
+function baseLimitations(snmp = null) {
   return [
-    'Lo actual es lo que se ve desde el equipo que hizo los relevamientos: no incluye la topología física, las VLAN que no indicó el usuario ni las reglas que hoy aplica la red.',
+    snmp?.available
+      ? 'Lo actual es lo que se ve desde el equipo que hizo los relevamientos, más lo leído por SNMP de los switches y routers consultados: la topología física y las VLAN observadas cubren solo esos equipos, y no se ven las reglas que hoy aplica la red.'
+      : 'Lo actual es lo que se ve desde el equipo que hizo los relevamientos: no incluye la topología física, las VLAN que no indicó el usuario ni las reglas que hoy aplica la red.',
     'El tipo de cada equipo es una estimación con su certeza; los nombres son los que resolvió el DNS o los que indicó el usuario.',
   ];
 }
@@ -159,7 +173,7 @@ function baseLimitations() {
  * @param {object[]} [o.proposalFindings]  hallazgos de seguridad de la versión
  * @param {object[]} [o.currentFindings]   hallazgos de la red actual
  */
-export function buildPlan({ network, proposal, simulation, segmentation, devices, profiles, proposalFindings = [], currentFindings = null, generatedAt, appVersion }) {
+export function buildPlan({ network, proposal, simulation, segmentation, devices, profiles, proposalFindings = [], currentFindings = null, generatedAt, appVersion, snmp = null }) {
   const doc = proposal.document;
   const arch = proposedArchitecture(doc, { profiles, devices });
   const byId = new Map(devices.map((d) => [d.id, d]));
@@ -170,7 +184,8 @@ export function buildPlan({ network, proposal, simulation, segmentation, devices
   // Equipos afectados: los que cambian de segmento o de dirección, con la dirección de hoy (para el rollback).
   const affected = simulation.devices.moves.map((m) => {
     const d = byId.get(m.deviceId);
-    return { ...deviceBrief(d ?? { id: m.deviceId }), from: m.from, to: m.to, toKey: m.toKey, readdress: m.readdress, staticLikely: m.staticLikely };
+    const l = m.location ?? null;
+    return { ...deviceBrief(d ?? { id: m.deviceId }), from: m.from, to: m.to, toKey: m.toKey, readdress: m.readdress, staticLikely: m.staticLikely, switchPort: l ? { switchIp: l.switchIp, switchName: l.switchName, port: l.port, currentVlan: l.vlan, certainty: l.certainty, alone: l.alone } : null };
   });
   const unassigned = simulation.devices.unassigned.map((m) => ({ ...deviceBrief(byId.get(m.deviceId) ?? { id: m.deviceId }), from: m.from }));
 
@@ -188,6 +203,35 @@ export function buildPlan({ network, proposal, simulation, segmentation, devices
   const selfMove = affected.find((a) => a.self);
   const remoteRisk = simulation.impacts.some((i) => i.id === 'remote-admin:self');
 
+  /* ---------- Puertos de switch y troncales (lecturas SNMP, bloque 11.6) ---------- */
+
+  // Puertos de acceso a pasar a otra VLAN: los de los equipos afectados cuyo puerto se conoce.
+  // Un puerto con equipos que van a segmentos distintos no se puede resolver con una VLAN: queda marcado.
+  const portMap = new Map();
+  for (const a of affected) {
+    if (!a.switchPort || !a.toKey) continue;
+    const k = `${a.switchPort.switchIp}|${a.switchPort.port}`;
+    const e = portMap.get(k) ?? { switchName: a.switchPort.switchName ?? a.switchPort.switchIp, switchIp: a.switchPort.switchIp, port: a.switchPort.port, currentVlan: a.switchPort.currentVlan, keys: new Set(), devices: [], certainty: a.switchPort.certainty, shared: !a.switchPort.alone };
+    e.keys.add(a.toKey);
+    e.devices.push(devText(a));
+    if (a.switchPort.certainty !== 'probable') e.certainty = a.switchPort.certainty;
+    portMap.set(k, e);
+  }
+  const ports = [...portMap.values()]
+    .map(({ keys, ...e }) => {
+      const segs = [...keys].map((k) => segByKey.get(k)).filter(Boolean);
+      return { ...e, conflict: segs.length > 1, segment: segs.map((x) => x.name).join(' / '), newVlan: segs.length === 1 ? segs[0].vlanId ?? null : null };
+    })
+    .sort((a, b) => a.switchName.localeCompare(b.switchName, 'es', { numeric: true }) || a.port.localeCompare(b.port, 'es', { numeric: true }));
+  // Troncales: enlaces LLDP/CDP entre equipos de infraestructura (o con un vecino no relevado).
+  const infraTypes = new Set(Object.keys(INFRA));
+  const typeOfId = (id) => (id ? effectiveType(byId.get(id) ?? {}) : null);
+  const trunks = (snmp?.links ?? [])
+    .filter((l) => l.source === 'lldp' || l.source === 'cdp')
+    .filter((l) => infraTypes.has(typeOfId(l.from.deviceId)) || infraTypes.has(typeOfId(l.to.deviceId)))
+    .map((l) => ({ from: `${l.from.name ?? l.from.ip}, ${l.from.port ?? 'puerto desconocido'}`, to: `${l.to.name ?? l.to.ip}${l.to.port ? `, ${l.to.port}` : ''}`, source: l.source.toUpperCase() }))
+    .concat((snmp?.unsurveyed ?? []).map((n) => ({ from: `${n.from.name ?? n.from.ip}, ${n.from.port}`, to: `${n.name ?? n.chassis ?? 'vecino sin nombre'}${n.port ? `, ${n.port}` : ''} (no relevado)`, source: n.protocol })));
+
   /* ---------- Cambios por tipo de equipo (sin comandos) ---------- */
 
   const changes = {
@@ -196,11 +240,16 @@ export function buildPlan({ network, proposal, simulation, segmentation, devices
       items: [
         vlans.length ? `Crear las VLAN: ${vlans.map((v) => `${v.id} (${v.name})`).join(', ')}.` : 'La propuesta no define VLAN: sin VLAN, los segmentos no quedan separados en los switches.',
         'Llevar esas VLAN etiquetadas por los enlaces troncales: entre switches, hacia el router o firewall y hacia los puntos de acceso que publiquen más de una red.',
+        ...trunks.map((t) => `Troncal observado (${t.source}): ${t.from} ↔ ${t.to}.`),
+        ports.length ? `Puertos de acceso conocidos por SNMP: ${ports.length} (ver "Puertos a cambiar"; la VLAN de hoy sirve para volver atrás).` : null,
+        ...ports.filter((x) => x.conflict).map((x) => `${x.switchName}, ${x.port}: tiene equipos que van a ${x.segment}; un puerto de acceso lleva una sola VLAN sin etiquetar (posible switch no administrable o AP detrás).`),
         ...withDevices.map((s) => `Puertos de acceso de los equipos de ${name(s)}: VLAN ${s.vlanId ?? '(sin definir)'} sin etiquetar (${s.devices} equipo(s); ver "Equipos afectados").`),
         hasVoip ? 'VoIP: en los puertos con teléfono y un equipo detrás, VLAN de datos sin etiquetar y VLAN de voz etiquetada; LLDP-MED (o la opción DHCP equivalente) para que el teléfono aprenda la VLAN de voz; prioridad para el tráfico de voz.' : null,
         'No usar la VLAN 1 para tráfico de usuarios y dejar los puertos libres en una VLAN sin uso o deshabilitados.',
         'Los switches no administrables no manejan VLAN: los equipos conectados a uno quedan todos en la misma VLAN que el puerto del switch administrable al que se conecta.',
       ].filter(Boolean),
+      ports,
+      trunks,
     },
     routers: {
       detected: [...infraOf('router'), ...infraOf('firewall')],
@@ -259,7 +308,7 @@ export function buildPlan({ network, proposal, simulation, segmentation, devices
       moving.length
         ? `Pasar los puertos (o la red inalámbrica) de estos equipos a la VLAN ${s.vlanId ?? '(sin definir)'}. Los que usan DHCP toman la dirección nueva al reconectarse; ${fixed.length ? `a ${fixed.length === 1 ? '1 equipo de un tipo que suele tener la dirección fija hay que cambiársela' : `${fixed.length} equipos de tipos que suelen tener la dirección fija hay que cambiársela`} a mano` : 'ninguno parece tener la dirección fija'}.${sim?.status === 'kept' ? ' La subred no cambia.' : ''}`
         : 'Sin equipos que cambien de segmento: alcanza con verificar el segmento.',
-      { impact, items: moving.map((a) => `${a.ip ?? ''}${a.deviceName ? ` (${a.deviceName})` : ''} · ${typeName(a.type)}${a.readdress ? ' · cambia de dirección' : ''}${a.readdress && a.staticLikely ? ' (probablemente fija)' : ''}`), tests: [`segment:${s.key}`] },
+      { impact, items: moving.map((a) => `${a.ip ?? ''}${a.deviceName ? ` (${a.deviceName})` : ''} · ${typeName(a.type)}${a.readdress ? ' · cambia de dirección' : ''}${a.readdress && a.staticLikely ? ' (probablemente fija)' : ''}${a.switchPort ? ` · ${a.switchPort.switchName ?? a.switchPort.switchIp}, ${a.switchPort.port}` : ''}`), tests: [`segment:${s.key}`] },
     );
   }
   for (const s of untrusted.filter((x) => !x.devices)) step('migrate', `Publicar la red de ${name(s)}`, 'Crear su red inalámbrica (ver "SSID de invitados"). Es nueva: no corta nada.', { tests: [`segment:${s.key}`, `isolation:${s.key}`] });
@@ -300,7 +349,7 @@ export function buildPlan({ network, proposal, simulation, segmentation, devices
   const rollback = [
     { n: 1, title: 'Criterio', detail: 'Volver atrás si una prueba de un servicio crítico falla y no se resuelve dentro de la ventana. Anotar qué falló antes de revertir.' },
     { n: 2, title: 'Durante la creación (VLAN, interfaces, DHCP, reglas)', detail: 'Quitar lo creado. Nadie usa todavía los segmentos nuevos: no hay corte.' },
-    { n: 3, title: 'Durante la migración de un segmento', detail: `Devolver los puertos o la red inalámbrica a la VLAN anterior y, en los equipos con dirección fija, restaurar la dirección anterior (columna "Hoy" de "Equipos afectados"). ${hasRetired ? 'Las subredes y el DHCP actuales siguen activos hasta el final, así que los equipos vuelven a funcionar como antes.' : ''}`.trim() },
+    { n: 3, title: 'Durante la migración de un segmento', detail: `Devolver los puertos o la red inalámbrica a la VLAN anterior y, en los equipos con dirección fija, restaurar la dirección anterior (columna "Hoy" de "Equipos afectados").${ports.length ? ' La VLAN de hoy de cada puerto conocido está en "Puertos a cambiar".' : ''} ${hasRetired ? 'Las subredes y el DHCP actuales siguen activos hasta el final, así que los equipos vuelven a funcionar como antes.' : ''}`.trim() },
     hasRetired ? { n: 4, title: 'Después de quitar las reglas de transición', detail: 'Volver a cargar las reglas de transición mientras se corrige la regla que faltaba.' } : null,
     { n: hasRetired ? 5 : 4, title: 'Último recurso', detail: 'Restaurar las configuraciones respaldadas en el primer paso.' },
   ].filter(Boolean);
@@ -315,7 +364,7 @@ export function buildPlan({ network, proposal, simulation, segmentation, devices
     network: { name: network.name, client: network.client ?? null, location: network.location ?? null },
     proposal: { id: proposal.id, name: proposal.name, version: proposal.version, note: proposal.note ?? null },
     basis: simulation.basis,
-    current: currentState(segmentation, devices, currentFindings),
+    current: currentState(segmentation, devices, currentFindings, snmp),
     proposed: arch,
     vlans,
     addressing,
@@ -327,7 +376,12 @@ export function buildPlan({ network, proposal, simulation, segmentation, devices
     rollback,
     warnings: [...simulation.checks, ...simulation.impacts].filter((x) => x.level !== 'info').map((x) => ({ area: x.area, level: x.level, certainty: x.certainty, title: x.title, detail: x.detail ?? null })),
     security: summarizeFindings(proposalFindings),
-    limitations: [...baseLimitations(), ...simulation.limitations, 'Los pasos y las pruebas son genéricos y neutrales respecto del fabricante: no reemplazan la revisión de quien conoce los equipos.'],
+    limitations: [
+      ...baseLimitations(snmp),
+      ...simulation.limitations,
+      'Los pasos y las pruebas son genéricos y neutrales respecto del fabricante: no reemplazan la revisión de quien conoce los equipos.',
+      ...(snmp?.available ? ['Los puertos de switch salen de la última lectura SNMP de la tabla de reenvío: un equipo pudo cambiar de puerto desde entonces. Verifique cada puerto en el lugar antes de cambiarlo.'] : []),
+    ],
   };
 }
 

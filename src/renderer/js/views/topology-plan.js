@@ -32,6 +32,8 @@ const EXPORTS = [
   ['vlans', 'Tabla de VLAN', 'required'],
   ['addressing', 'Plan de direccionamiento', 'required'],
   ['matrix', 'Matriz de comunicación', 'required'],
+  ['snmp-vlans', 'VLAN observadas (SNMP)', 'none'],
+  ['snmp-links', 'Enlaces físicos (SNMP)', 'none'],
 ];
 
 const options = (list, selected) => list.map(([value, text]) => el('option', { value, text, selected: value === selected }));
@@ -139,7 +141,7 @@ export function createImplementationPanel({ signal }) {
     expProposal.disabled = needs === 'none';
     const missing = needs === 'required' && !expProposal.value;
     expBtn.disabled = !networkId || missing;
-    expHint.textContent = missing ? 'Esta tabla es de una propuesta: elija una.' : needs === 'none' ? 'El inventario es de la red actual.' : needs === 'optional' ? (expProposal.value ? 'Incluye la red actual y la propuesta elegida.' : 'Solo la red actual.') : '';
+    expHint.textContent = missing ? 'Esta tabla es de una propuesta: elija una.' : needs === 'none' ? (kind.startsWith('snmp-') ? 'Es de la red actual, según las lecturas SNMP; sin lecturas, la tabla queda vacía.' : 'El inventario es de la red actual.') : needs === 'optional' ? (expProposal.value ? 'Incluye la red actual y la propuesta elegida.' : 'Solo la red actual.') : '';
   }
 
   function paintPlans() {

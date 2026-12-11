@@ -122,7 +122,7 @@ No se avanza sin validar el anterior.
 | 11.3 ✔ | Consulta e interpretación de las MIB de la §4; corrida SNMP con autorización, límites y cancelación. **Hecho** (2026-12-11): ver §13 |
 | 11.4 ✔ | Modelo: tipo del equipo, enlaces físicos, VLAN observadas, tabla ARP del router, detecciones y hallazgos. **Hecho** (2026-12-11): ver §13 |
 | 11.5 ✔ | Interfaz: panel SNMP, inventario, mapa, segmentación y seguridad. **Hecho** (2026-12-11): ver §13 |
-| 11.6 | Planificador, plan y exportaciones con los datos SNMP |
+| 11.6 ✔ | Planificador, plan y exportaciones con los datos SNMP. **Hecho** (2026-12-11): ver §13 |
 | 11.7 | Validación final y aceptación; versión 1.3.0 |
 
 ## 11. Decisiones a aprobar
@@ -291,3 +291,37 @@ No se avanza sin validar el anterior.
   - integración: el uso del segmento (guardar, conservar, rechazar, quitar) y el hallazgo de la VLAN de gestión con él;
   - autoverificación, 130 de 130: el panel con las credenciales y las consultas, sin secretos en pantalla; una consulta iniciada desde el panel; el detalle de lo leído desde el inventario; el vecino no relevado en el mapa y las VLAN observadas en la segmentación.
   - `npm test`: 407 pruebas, 403 pasan y 4 se omiten (las mismas).
+
+### 11.6 (2026-12-11)
+
+- **Simulación** (`simulation.js`):
+  - cada equipo que se mueve lleva su ubicación conocida (switch, puerto, VLAN de hoy, certeza; la probable antes que la inferida);
+  - área nueva **Puertos de switch**:
+    - aviso (*probable*) cuando en un mismo puerto hay equipos que van a segmentos distintos: un puerto de acceso lleva una sola VLAN sin etiquetar, así que detrás hay un switch no administrable o un AP que habrá que reemplazar, configurar con una red por VLAN o recablear;
+    - información de cuántos de los equipos que se mueven tienen puerto conocido.
+  - Como todo aviso, hay que reconocerlo para aceptar.
+- **Plan** (`plan.js`), sin comandos de fabricante:
+  - **Equipos afectados:** columna «Switch y puerto (SNMP)».
+  - **Puertos a cambiar:** switch, puerto, VLAN de hoy (para volver atrás), VLAN nueva sin etiquetar, segmento, equipos y certeza. Un puerto con equipos de segmentos distintos queda marcado («Varias: ver avisos») y no se le asigna VLAN.
+  - **Troncales observados:** enlaces LLDP/CDP entre equipos de infraestructura, y hacia vecinos no relevados, por los que hay que llevar las VLAN etiquetadas.
+  - Los pasos de migración nombran el switch y el puerto de cada equipo; el rollback remite a «Puertos a cambiar».
+  - **Estado actual:** «Leído por SNMP», con los switches leídos (tipo estimado, VLAN, fecha) y las VLAN observadas con su subred inferida. También en el documento de arquitectura.
+  - Limitaciones: los puertos salen de la última lectura y hay que verificarlos en el lugar antes de cambiarlos.
+- **Planificador:**
+  - una propuesta «desde la red actual» toma el uso indicado de cada segmento como perfil;
+  - toma la VLAN observada como VLAN del segmento solo si el usuario no indicó una y todos los equipos con VLAN conocida están en la misma. Así lo aclara la descripción del segmento («relación inferida»).
+- **Exportaciones:**
+  - el inventario suma «Switch y puerto (SNMP)», «VLAN observadas (SNMP)» y «Consultado por SNMP»;
+  - dos tablas nuevas, en CSV, JSON y PDF: **VLAN observadas (SNMP)** (`snmp-vlans`) y **Enlaces físicos (SNMP)** (`snmp-links`), con los vecinos no relevados.
+  - La anonimización quita además los nombres de sistema de los equipos leídos y de sus vecinos.
+- **Sin datos SNMP**, el plan, la simulación y las exportaciones quedan como en 1.2.0. Lo verifica una prueba.
+- **Pruebas:**
+  - unitarias (`tests/unit/snmp-plan.test.js`):
+    - simulación con un puerto repartido entre dos segmentos;
+    - plan con puertos, conflicto, troncal y VLAN observadas, sin comandos;
+    - sin SNMP;
+    - arquitectura;
+    - copia de la red actual;
+    - tablas nuevas y su esquema IPC.
+  - Autoverificación, 131 de 131: exporta las VLAN observadas (CSV) y los enlaces físicos (JSON anonimizado, sin los nombres de sistema).
+  - `npm test`: 413 pruebas, 409 pasan y 4 se omiten (las mismas).

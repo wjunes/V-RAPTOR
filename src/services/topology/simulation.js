@@ -9,7 +9,9 @@
  *     reglas, críticos sin asignar, dependencias de servicios). Los errores de la validación del
  *     plan completo impiden aceptar; el resto son avisos que el usuario debe reconocer;
  *   - advertencias de impacto (DHCP, DNS y Active Directory, VoIP, cámaras y NVR, sistemas de
- *     control, administración remota, cambio de direccionamiento).
+ *     control, administración remota, cambio de direccionamiento) y, con lecturas SNMP (bloque
+ *     11.6), los puertos de switch: dónde está cada equipo que se mueve y los puertos con equipos
+ *     que van a segmentos distintos (una sola VLAN sin etiquetar por puerto de acceso).
  *
  * **No escribe nunca en los datos observados**: recibe copias y no guarda nada. Lo que no se puede
  * ver desde un solo equipo (las reglas que hoy aplica la red, qué equipos usan DHCP, quién usa
@@ -49,7 +51,15 @@ export const SIMULATION_AREAS = Object.freeze({
   cctv: 'Cámaras y NVR',
   control: 'Sistemas de control',
   'remote-admin': 'Administración remota',
+  'switch-ports': 'Puertos de switch',
 });
+
+/** Mejor ubicación conocida de un equipo (SNMP): la probable antes que la inferida. */
+export function bestLocation(d) {
+  const list = d?.snmp?.locations ?? [];
+  const l = list.find((x) => x.certainty === 'probable') ?? list[0];
+  return l ? { switchIp: l.switchIp, switchName: l.switchName ?? null, port: l.port, vlan: l.vlan ?? null, certainty: l.certainty, alone: l.alone } : null;
+}
 
 /** Área de la verificación previa según el código de la validación del plan. */
 const VALIDATION_AREA = {
@@ -146,7 +156,7 @@ export function simulateProposal(doc, { devices = [], segmentation, profiles = [
     const cur = currentOf(d.id);
     const c = blockOf(to);
     const type = effectiveType(d);
-    const entry = { deviceId: d.id, label: deviceLabel(d), type, criticality: criticalityOf(d)?.value ?? null, from: cur?.label ?? null, to: to ? to.name || to.key : null, toKey: to?.key ?? null, staticLikely: STATIC_LIKELY.has(type), self: isSelfDevice(d) };
+    const entry = { deviceId: d.id, label: deviceLabel(d), type, criticality: criticalityOf(d)?.value ?? null, from: cur?.label ?? null, to: to ? to.name || to.key : null, toKey: to?.key ?? null, staticLikely: STATIC_LIKELY.has(type), self: isSelfDevice(d), location: bestLocation(d) };
     if (!to) {
       moves.push({ ...entry, readdress: null });
       continue;
@@ -365,6 +375,35 @@ export function simulateProposal(doc, { devices = [], segmentation, profiles = [
   if (readdress.length) {
     const fixed = readdress.filter((m) => m.staticLikely);
     push(impacts, { id: 'addressing', area: 'addressing', level: 'info', certainty: fixed.length ? 'possible' : 'probable', title: `${readdress.length} equipo(s) cambian de subred.`, detail: `Los que usan DHCP toman la dirección nueva al renovar (o al reconectarse). ${fixed.length ? `De ellos, ${fixed.length === 1 ? '1 es de un tipo que suele' : `${fixed.length} son de tipos que suelen`} tener la dirección fija (servidores, impresoras, infraestructura, cámaras): hay que cambiarla a mano y actualizar quien los usa por dirección.` : ''}`.trim(), evidence: fixed.slice(0, 8).map((m) => `${m.label}: ${(TYPE_LABEL[m.type] ?? m.type).toLowerCase()}.`) });
+  }
+
+  // Puertos de switch (lecturas SNMP): un puerto de acceso lleva una sola VLAN sin etiquetar.
+  const byPort = new Map();
+  for (const d of devices) {
+    for (const l of d.snmp?.locations ?? []) {
+      const k = `${l.switchIp}|${l.port}`;
+      byPort.set(k, [...(byPort.get(k) ?? []), { d, l }]);
+    }
+  }
+  for (const [k, list] of byPort) {
+    const segs = [...new Set(list.map((x) => proposedOf.get(x.d.id)).filter(Boolean))];
+    if (segs.length < 2) continue;
+    const { l } = list[0];
+    push(impacts, {
+      id: `switch-ports:shared:${k}`,
+      area: 'switch-ports',
+      level: 'warning',
+      certainty: 'probable',
+      title: `${l.switchName ?? l.switchIp}, ${l.port}: ${list.length} equipos que van a ${segs.length} segmentos distintos.`,
+      detail: 'Un puerto de acceso lleva una sola VLAN sin etiquetar. Detrás de este puerto se vieron varios equipos (posible switch no administrable o AP): para separarlos hay que reemplazar ese equipo por uno administrable, usar un AP con una red (SSID) por VLAN o recablear.',
+      evidence: list.slice(0, 8).map((x) => `${deviceLabel(x.d)} → ${proposedOf.get(x.d.id) ? name(proposedOf.get(x.d.id)) : 'sin asignar'}.`),
+      refs: segs.map((x) => x.key),
+    });
+  }
+  const assigned = moves.filter((m) => m.to);
+  const located = assigned.filter((m) => m.location);
+  if (located.length) {
+    push(impacts, { id: 'switch-ports:known', area: 'switch-ports', level: 'info', certainty: 'probable', title: `Se conoce el puerto de switch de ${located.length} de ${assigned.length} equipo(s) que cambian de segmento.`, detail: 'Sale de la tabla de reenvío de los switches leídos por SNMP: el plan lista qué puertos pasar a cada VLAN. Los demás se ubican en el lugar (o leyendo más switches).', evidence: located.slice(0, 8).map((m) => `${m.label}: ${m.location.switchName ?? m.location.switchIp}, ${m.location.port}.`) });
   }
 
   const order = { blocker: 0, warning: 1, info: 2 };

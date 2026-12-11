@@ -416,6 +416,10 @@ async function rendererProbe(args = {}) {
   main.querySelector('#topo-exp-run')?.click();
   r.topoExpUi = await waitFor(() => main.querySelector('#topo-exp-run')?.closest('section')?.querySelector('.alert')?.textContent ?? null, 8000);
   r.topoExpVlans = await window.vraptor.topo.exportTable({ networkId: topoNetId, kind: 'vlans', proposalId: planId, version: null, format: 'json', anonymize: false });
+  if (args.snmpCredential) {
+    r.snmpExpVlans = await window.vraptor.topo.exportTable({ networkId: topoNetId, kind: 'snmp-vlans', proposalId: null, version: null, format: 'csv', anonymize: false });
+    r.snmpExpLinks = await window.vraptor.topo.exportTable({ networkId: topoNetId, kind: 'snmp-links', proposalId: null, version: null, format: 'json', anonymize: true });
+  }
   r.topoImplBadFormat = await window.vraptor.topo.exportPlan({ planId: implPlanId ?? 1, format: 'docx', anonymize: false });
   r.topoImplNoProposal = await window.vraptor.topo.exportTable({ networkId: topoNetId, kind: 'matrix', proposalId: null, version: null, format: 'csv', anonymize: false });
   r.topoImplPath = await window.vraptor.topo.exportPlan({ planId: implPlanId ?? 1, format: 'pdf', anonymize: false, path: 'C:/Windows/x.pdf' });
@@ -629,6 +633,13 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
       const vlanJson = files.find((f) => /^v-raptor-vlan-.*\.json$/.test(f));
       const vlanParsed = vlanJson ? JSON.parse(readFileSync(path.join(exportDir, vlanJson), 'utf8')) : null;
       check('Exportación: inventario en CSV desde la interfaz y tabla de VLAN en JSON', /Archivo guardado/.test(r.topoExpUi ?? '') && inv && readFileSync(path.join(exportDir, inv), 'utf8').startsWith('\uFEFFIP;MAC;') && vlanParsed?.kind === 'vlans' && vlanParsed.rows.length > 0, { ui: r.topoExpUi, inv, vlan: vlanParsed?.count });
+      if (probeArgs?.snmpCredential) {
+        const vCsv = files.find((f) => /^v-raptor-vlan-observadas-.*\.csv$/.test(f));
+        const lJson = files.find((f) => /^v-raptor-enlaces-fisicos-.*\.json$/.test(f));
+        const vText = vCsv ? readFileSync(path.join(exportDir, vCsv), 'utf8') : '';
+        const lParsed = lJson ? JSON.parse(readFileSync(path.join(exportDir, lJson), 'utf8')) : null;
+        check('SNMP: exporta las VLAN observadas (CSV) y los enlaces físicos (JSON anonimizado)', /camaras/.test(vText) && lParsed?.kind === 'snmp-links' && lParsed.anonymized === true && lParsed.rows.length > 0 && !JSON.stringify(lParsed).includes('router-prueba') && !JSON.stringify(lParsed).includes('agente-prueba'), { vCsv, rows: lParsed?.rows });
+      }
       rmSync(exportDir, { recursive: true, force: true });
     }
     check('LAN: iperf3 verificado y formulario disponible', r.lanReady);

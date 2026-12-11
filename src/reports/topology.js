@@ -4,7 +4,8 @@
  * - Plan de implementación y arquitectura: el documento (services/topology/plan.js) se convierte
  *   en una lista de bloques (títulos, párrafos, listas, tablas) y de ahí a HTML (para el PDF) o a
  *   Markdown (para editarlo). El JSON es el documento mismo.
- * - Tablas (inventario, VLAN, direccionamiento, matriz, hallazgos): CSV (con las mismas
+ * - Tablas (inventario, VLAN, direccionamiento, matriz, hallazgos; con SNMP, VLAN observadas y
+ *   enlaces físicos): CSV (con las mismas
  *   protecciones que el historial), JSON y HTML para PDF.
  *
  * Todo el texto se escapa: en HTML con escapeHtml (y una CSP sin scripts ni recursos externos),
@@ -15,7 +16,7 @@ import { csvFromColumns, escapeHtml } from './export.js';
 import { localDay } from '../core/dates.js';
 
 const SEVERITY = { critical: 'Crítica', high: 'Alta', medium: 'Media', low: 'Baja', info: 'Informativa' };
-const CERTAINTY = { confirmed: 'Confirmado', probable: 'Probable', possible: 'Posible', unverifiable: 'No verificable' };
+const CERTAINTY = { confirmed: 'Confirmado', probable: 'Probable', possible: 'Posible', unverifiable: 'No verificable', inferred: 'Inferido' };
 const STATUS = { open: 'Abierto', accepted: 'Riesgo aceptado', resolved: 'Resuelto', 'false-positive': 'Falso positivo' };
 const TRUST = { untrusted: 'No confiable', restricted: 'Restringido', internal: 'Interno', critical: 'Crítico', management: 'Gestión' };
 const TYPE = { router: 'Router', switch: 'Switch', firewall: 'Firewall', 'access-point': 'Punto de acceso', server: 'Servidor', workstation: 'Estación de trabajo', printer: 'Impresora', 'ip-camera': 'Cámara IP', 'voip-phone': 'Teléfono IP', iot: 'Dispositivo IoT', unknown: 'Desconocido' };
@@ -71,6 +72,11 @@ export function documentBlocks(doc, { timeZone } = {}) {
     h(3, 'Equipos de infraestructura detectados');
     list(cur.infrastructure.map((d) => `${devText(d)} · ${TYPE[d.type] ?? d.type}`));
   }
+  if (cur.observed) {
+    h(3, 'Leído por SNMP');
+    list(cur.observed.switches.map((sw) => `${sw.ip}${sw.deviceName ? ` (${sw.deviceName})` : ''} · ${sw.type ? `${TYPE[sw.type] ?? sw.type}${sw.layer3 ? ' de capa 3' : ''} (probable)` : 'tipo sin estimar'} · ${sw.vlans} VLAN · leído el ${date(sw.observedAt)}`));
+    if (cur.observed.vlans.length) table(['VLAN observada', 'Nombre', 'Switches', 'Equipos', 'MAC sin relevar', 'Subred (inferida, equipos)'], cur.observed.vlans.map((x) => [x.id, x.name, x.switches.join(', '), x.devices, x.unknownMacs, x.subnets.join(', ')]));
+  }
   if (cur.findings) {
     h(3, 'Hallazgos de seguridad activos');
     const by = cur.findings.bySeverity;
@@ -102,9 +108,10 @@ export function documentBlocks(doc, { timeZone } = {}) {
 
     h(2, 'Equipos afectados');
     if (doc.affected.length) {
+      const withPorts = doc.affected.some((a) => a.switchPort);
       table(
-        ['Equipo', 'MAC', 'Tipo', 'Hoy', 'Propuesto', 'Cambia de dirección', 'Dirección probablemente fija'],
-        doc.affected.map((a) => [devText(a), a.mac, TYPE[a.type] ?? a.type, a.from, a.to, yes(a.readdress), a.readdress ? yes(a.staticLikely) : '—']),
+        ['Equipo', 'MAC', 'Tipo', 'Hoy', 'Propuesto', 'Cambia de dirección', 'Dirección probablemente fija', ...(withPorts ? ['Switch y puerto (SNMP)'] : [])],
+        doc.affected.map((a) => [devText(a), a.mac, TYPE[a.type] ?? a.type, a.from, a.to, yes(a.readdress), a.readdress ? yes(a.staticLikely) : '—', ...(withPorts ? [a.switchPort ? `${a.switchPort.switchName ?? a.switchPort.switchIp}, ${a.switchPort.port}` : '—'] : [])]),
       );
     } else p('Ningún equipo cambia de segmento.');
     if (doc.unassigned.length) {
@@ -118,6 +125,14 @@ export function documentBlocks(doc, { timeZone } = {}) {
       h(3, title);
       p(c.detected.length ? `Detectados: ${c.detected.map((d) => devText(d)).join(', ')}.` : 'No se detectó ninguno de este tipo en el inventario (puede haberlos: un switch no administrable no se ve).');
       list(c.items);
+      if (key === 'switches' && c.ports?.length) {
+        h(3, 'Puertos a cambiar');
+        p('Según la tabla de reenvío de los switches leídos por SNMP. Verifique cada puerto en el lugar antes de cambiarlo.');
+        table(
+          ['Switch', 'Puerto', 'VLAN hoy', 'VLAN nueva (sin etiquetar)', 'Segmento', 'Equipos', 'Certeza'],
+          c.ports.map((x) => [x.switchName, x.port, x.currentVlan, x.conflict ? 'Varias: ver avisos' : x.newVlan, x.segment, x.devices.join(', '), `${CERTAINTY[x.certainty] ?? 'Inferido'}${x.shared ? ' (con otros equipos en el puerto)' : ''}`]),
+        );
+      }
     }
     if (doc.changes.guestSsid.length) {
       h(3, 'SSID de invitados');
@@ -243,12 +258,41 @@ export const TABLES = Object.freeze({
       ['Criticidad', (d) => CRIT[d.userCriticality] ?? null],
       ['Segmento', (d) => d.segmentLabel],
       ['VLAN (indicada)', (d) => d.vlanId],
+      ['Switch y puerto (SNMP)', (d) => (d.snmp?.locations ?? []).map((l) => `${l.switchName ?? l.switchIp}, ${l.port}${l.vlan ? ` (VLAN ${l.vlan})` : ''}, ${CERTAINTY[l.certainty] ?? l.certainty}`).join(' | ') || null],
+      ['VLAN observadas (SNMP)', (d) => [...new Set((d.snmp?.vlans ?? []).map((x) => x.vlan))].join(' ') || null],
+      ['Consultado por SNMP', (d) => (d.snmp?.reading ? `Sí: ${d.snmp.reading.system.name ?? 'sin nombre'}` : null)],
       ['Puertos abiertos', (d) => (d.tcpProbed === false ? (d.openPorts?.length ? `${d.openPorts.join(' ')} (prueba incompleta)` : 'no probados') : (d.openPorts ?? []).join(' '))],
       ['Visto por primera vez', (d) => d.firstSeenAt, 'date'],
       ['Visto por última vez', (d) => d.lastSeenAt, 'date'],
       ['Notas', (d) => d.userNotes],
     ],
-    limitations: ['Lo que se ve desde este equipo: un equipo que no responde y no está en la tabla de vecinos no aparece.', 'El tipo y el sistema son estimaciones con su certeza; la VLAN es la que indicó el usuario.'],
+    limitations: ['Lo que se ve desde este equipo: un equipo que no responde y no está en la tabla de vecinos no aparece.', 'El tipo y el sistema son estimaciones con su certeza; la VLAN indicada es la del usuario. El switch, el puerto y las VLAN observadas salen de la última lectura SNMP de cada switch.'],
+  },
+  'snmp-vlans': {
+    title: 'VLAN observadas (SNMP)',
+    columns: [
+      ['VLAN', (x) => x.id, 'num'],
+      ['Nombre', (x) => x.names.join(' / ') || null],
+      ['Switches y puertos', (x) => x.switches.map((sw) => `${sw.name ?? sw.ip}: sin etiqueta ${sw.untaggedPorts.join(', ') || '—'}; con etiqueta ${sw.taggedPorts.join(', ') || '—'}`).join(' | ') || null],
+      ['Equipos del inventario', (x) => x.deviceIds.length, 'num'],
+      ['MAC sin relevar', (x) => x.unknownMacs, 'num'],
+      ['Subred (inferida)', (x) => x.subnets.map((s) => `${s.cidr ?? '—'} (${s.devices})`).join(', ') || null],
+    ],
+    limitations: ['Las VLAN y sus puertos son los configurados en los switches leídos; la subred de cada VLAN es inferida por los equipos vistos en ella (una subred no es una VLAN).'],
+  },
+  'snmp-links': {
+    title: 'Enlaces físicos (SNMP)',
+    columns: [
+      ['Desde', (l) => l.from.name ?? l.from.ip],
+      ['Puerto', (l) => l.from.port],
+      ['Hasta', (l) => l.to.name ?? l.to.ip ?? l.to.chassis],
+      ['Puerto remoto', (l) => l.to.port],
+      ['Enlace', (l) => ({ physical: 'Físico', inferred: 'Inferido' })[l.kind] ?? l.kind],
+      ['Certeza', (l) => CERTAINTY[l.certainty] ?? l.certainty],
+      ['Origen', (l) => ({ lldp: 'LLDP', cdp: 'CDP', fdb: 'Tabla de reenvío' })[l.source] ?? l.source],
+      ['Fundamento', (l) => l.basis],
+    ],
+    limitations: ['LLDP y CDP confirman el vecino; la tabla de reenvío solo dice dónde se aprendió una MAC (puede haber un switch no administrable o un AP en el medio). Los vecinos no relevados no están en el inventario.'],
   },
   vlans: {
     title: 'Tabla de VLAN de la propuesta',

@@ -217,6 +217,7 @@ export const SIMULATION_AREA = Object.freeze({
   cctv: 'Cámaras y NVR',
   control: 'Sistemas de control',
   'remote-admin': 'Administración remota',
+  'switch-ports': 'Puertos de switch',
 });
 
 /** Resultado de una conexión TCP de la verificación de aislamiento. [texto, tono] */

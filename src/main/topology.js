@@ -610,11 +610,11 @@ export function createTopologyService({
 
   /** Lo que la validación y las sugerencias necesitan de la red actual. */
   function planningContext(networkId) {
-    const { devices } = currentDevices(networkId);
+    const { devices, model: snmp } = currentDevices(networkId);
     const runs = repo.listRuns(networkId);
     const stored = repo.listSegments(networkId);
     const derived = deriveSegments({ devices, runs, stored });
-    return { devices, runs, stored, current: [...derived.segments.values()].map((x) => ({ cidr: x.cidr, name: x.name })), profiles: listProfiles() };
+    return { devices, snmp, runs, stored, current: [...derived.segments.values()].map((x) => ({ cidr: x.cidr, name: x.name })), profiles: listProfiles() };
   }
 
   const briefDevice = (d) => ({ id: d.id, ip: d.ip, mac: d.mac, name: d.userName ?? d.hostname ?? null, type: d.userType ?? d.inferredType ?? 'unknown', typeOrigin: d.userType ? 'user' : 'inferred', certainty: d.userType ? null : d.inferredTypeCertainty ?? 'unverifiable', criticality: d.userCriticality ?? null });
@@ -645,7 +645,7 @@ export function createTopologyService({
     requireNetwork(networkId);
     const ctx = planningContext(networkId);
     const document =
-      start === 'template' ? priorityTemplate(ctx.profiles) : start === 'current' ? documentFromCurrent(analyzeSegmentation({ devices: ctx.devices, runs: ctx.runs, stored: ctx.stored })) : emptyDocument();
+      start === 'template' ? priorityTemplate(ctx.profiles) : start === 'current' ? documentFromCurrent(analyzeSegmentation({ snmp: ctx.snmp, devices: ctx.devices, runs: ctx.runs, stored: ctx.stored })) : emptyDocument();
     const note = { template: 'Versión inicial: plantilla de invitados separados del tráfico crítico.', current: 'Versión inicial: copia de la segmentación actual.', empty: 'Versión inicial vacía.' }[start];
     const id = repo.createProposal(networkId, { name: name.trim(), description: description?.trim() || null }, { document, validation: validateProposal(document, ctx), note, basedOnRunId: ctx.runs[0]?.id ?? null });
     return getProposal({ proposalId: id });
@@ -680,7 +680,7 @@ export function createTopologyService({
     }
     const ctx = planningContext(proposal.networkId);
     const validation = validateProposal(doc, ctx);
-    const segmentation = analyzeSegmentation({ devices: ctx.devices, runs: ctx.runs, stored: ctx.stored, ipMacs: repo.listIpMacs(proposal.networkId) });
+    const segmentation = analyzeSegmentation({ snmp: ctx.snmp, devices: ctx.devices, runs: ctx.runs, stored: ctx.stored, ipMacs: repo.listIpMacs(proposal.networkId) });
     const result = simulateProposal(doc, { devices: ctx.devices, segmentation, profiles: ctx.profiles, validation, basedOnRun: ctx.runs[0] ?? null });
     return { proposalId, version: n, unsaved: Boolean(document), acceptedVersion: proposal.acceptedVersion, ...result };
   }
@@ -717,7 +717,7 @@ export function createTopologyService({
   /** Inventario, segmentación y hallazgos actuales de una red (lo que necesitan el plan y la arquitectura). */
   function currentContext(networkId) {
     const ctx = planningContext(networkId);
-    const segmentation = analyzeSegmentation({ devices: ctx.devices, runs: ctx.runs, stored: ctx.stored, ipMacs: repo.listIpMacs(networkId) });
+    const segmentation = analyzeSegmentation({ snmp: ctx.snmp, devices: ctx.devices, runs: ctx.runs, stored: ctx.stored, ipMacs: repo.listIpMacs(networkId) });
     return { ...ctx, segmentation };
   }
 
@@ -747,6 +747,7 @@ export function createTopologyService({
       currentFindings,
       generatedAt: now().toISOString(),
       appVersion,
+      snmp: ctx.snmp,
     });
     const id = repo.savePlan({ proposalId, version: n, appVersion, title: document.title, document });
     return repo.getPlan(id);
@@ -761,7 +762,9 @@ export function createTopologyService({
   /** Nombres que la anonimización quita de los textos (equipos y datos de la red). */
   function anonymizeOptions(networkId) {
     const network = repo.getNetwork(networkId);
-    const names = repo.listDevices(networkId).flatMap((d) => [d.userName, d.hostname]);
+    // Con SNMP, también los nombres de sistema de los equipos leídos y de sus vecinos LLDP/CDP.
+    const { model: snmp } = currentDevices(networkId);
+    const names = [...repo.listDevices(networkId).flatMap((d) => [d.userName, d.hostname]), ...snmp.queried.map((q) => q.system.name), ...snmp.unsurveyed.map((n) => n.name), ...snmp.links.flatMap((l) => [l.from.name, l.to.name])].filter(Boolean);
     return { names, networkName: network?.name ?? null, extra: [network?.client, network?.location].filter(Boolean) };
   }
 
@@ -811,6 +814,7 @@ export function createTopologyService({
       const ctx = currentContext(networkId);
       let doc = buildArchitecture({
         network,
+        snmp: ctx.snmp,
         segmentation: ctx.segmentation,
         devices: ctx.devices,
         currentFindings: getSecurity({ networkId }).findings,
@@ -828,6 +832,11 @@ export function createTopologyService({
   /** Filas de una tabla exportable. */
   function tableRows(networkId, kind, pv) {
     if (kind === 'inventory') return listDevicesWithSegment({ networkId });
+    if (kind === 'snmp-vlans') return getSegmentation({ networkId }).observedVlans;
+    if (kind === 'snmp-links') {
+      const { model } = currentDevices(networkId);
+      return [...model.links, ...model.unsurveyed.map((n) => ({ kind: 'physical', certainty: 'confirmed', source: n.protocol.toLowerCase(), from: n.from, to: { name: n.name ? `${n.name} (no relevado)` : null, ip: n.addresses[0] ?? null, chassis: n.chassis, port: n.port }, basis: n.basis }))];
+    }
     if (kind === 'findings') {
       const rows = getSecurity({ networkId }).findings.map((f) => ({ ...f, scopeLabel: 'Red actual', ruleLabel: SECURITY_RULES[f.rule] ?? f.rule }));
       if (pv) rows.push(...getProposalSecurity({ proposalId: pv.proposal.id, version: pv.n }).findings.map((f) => ({ ...f, scopeLabel: `Propuesta «${pv.proposal.name}», versión ${pv.n}`, ruleLabel: SECURITY_RULES[f.rule] ?? f.rule })));
@@ -843,7 +852,7 @@ export function createTopologyService({
     const needsProposal = ['vlans', 'addressing', 'matrix'].includes(kind);
     if (needsProposal && !proposalId) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Elija una propuesta para exportar esta tabla.', detail: 'sin propuesta' });
     const pv = proposalId ? proposalVersionFor(networkId, proposalId, version) : null;
-    const what = { inventory: 'inventario', vlans: 'vlan', addressing: 'direccionamiento', matrix: 'matriz', findings: 'hallazgos' }[kind];
+    const what = { inventory: 'inventario', vlans: 'vlan', addressing: 'direccionamiento', matrix: 'matriz', findings: 'hallazgos', 'snmp-vlans': 'vlan-observadas', 'snmp-links': 'enlaces-fisicos' }[kind];
     const build = () => {
       let rows = tableRows(networkId, kind, pv);
       if (anon) rows = anonymize(rows, anonymizeOptions(networkId));

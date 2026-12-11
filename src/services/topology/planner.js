@@ -187,15 +187,17 @@ export function priorityTemplate(profiles) {
 export function documentFromCurrent(current) {
   const doc = emptyDocument();
   for (const c of current.segments.filter((s) => s.family === 4)) {
+    // Sin VLAN indicada, la observada por SNMP si todos los equipos con VLAN conocida están en una sola.
+    const observed = !c.vlan && c.observedVlans?.list.length === 1 ? c.observedVlans.list[0].vlan : null;
     doc.segments.push({
       key: nextKey('seg', doc.segments.map((s) => s.key)),
       name: c.name ?? c.cidr,
-      profileKey: null,
-      vlanId: c.vlan?.id ?? null,
+      profileKey: c.profileKey ?? null,
+      vlanId: c.vlan?.id ?? observed,
       ipv4: c.cidr,
       ipv6: null,
       gateway: c.gateways[0] ?? c.userGateway ?? null,
-      description: c.observed ? 'Segmento actual (observado).' : 'Segmento actual (declarado por el usuario).',
+      description: `${c.observed ? 'Segmento actual (observado).' : 'Segmento actual (declarado por el usuario).'}${observed ? ` VLAN ${observed} observada por SNMP (relación inferida).` : ''}`,
       clientIsolation: false,
       logAccess: false,
       deviceIds: [...c.deviceIds],
