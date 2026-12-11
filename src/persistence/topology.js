@@ -326,8 +326,11 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
     /**
      * Última lectura SNMP de cada IP de la red (bloque 11.4), con la credencial usada según los
      * detalles de su corrida (nombre, versión, nivel; nunca el secreto).
+     *
+     * Con `at` (fase 13, M-D6): la lectura de cada IP en ese momento, es decir, la última con
+     * observed_at <= at; si no hay ninguna, la primera dentro de los `graceMs` siguientes.
      */
-    listSnmpReadings(networkId) {
+    listSnmpReadings(networkId, { at = null, graceMs = 0 } = {}) {
       const rows = db
         .prepare(
           `SELECT o.run_id AS runId, o.observed_at AS observedAt, o.ip, o.data_json, r.details_json
@@ -336,15 +339,38 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
            ORDER BY r.started_at DESC, r.id DESC, o.id`,
         )
         .all(networkId);
+      let ordered = rows;
+      if (at) {
+        const limit = Date.parse(at);
+        const t = (r) => Date.parse(r.observedAt);
+        const prior = rows.filter((r) => t(r) <= limit).sort((x, y) => t(y) - t(x));
+        const soon = rows.filter((r) => t(r) > limit && t(r) <= limit + graceMs).sort((x, y) => t(x) - t(y));
+        ordered = [...prior, ...soon];
+      }
       const seen = new Set();
       const out = [];
-      for (const r of rows) {
+      for (const r of ordered) {
         if (seen.has(r.ip)) continue;
         seen.add(r.ip);
         const target = (JSON.parse(r.details_json).targets ?? []).find((t) => t.ip === r.ip);
         out.push({ runId: r.runId, observedAt: r.observedAt, ip: r.ip, credential: target?.credential ?? null, data: JSON.parse(r.data_json) });
       }
       return out;
+    },
+
+    /**
+     * MAC e IP vistas en los relevamientos de la red que empezaron antes de `beforeIso` (fase 13):
+     * para distinguir un equipo nuevo de uno que volvió.
+     */
+    listSeenIdentities(networkId, beforeIso) {
+      const rows = db
+        .prepare(
+          `SELECT DISTINCT o.ip, o.mac FROM observations o JOIN discovery_runs r ON r.id = o.run_id
+           WHERE r.network_id = ? AND r.kind = 'discovery' AND r.started_at < ?
+             AND o.method IN ('interface', 'route', 'neighbor', 'icmp', 'tcp') AND o.ip IS NOT NULL`,
+        )
+        .all(networkId, beforeIso);
+      return { macs: new Set(rows.filter((r) => r.mac).map((r) => r.mac)), ips: new Set(rows.map((r) => r.ip)) };
     },
 
     getRun(id) {

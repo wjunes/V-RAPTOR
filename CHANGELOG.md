@@ -4,6 +4,11 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+### Agregado
+
+- **Monitoreo de la red** (fase 13, en curso; ver [la especificación](docs/fase-13-monitoreo-especificacion.md)):
+  - 13.1: **comparación entre dos relevamientos** de la misma red, derivada de lo observado: equipos nuevos, que volvieron o que no respondieron (nunca confirmado), cambios de IP, de MAC en una IP, de nombre, de servicios y de tipo, y con SNMP de puerto, VLAN, nombre del sistema y enlaces LLDP/CDP; con la certeza de cada cambio y los avisos de comparabilidad. Todavía sin pantalla.
+
 ## [1.3.0] - 2026-12-11
 
 Para Windows. SNMP se validó con un agente de prueba local; la aceptación con un switch o router real está pendiente (ver [validacion.md §8](docs/validacion.md#8-snmp-fase-12-bloque-11)). En Linux, SNMP y el relevamiento de topología todavía no se validaron en un equipo real.

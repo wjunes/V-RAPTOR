@@ -160,3 +160,76 @@ test('servicio: rechaza antes de generar tráfico (sin autorización, público, 
   assert.deepEqual([preview.ok, preview.routed, preview.addressCount], [true, true, 12]);
   assert.ok(preview.entries.every((e) => !('span' in e)));
 });
+
+/** Abre un servidor TCP en el primer puerto libre de la lista (en 127.0.0.1). */
+async function listenOnFree(ports) {
+  const net = await import('node:net');
+  for (const port of ports) {
+    const server = net.createServer((s) => s.destroy());
+    const ok = await new Promise((resolve) => {
+      server.once('error', () => resolve(false));
+      server.listen(port, '127.0.0.1', () => resolve(true));
+    });
+    if (ok) return { port, close: () => new Promise((r) => server.close(r)) };
+  }
+  return null;
+}
+
+test('comparación (fase 13): dos relevamientos reales de 127.0.0.1 con un servicio abierto entre ambos', { skip: !realTools && 'requiere Windows o Linux', timeout: 90000 }, async (t) => {
+  const { service, finished } = setup();
+  const net = service.createNetwork({ name: 'Comparación', client: null, location: null, notes: null });
+  const base = { networkId: net.id, scope: ['127.0.0.1'], methods: { icmp: true, tcp: true, dns: false }, authorization: AUTH, confirmRouted: false };
+  assert.deepEqual(service.compareRuns({ networkId: net.id }).available, false, 'con menos de dos relevamientos no hay comparación');
+
+  const first = await service.start(base);
+  assert.equal((await finished(first.jobId)).status, 'completed');
+  // Un puerto del relevamiento que estaba libre (cerrado) en el primero.
+  const server = await listenOnFree([9100, 8443, 631, 8080, 5060]);
+  if (!server) return t.skip('ningún puerto de prueba libre en 127.0.0.1');
+  try {
+    const second = await service.start(base);
+    assert.equal((await finished(second.jobId)).status, 'completed');
+  } finally {
+    await server.close();
+  }
+
+  const res = service.compareRuns({ networkId: net.id });
+  assert.equal(res.available, true);
+  assert.equal(res.comparability.comparable, true);
+  const opened = res.changes.find((c) => c.kind === 'ports-opened');
+  assert.ok(opened, JSON.stringify(res.changes));
+  assert.ok(opened.ports.includes(server.port), `puerto ${server.port} en ${opened.ports}`);
+  assert.equal(opened.device.ip, '127.0.0.1');
+  assert.ok(!res.changes.some((c) => c.kind === 'new' || c.kind === 'missing'), 'el mismo equipo en los dos');
+
+  const [after, before] = service.listRuns({ networkId: net.id });
+  const explicit = service.compareRuns({ networkId: net.id, beforeRunId: after.id, afterRunId: before.id });
+  assert.deepEqual([explicit.before.id, explicit.after.id], [before.id, after.id], 'se ordenan por fecha');
+  assert.throws(() => service.compareRuns({ networkId: net.id, beforeRunId: before.id, afterRunId: before.id }), /distintos/);
+  assert.throws(() => service.compareRuns({ networkId: net.id, beforeRunId: before.id, afterRunId: 9999 }), /no existe/);
+});
+
+test('repositorio (fase 13): lectura SNMP de un momento (M-D6) e identidades vistas antes', () => {
+  const db = openDatabase(':memory:');
+  const repo = createTopologyRepository(db);
+  const net = repo.createNetwork({ name: 'Momentos' });
+  const snmpRun = (startedAt, observedAt, name) =>
+    repo.saveRun(
+      { networkId: net.id, kind: 'snmp', startedAt, durationMs: 1000, status: 'completed', scope: [], addressCount: 1, methods: ['snmp'], authorizedBy: 'Prueba', details: { targets: [] } },
+      { observations: [{ observedAt, method: 'snmp', ip: '10.0.0.2', mac: null, hostname: null, data: { system: { name } } }] },
+    );
+  snmpRun('2026-12-11T09:00:00.000Z', '2026-12-11T09:00:01.000Z', 'antes');
+  snmpRun('2026-12-11T10:30:00.000Z', '2026-12-11T10:30:01.000Z', 'media-hora-despues');
+  snmpRun('2026-12-11T14:00:00.000Z', '2026-12-11T14:00:01.000Z', 'mucho-despues');
+  const at = (iso) => repo.listSnmpReadings(net.id, { at: iso, graceMs: 3600000 }).map((r) => r.data.system.name);
+  assert.deepEqual(at('2026-12-11T10:00:00.000Z'), ['antes'], 'la última anterior tiene prioridad');
+  assert.deepEqual(at('2026-12-11T08:00:00.000Z'), [], 'nada antes ni dentro de la hora');
+  assert.deepEqual(at('2026-12-11T08:45:00.000Z'), ['antes'], 'la primera dentro de la hora siguiente');
+  assert.deepEqual(repo.listSnmpReadings(net.id).map((r) => r.data.system.name), ['mucho-despues'], 'sin momento: la última');
+
+  const disc = (startedAt, obs) => repo.saveRun({ networkId: net.id, kind: 'discovery', startedAt, durationMs: 1000, status: 'completed', scope: [], addressCount: 1, methods: ['passive'], authorizedBy: 'Prueba', details: {} }, { observations: obs });
+  disc('2026-12-11T09:00:00.000Z', [{ observedAt: '2026-12-11T09:00:00.000Z', method: 'neighbor', ip: '10.0.0.5', mac: 'AA:AA:AA:AA:AA:05', hostname: null, data: {} }]);
+  disc('2026-12-11T12:00:00.000Z', [{ observedAt: '2026-12-11T12:00:00.000Z', method: 'icmp', ip: '10.0.0.6', mac: null, hostname: null, data: { reply: true } }]);
+  const seen = repo.listSeenIdentities(net.id, '2026-12-11T12:00:00.000Z');
+  assert.deepEqual([[...seen.macs], [...seen.ips]], [['AA:AA:AA:AA:AA:05'], ['10.0.0.5']]);
+});

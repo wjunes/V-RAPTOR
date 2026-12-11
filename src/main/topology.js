@@ -35,6 +35,7 @@ import { localDay } from '../core/dates.js';
 import { createClient as defaultSnmpClient } from '../services/snmp/client.js';
 import { SNMP_LIMITS, runSnmp, runStatus, validateSnmpTargets } from '../services/snmp/run.js';
 import { applySnmp } from '../services/snmp/model.js';
+import { compareRuns as compareSnapshots, snapshotRun } from '../services/topology/compare.js';
 
 const JOB_TIMEOUT_MS = 20 * 60 * 1000;
 const OS_NAME = { win32: 'Windows', linux: 'Linux' };
@@ -534,6 +535,34 @@ export function createTopologyService({
     return { jobId: id, targets: plan.map((p) => ({ ip: p.ip, credential: p.label.name, version: p.label.version })) };
   }
 
+  /** Ventana para asociar una lectura SNMP a un relevamiento (fase 13, M-D6). */
+  const SNMP_GRACE_MS = 60 * 60 * 1000;
+
+  /**
+   * Comparación entre dos relevamientos de la red (fase 13, bloque 13.1). Se deriva al leer desde
+   * las observaciones; no se guarda. Sin ids, los dos últimos completos.
+   */
+  function compareRuns({ networkId, beforeRunId = null, afterRunId = null }) {
+    requireNetwork(networkId);
+    const pick = (id) => {
+      const run = repo.getRun(id);
+      if (!run || run.networkId !== networkId || run.kind !== 'discovery') throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El relevamiento indicado no existe en esta red.', detail: `run ${id}` });
+      return run;
+    };
+    let runs;
+    if (beforeRunId === null && afterRunId === null) {
+      runs = repo.listRuns(networkId, { limit: 500 }).filter((r) => r.status === 'completed').slice(0, 2).reverse();
+      if (runs.length < 2) return { available: false, reason: 'Hacen falta dos relevamientos completos de esta red para compararlos.' };
+    } else {
+      if (beforeRunId === null || afterRunId === null || beforeRunId === afterRunId) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Elija dos relevamientos distintos.', detail: 'comparación incompleta' });
+      runs = [pick(beforeRunId), pick(afterRunId)].sort((x, y) => x.startedAt.localeCompare(y.startedAt) || x.id - y.id);
+    }
+    const [before, after] = runs.map((run) => snapshotRun({ run, observations: repo.listObservations(run.id) }));
+    const at = (s) => s.run.endedAt;
+    const snmp = { before: repo.listSnmpReadings(networkId, { at: at(before), graceMs: SNMP_GRACE_MS }), after: repo.listSnmpReadings(networkId, { at: at(after), graceMs: SNMP_GRACE_MS }) };
+    return { available: true, ...compareSnapshots({ before, after, earlier: repo.listSeenIdentities(networkId, after.run.startedAt), inventory: repo.listDevices(networkId), snmp }) };
+  }
+
   /** Corridas SNMP de una red (sin observaciones). */
   const listSnmpRuns = ({ networkId }) => repo.listRuns(networkId, { kind: 'snmp' });
 
@@ -950,6 +979,7 @@ export function createTopologyService({
     start,
     startSnmp,
     listSnmpRuns,
+    compareRuns,
     getSnmpRun,
     cancel: (jobId) => ({ cancelled: running?.jobId === jobId ? jobs.cancel(jobId) : false }),
     listNetworks: () => repo.listNetworks(),
