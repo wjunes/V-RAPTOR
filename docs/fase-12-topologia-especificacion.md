@@ -295,7 +295,7 @@ No se avanza al bloque siguiente sin validar el anterior.
 | 8 | Simulación. **Hecho** (2026-12-10): ver §9.6 | 1.2.0 |
 | 9 | Plan de implementación y exportación. **Hecho** (2026-12-10): ver §9.7 | 1.2.0 |
 | 10 | Validación final y aceptación en una red propia. **Hecho en Windows** (2026-12-10): ver §9.8 | 1.2.0 |
-| 11 | SNMP | 1.3.0 |
+| 11 | SNMP. **Hecho en Windows** (2026-12-11), sin aceptación en un equipo real: ver [la especificación del bloque 11](fase-12-bloque-11-snmp-especificacion.md#13-estado-de-los-sub-bloques) | 1.3.0 |
 
 ### 9.1 Bloque 3: lo implementado
 

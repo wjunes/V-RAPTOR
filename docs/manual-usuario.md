@@ -1,6 +1,6 @@
 # Manual de usuario de V-RAPTOR
 
-Versión 1.2.0 · Windows 10 y 11 y Linux (desde 1.1.0): las diferencias se indican con **En Linux**. La sección Topología (1.2.0) se validó en Windows; en Linux, todavía no.
+Versión 1.3.0 · Windows 10 y 11 y Linux (desde 1.1.0): las diferencias se indican con **En Linux**. La sección Topología (1.2.0) se validó en Windows; en Linux, todavía no. La lectura por SNMP (1.3.0) se probó con un agente de prueba local, todavía no con un switch o router real.
 
 V-RAPTOR mide y diagnostica redes e Internet. Cada dato indica su origen, para no confundir lo que informa el sistema operativo con lo que se midió:
 
@@ -90,7 +90,7 @@ Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, g
 
 ## 7. Topología
 
-> En desarrollo (fase 12, versión 1.2.0). Por ahora tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), el **mapa** de la red, el análisis de la **segmentación**, el análisis de **seguridad** con verificación de aislamiento y el **planificador** de propuestas de propuestas con su **simulación** y el **plan de implementación** con las exportaciones.
+> Fase 12 (versiones 1.2.0 y 1.3.0). Tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), la **lectura de switches y routers por SNMP** (VLAN, puertos y vecinos), el **mapa** de la red, el análisis de la **segmentación**, el análisis de **seguridad** con verificación de aislamiento y el **planificador** de propuestas con su **simulación** y el **plan de implementación** con las exportaciones.
 
 La red elegida arriba (cliente o sitio) es común a las seis pestañas: **Relevamiento**, **Topología**, **Segmentación**, **Seguridad**, **Planificador** y **Plan de implementación**.
 
@@ -113,15 +113,39 @@ Un relevamiento sin la conexión TCP (solo ping, o cancelado antes de esa etapa)
 
 **Sus datos de cada equipo:** con **Editar** (debajo de la IP) puede indicar el nombre, el tipo (reemplaza al estimado), la **criticidad** (crítico, normal o baja) y notas. Se guardan aparte de lo observado: los relevamientos siguientes no los cambian. La columna **Segmento** indica a qué segmento pertenece el equipo (ver Segmentación).
 
-**Qué no se ve:** equipos que no responden al ping ni a las conexiones y están en otra subred; equipos detrás de un firewall; la topología física (switches no administrables) y las VLAN. Un relevamiento cancelado o con errores se guarda como tal, con lo que se llegó a relevar.
+**Qué no se ve:** equipos que no responden al ping ni a las conexiones y están en otra subred; equipos detrás de un firewall; los switches no administrables. La topología física y las VLAN solo se ven si se leen los switches por SNMP (abajo). Un relevamiento cancelado o con errores se guarda como tal, con lo que se llegó a relevar.
 
 **En Linux:** usa `ip neigh` y el `ping` del sistema (paquetes `iproute2` e `iputils-ping`). Todavía no se validó en un equipo Linux real.
+
+#### Lectura de switches y routers (SNMP)
+
+Panel debajo del relevamiento. Consulta switches administrables, routers y puntos de acceso que tengan SNMP habilitado, para saber **qué equipo está en qué puerto**, qué **VLAN** hay y cómo están **conectados** entre sí. **Solo lee:** usa las tablas estándar (sistema, interfaces, direcciones, ARP, bridge, VLAN, tabla de reenvío, vecinos LLDP y CDP) por el puerto UDP 161, de a un equipo y con ritmo limitado. No cambia ninguna configuración y no prueba contraseñas ni comunidades por su cuenta: usa solo la credencial que usted indique. **Use SNMP solo en equipos que tiene autorización para consultar.**
+
+1. **Credenciales de esta red:** con **Nueva credencial** cargue la del equipo:
+   - *SNMPv3 (recomendada)*: usuario, nivel de seguridad, autenticación (SHA-1, SHA-224, SHA-256, SHA-384, SHA-512 o MD5, antiguo) y cifrado (AES-128, AES-256 o DES, antiguo y débil), con claves de al menos 8 caracteres.
+   - *SNMPv2c*: la comunidad, que viaja en texto claro por la red.
+
+   La comunidad y las claves se guardan **cifradas** con el almacén seguro del sistema (ver Privacidad) y la pantalla nunca las vuelve a mostrar: para cambiarlas, se escriben completas de nuevo. Si el sistema no tiene almacén seguro, no se pueden guardar; se puede igual consultar con una credencial **sin guardar**, que se usa solo en esa consulta.
+2. **Destinos:** una dirección por línea (se admite un comentario después de `#`), solo privadas y como máximo 32. **Agregar sugeridos del inventario** suma los routers, switches, firewalls y puntos de acceso relevados.
+3. **Credencial:** una guardada o *Sin guardar (escribirla para esta consulta)*.
+4. **Autorización:** quién autorizó (y una referencia opcional) y la confirmación. La consulta queda registrada con eso y con la credencial usada, sin el secreto.
+5. **Iniciar consulta SNMP.** Se ve el avance por equipo y por tabla; se puede cancelar. Por equipo hay un límite de 50 000 valores y la consulta entera tiene un máximo de 10 minutos. Si un equipo no responde o rechaza la credencial, queda **parcial** con el motivo; una tabla que el equipo no tiene se indica como no disponible, no como error.
+
+**Consultas anteriores** (al pie del panel): cada consulta con su resultado por equipo; **Ver lo leído** muestra el detalle de un equipo (sistema, interfaces, VLAN, vecinos).
+
+**Qué cambia con lo leído:** se usa la última consulta de cada equipo; no se modifica lo relevado.
+
+- **Inventario:** el equipo consultado toma su tipo según lo que publica (switch, router o switch de capa 3, *probable*), salvo que usted o el relevamiento ya lo hayan indicado con certeza. Los equipos conocidos solo por la IP toman la MAC de la tabla ARP del router. La columna **Switch y puerto (SNMP)** indica dónde se vio cada equipo: *probable* si es la única MAC de ese puerto, *inferido* si hay varias (por ejemplo, otro switch o un AP detrás). Los puertos que conectan dos switches no ubican equipos.
+- **Mapa, Segmentación, Seguridad y Plan:** ver cada sección.
+
+Lo que no se ve: lo que el equipo no publica en las tablas estándar (por ejemplo, un switch sin la tabla de VLAN Q-BRIDGE no informa sus VLAN), los equipos que no transmitieron hace rato (la tabla de reenvío los olvida) y los switches no administrables.
 
 ### Topología
 
 Mapa lógico armado con los relevamientos de la red: Internet arriba, después el gateway, las subredes y, dentro de cada subred, sus equipos. Este equipo y el gateway se destacan con otro color.
 
-- **Conexiones:** cada línea tiene un tipo, que se ve en la leyenda: *lógico confirmado* (línea continua, por ejemplo, el gateway de la subred según la tabla de rutas), *inferido* (discontinua, por ejemplo, la salida a Internet, que el relevamiento no verifica) o *desconocido* (punteada). No hay conexiones físicas: para saber qué equipo está en qué puerto de qué switch hace falta leer los switches, lo que llega en una versión futura.
+- **Conexiones:** cada línea tiene un tipo, que se ve en la leyenda: *lógico confirmado* (línea continua, por ejemplo, el gateway de la subred según la tabla de rutas), *inferido* (discontinua, por ejemplo, la salida a Internet, que el relevamiento no verifica) o *desconocido* (punteada).
+- **Conexiones físicas** (con SNMP, curvas): *físico confirmado* entre equipos que se anuncian por LLDP o CDP; *físico probable* cuando el puerto del switch tiene una sola MAC; *inferido* cuando tiene varias. Cada una indica el puerto de cada extremo, también en las propiedades del equipo y en la tabla **Enlaces entre equipos (lectura SNMP)**. **Vecinos LLDP/CDP no relevados** lista los equipos que un switch anuncia por LLDP o CDP y no están en el inventario.
 - **Equipos relevados a través del router** se agrupan por la entrada del alcance, con borde punteado: su subred real no se conoce.
 - **Una subred no es necesariamente una VLAN:** el mapa no lo supone.
 - **Usar el mapa:** rueda del mouse o botones **+** y **−** para el zoom; arrastrar para moverlo; **Ajustar** para verlo completo. Con el teclado: `Tab` recorre los elementos, `Enter` los selecciona, las flechas desplazan. Al seleccionar un elemento, el panel de la derecha muestra sus datos y sus conexiones, cada una con el motivo por el que se dibuja.
@@ -139,13 +163,14 @@ Analiza cómo está dividida la red hoy. **Una subred no es necesariamente una V
   - *Observado*: subred de una interfaz de este equipo en algún relevamiento, con el gateway de su tabla de rutas.
   - *Declarado por el usuario*: con **Declarar segmento** indique una subred que conoce pero que no se ve desde este equipo (por ejemplo, la de los servidores, a la que se llega a través del router), con nombre, VLAN, gateway y notas opcionales. Los equipos del inventario que estén dentro pasan a ese segmento. En **Equipos sin segmento conocido**, el botón **Declarar como segmento** completa la subred por usted.
   - Con **Editar**, a un segmento observado solo se le agregan nombre, VLAN y notas; **Quitar mis datos** los borra. Un segmento declarado se puede **eliminar**.
-- **VLAN:** la que usted indica queda como *configurada*. V-RAPTOR no la verifica: para eso hace falta leer los switches (versión futura con SNMP).
+- **VLAN:** la que usted indica queda como *configurada*. Con SNMP, la tabla **VLAN observadas** muestra las que tienen los switches consultados: número, nombre, switch, puertos sin etiqueta y con etiqueta, equipos y la subred inferida por los equipos que están en ella. Junto a cada subred, **Adoptar como VLAN del segmento** la copia como VLAN configurada de ese segmento (se conservan el nombre y las notas); no cambia nada en el switch. Si la VLAN configurada y la observada no coinciden, se marca como detección (*probable*).
+- **Uso del segmento:** con **Editar** se le indica un perfil (por ejemplo, Gestión de infraestructura o Usuarios). Lo usa Seguridad para saber cuál es la VLAN de gestión, y el Planificador al copiar la segmentación actual.
 - **Detecciones**, cada una con su certeza (*Confirmado*, *Probable*, *Posible*), sus evidencias y sus limitaciones: segmentos que se solapan; una IP vista con más de una MAC; varios gateways o routers en un segmento; equipos críticos junto a equipos de uso general (estaciones de trabajo, IoT, equipos con MAC aleatoria). La criticidad la indica usted en el inventario; si no la indicó, un servidor se toma como *posiblemente* crítico. *Revisar* marca lo que conviene mirar; *Informativo*, lo que puede ser normal.
 - **Información que falta:** segmentos no relevados o relevados en parte, relevamientos incompletos o sin ping, segmentos sin gateway y equipos cuya subred no se conoce. Que no haya detecciones no garantiza que la segmentación sea correcta.
 
 ### Seguridad
 
-- **Hallazgos de la red actual:** condiciones de riesgo según lo relevado: equipos críticos junto a equipos de uso general, conflictos de direcciones, equipos críticos sin segmento conocido, servicios expuestos (escritorio remoto, recursos compartidos, SSH, administración web sin cifrar, cámaras, telefonía) y el resultado de las verificaciones de aislamiento. Cada uno tiene:
+- **Hallazgos de la red actual:** condiciones de riesgo según lo relevado: equipos críticos junto a equipos de uso general, conflictos de direcciones, equipos críticos sin segmento conocido, servicios expuestos (escritorio remoto, recursos compartidos, SSH, administración web sin cifrar, cámaras, telefonía) y el resultado de las verificaciones de aislamiento. Con SNMP se suman: equipos que responden por SNMPv2c (sin cifrar), equipos que aceptan una comunidad por defecto (`public` o `private`, si fue la que usted usó), equipos de usuarios o invitados en la VLAN de gestión (la de los segmentos con uso Administración o Gestión de infraestructura) y equipos finales en la VLAN 1. Cada uno tiene:
   - **Severidad** (crítica, alta, media, baja, informativa): qué tan grave sería.
   - **Certeza** (confirmado, probable, posible, no verificable): cuánto está probado. Un puerto abierto está confirmado, pero eso **no es una vulnerabilidad confirmada**: V-RAPTOR no identifica el software.
   - En **Evidencias, impacto y recomendación**: el detalle, las limitaciones y el **estado**. Márquelo como *riesgo aceptado*, *resuelto* o *falso positivo* (con una nota que diga por qué). El estado se conserva cuando el análisis se repite. Con **Mostrar** elige qué estados ver.
@@ -192,8 +217,9 @@ Convierte una propuesta aceptada en un documento para aplicarla. **No cambia nad
 1. **Generar:** elija una propuesta con versión aceptada (las que no tienen no aparecen) y pulse **Generar plan**. Antes se vuelve a simular la versión con el inventario de ese momento: si ahora tiene errores, hay que revisarla y aceptarla otra vez. Cada generación queda guardada; las anteriores no cambian.
 2. **Ver:** elija un plan de la lista. Muestra el estado actual, la arquitectura propuesta, las VLAN, el direccionamiento (gateway y rango de DHCP), las reglas, los equipos afectados (dirección de hoy y propuesta), los cambios en switches, routers y firewalls, puntos de acceso y SSID de invitados, los **pasos**, las **pruebas de validación**, el **rollback**, los avisos de la simulación, un resumen de los hallazgos de seguridad y las limitaciones.
 3. **Pasos:** están en el orden que minimiza los cortes. Primero la preparación (respaldos, ventana de mantenimiento, acceso de administración); después se crea lo nuevo (VLAN, interfaces, DHCP, reglas y *reglas de transición* que mantienen la comunicación actual), sin corte; luego se migra segmento por segmento, de lo menos a lo más crítico; al final se quitan las reglas de transición, se verifica el aislamiento (pestaña Seguridad) y se retiran las subredes viejas. Lo actual sigue funcionando hasta el final, y por eso se puede volver atrás en cualquier paso.
+Con SNMP, el plan también muestra lo leído de cada switch, el **switch y puerto** de cada equipo afectado y los **puertos a cambiar** (VLAN de hoy y nueva), con un aviso cuando un puerto tiene equipos que van a segmentos distintos (la simulación también lo avisa). Los pasos de migración nombran el puerto; los troncales observados se listan, porque las VLAN nuevas tienen que pasar por ellos.
 4. **Exportar el plan:** PDF (para leer o imprimir), Markdown (para editarlo) o JSON.
-5. **Exportar datos:** la arquitectura actual y propuesta (PDF, JSON o Markdown), el inventario, los hallazgos, la tabla de VLAN, el plan de direccionamiento o la matriz de comunicación (CSV, CSV para Excel en español, JSON o PDF). Para lo que depende de una propuesta, elija cuál: se usa su versión aceptada o, si no tiene, la última.
+5. **Exportar datos:** la arquitectura actual y propuesta (PDF, JSON o Markdown), el inventario (con el switch, el puerto y la VLAN observada de cada equipo), los hallazgos, la tabla de VLAN, el plan de direccionamiento, la matriz de comunicación, las **VLAN observadas** o los **enlaces físicos** (CSV, CSV para Excel en español, JSON o PDF). Para lo que depende de una propuesta, elija cuál: se usa su versión aceptada o, si no tiene, la última.
 
 **Anonimizar** (casilla en cada exportación) quita las MAC, los nombres de los equipos (también dentro de los textos), las notas, el cliente y la ubicación, y llama a la red "Red (anonimizada)". Las IP quedan, porque sin ellas el plan no sirve. **No revisa lo que usted escribió** en el nombre o la descripción de una propuesta o de un segmento: revíselos antes de compartir el archivo.
 

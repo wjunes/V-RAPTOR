@@ -110,3 +110,18 @@ Versión 1.2.0, Windows 11 (equipo de desarrollo), 2026-12-10.
 | Instalador de Windows 1.2.0 | `npm run test:package` (7 pasan, 1 omitida) y `npm run test:installer` aprobadas. `out/V-RAPTOR-Setup-1.2.0.exe`, SHA-256 `27c340270d34c498134f3424bb8f6e241e3d470fc15146964b8dc2eaa2fe5bb7`. Las pruebas manuales A1 a A5 no se repitieron con 1.2.0 |
 
 **Sin probar:** el relevamiento en un Linux real (§11 de la especificación) y una red con VLAN o con más de una subred.
+
+## 8. SNMP (fase 12, bloque 11)
+
+Versión 1.3.0, Windows 11 (equipo de desarrollo), 2026-12-11.
+
+| Verificación | Resultado |
+| --- | --- |
+| `npm test` (unitarias, integración y autoverificación de Electron) | 413 pruebas: 409 pasan, 0 fallan, 4 omitidas (3 exclusivas de Linux y DES con el Node de desarrollo, que se prueba con Electron); pruebas del cliente SNMP con Electron 2/2; autoverificación de Electron 131/131. En una primera corrida falló una vez, por tiempo, la prueba de información de red (la consulta de PowerShell tardó 16,8 s); repetida, pasó: no tiene relación con SNMP |
+| Agente SNMP de prueba local (127.0.0.1) | SNMPv2c y SNMPv3 con todas las combinaciones de autenticación y cifrado que ofrece la app, credencial equivocada, equipo sin agente, límites, ritmo, cancelación, credenciales con el `safeStorage` real y lo leído en el inventario, el mapa, la segmentación, la seguridad, el plan y las exportaciones |
+| Instalador de Windows 1.3.0 | `npm run test:package` (7 pasan, 1 omitida: el `.deb`) y `npm run test:installer` (6/6) aprobadas. `out/V-RAPTOR-Setup-1.3.0.exe`, SHA-256 `8b6af9e8cc268f6dcf58a674a56d4d3baa7c01a01ac92a82d052877f9aa36893` |
+| Aceptación con un equipo SNMP real (S-D8) | **Pendiente:** no hubo un switch, router o AP con SNMP disponible. 1.3.0 se valida solo con el agente de prueba local |
+
+**Sin probar:** un equipo real (tipos de equipo, MIB parciales o con particularidades del fabricante, tablas de reenvío grandes, carga sobre la CPU del equipo consultado), SNMP en Linux (incluido `safeStorage` con y sin llavero) y la revisión visual de las pantallas nuevas (panel SNMP, columna del inventario, enlaces en el mapa).
+
+**Pasos de la aceptación pendiente:** en una red propia con un equipo con SNMP, cargar la credencial (preferentemente SNMPv3) en el panel SNMP, consultar el equipo con la autorización, y revisar el detalle de lo leído, la columna Switch y puerto del inventario, los enlaces y vecinos en el mapa, las VLAN observadas en Segmentación y los hallazgos SNMP en Seguridad. Anotar aquí lo que no coincida con la configuración real del equipo.

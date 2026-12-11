@@ -23,7 +23,7 @@ Aplicación Electron para medir y diagnosticar redes e Internet. Autor: Algoritm
 - **1.0.0** publicada para Windows (2026-11-27).
 - **1.1.0** (2026-11-27): Linux (fase 11), paquete `.deb` validado en Ubuntu 24.04. Instalador de Windows 1.1.0 validado (2026-12-10: `npm test`, `test:package`, `test:installer`). Pendientes de Linux: L2 (LAN entre dos equipos) y Ethernet en L3. Ver `docs/fase-11-linux-especificacion.md` y `docs/validacion.md`.
 - **1.2.0** (2026-12-10): Topología y segmentación (fase 12, sin SNMP), cerrada en Windows con la aceptación en la red propia del usuario (bloque 10). Especificación: `docs/fase-12-topologia-especificacion.md`. Falta validar el relevamiento en Linux: pasos en §11 de esa especificación.
-- **Bloque 11** (SNMP, 1.3.0), especificación aprobada (2026-12-11): `docs/fase-12-bloque-11-snmp-especificacion.md`. Sub-bloques 11.1 (dependencia y cliente de solo lectura), 11.2 (migración v5 y credenciales con `safeStorage`), 11.3 (lectura de las MIB y corrida SNMP), 11.4 (modelo: tipo, enlaces, VLAN, ARP y hallazgos, derivado al leer), 11.5 (interfaz) y 11.6 (planificador, plan y exportaciones) hechos. No avanzar de sub-bloque sin validar el anterior.
+- **1.3.0, bloque 11** (SNMP de solo lectura), especificación aprobada (2026-12-11): `docs/fase-12-bloque-11-snmp-especificacion.md`. Sub-bloques 11.1 a 11.7 hechos. **1.3.0** (2026-12-11) cerrada en Windows: `npm test`, `test:package` y `test:installer` aprobadas; validada solo con el agente SNMP de prueba local. **Pendientes:** aceptación con un equipo SNMP real (S-D8, pasos en `docs/validacion.md` §8), revisión visual de las pantallas SNMP y SNMP en Linux.
 
 ## Comandos
 

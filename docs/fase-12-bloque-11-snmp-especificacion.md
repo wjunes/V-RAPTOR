@@ -1,6 +1,6 @@
 # Fase 12, bloque 11: SNMP (especificación)
 
-> Estado: **aprobada** por el usuario (2026-12-11), decisiones S-D1 a S-D8 incluidas; en implementación por sub-bloques (§10) · Versión objetivo: **1.3.0** · Base: 1.2.0 (`66c5010`) · Parte de [la especificación de la fase 12](fase-12-topologia-especificacion.md) (T-D1, T-D2)
+> Estado: **aprobada** por el usuario (2026-12-11), decisiones S-D1 a S-D8 incluidas; implementada por sub-bloques (§10); cerrada con la versión 1.3.0 (2026-12-11), con la aceptación en un equipo real pendiente (S-D8, §13) · Versión objetivo: **1.3.0** · Base: 1.2.0 (`66c5010`) · Parte de [la especificación de la fase 12](fase-12-topologia-especificacion.md) (T-D1, T-D2)
 
 ## 1. Objetivo
 
@@ -123,7 +123,7 @@ No se avanza sin validar el anterior.
 | 11.4 ✔ | Modelo: tipo del equipo, enlaces físicos, VLAN observadas, tabla ARP del router, detecciones y hallazgos. **Hecho** (2026-12-11): ver §13 |
 | 11.5 ✔ | Interfaz: panel SNMP, inventario, mapa, segmentación y seguridad. **Hecho** (2026-12-11): ver §13 |
 | 11.6 ✔ | Planificador, plan y exportaciones con los datos SNMP. **Hecho** (2026-12-11): ver §13 |
-| 11.7 | Validación final y aceptación; versión 1.3.0 |
+| 11.7 ✔ | Validación final y aceptación; versión 1.3.0. **Hecho** (2026-12-11), aceptación en un equipo real pendiente: ver §13 |
 
 ## 11. Decisiones a aprobar
 
@@ -325,3 +325,10 @@ No se avanza sin validar el anterior.
     - tablas nuevas y su esquema IPC.
   - Autoverificación, 131 de 131: exporta las VLAN observadas (CSV) y los enlaces físicos (JSON anonimizado, sin los nombres de sistema).
   - `npm test`: 413 pruebas, 409 pasan y 4 se omiten (las mismas).
+
+### 11.7 (2026-12-11)
+
+- **Versión 1.3.0:** `package.json`, CHANGELOG, README, CLAUDE.md, el manual de usuario (lectura de switches y routers por SNMP y su efecto en el mapa, la segmentación, la seguridad y el plan), limitaciones, privacidad (lo que se guarda de cada consulta SNMP), arquitectura, base de datos y auditoría de seguridad.
+- **Validación:** `npm test` (413 pruebas: 409 pasan, 4 omitidas), autoverificación 131/131, `test:package` y `test:installer` aprobadas. Detalle en [validacion.md §8](validacion.md#8-snmp-fase-12-bloque-11).
+- **Aceptación con un equipo real (S-D8): pendiente.** No hubo un equipo con SNMP disponible; por decisión del usuario, 1.3.0 se cierra validada con el agente de prueba local, como Linux en 1.1.0. Los pasos para hacerla están en validacion.md §8.
+- **Pendiente también:** la revisión visual de las pantallas nuevas y SNMP en Linux.
