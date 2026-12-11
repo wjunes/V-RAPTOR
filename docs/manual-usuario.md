@@ -1,6 +1,6 @@
 # Manual de usuario de V-RAPTOR
 
-Versión 1.3.0 · Windows 10 y 11 y Linux (desde 1.1.0): las diferencias se indican con **En Linux**. La sección Topología (1.2.0) se validó en Windows; en Linux, todavía no. La lectura por SNMP (1.3.0) se probó con un agente de prueba local, todavía no con un switch o router real.
+Versión 1.4.0 · Windows 10 y 11 y Linux (desde 1.1.0): las diferencias se indican con **En Linux**. La sección Topología (1.2.0) se validó en Windows; en Linux, todavía no. La lectura por SNMP (1.3.0) se probó con un agente de prueba local, todavía no con un switch o router real. El monitoreo de la red (1.4.0, pestaña Cambios) se probó con relevamientos de prueba; la aceptación en una red real está pendiente.
 
 V-RAPTOR mide y diagnostica redes e Internet. Cada dato indica su origen, para no confundir lo que informa el sistema operativo con lo que se midió:
 
@@ -90,7 +90,7 @@ Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, g
 
 ## 7. Topología
 
-> Fase 12 (versiones 1.2.0 y 1.3.0). Tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), la **lectura de switches y routers por SNMP** (VLAN, puertos y vecinos), el **mapa** de la red, el análisis de la **segmentación**, el análisis de **seguridad** con verificación de aislamiento y el **planificador** de propuestas con su **simulación** y el **plan de implementación** con las exportaciones.
+> Fases 12 y 13 (versiones 1.2.0, 1.3.0 y 1.4.0). Tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), la **lectura de switches y routers por SNMP** (VLAN, puertos y vecinos), el **mapa** de la red, el análisis de la **segmentación**, el análisis de **seguridad** con verificación de aislamiento y el **planificador** de propuestas con su **simulación** y el **plan de implementación** con las exportaciones. Desde 1.4.0, el **monitoreo**: qué cambió entre relevamientos, línea base, avisos y relevamientos programados (pestaña Cambios).
 
 La red elegida arriba (cliente o sitio) es común a las siete pestañas: **Relevamiento**, **Cambios**, **Topología**, **Segmentación**, **Seguridad**, **Planificador** y **Plan de implementación**.
 

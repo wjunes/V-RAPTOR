@@ -1,6 +1,6 @@
 # Base de datos local
 
-> Esquema vigente: versión 6 (fase 13, bloque 13.2, 2026-12-11; sin publicar, irá en 1.4.0). Versión 5: fase 12, bloque 11 (1.3.0). Fuente: [src/persistence/migrations.js](../src/persistence/migrations.js).
+> Esquema vigente: versión 6 (fase 13, bloque 13.2, 2026-12-11; versión 1.4.0). Versión 5: fase 12, bloque 11 (1.3.0). Fuente: [src/persistence/migrations.js](../src/persistence/migrations.js).
 
 - **Motor:** SQLite mediante `node:sqlite`, integrado en el Node de Electron.
 - **Archivo:** `%APPDATA%\V-RAPTOR\v-raptor.db` (carpeta `userData` de Electron). Modo WAL y claves foráneas activadas.

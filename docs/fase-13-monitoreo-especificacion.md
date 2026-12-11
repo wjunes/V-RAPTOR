@@ -1,6 +1,6 @@
 # Fase 13: monitoreo de la red (especificación)
 
-> Estado: **aprobada** por el usuario (2026-12-11), decisiones M-D1 a M-D8 incluidas; en implementación por bloques (§12) · Versión objetivo: **1.4.0** · Base: 1.3.0 (`995ba2a`) · Sigue a [la fase 12](fase-12-topologia-especificacion.md) y a [su bloque 11 (SNMP)](fase-12-bloque-11-snmp-especificacion.md)
+> Estado: **aprobada** por el usuario (2026-12-11), decisiones M-D1 a M-D8 incluidas; bloques 13.1 a 13.5 hechos y **versión 1.4.0** (2026-12-11); aceptación en la red del usuario pendiente (§12) · Versión objetivo: **1.4.0** · Base: 1.3.0 (`995ba2a`) · Sigue a [la fase 12](fase-12-topologia-especificacion.md) y a [su bloque 11 (SNMP)](fase-12-bloque-11-snmp-especificacion.md)
 
 ## 1. Objetivo
 
@@ -148,7 +148,7 @@ No se avanza sin validar el anterior.
 | 13.3 ✔ | Interfaz: comparación, línea base, repetir relevamiento, inventario y mapa. **Hecho** (2026-12-11): ver §14 |
 | 13.4 ✔ | Programación (§5.2) y notificación del sistema. **Hecho** (2026-12-11): ver §14 |
 | 13.5 ✔ | Seguridad y exportaciones (§7). **Hecho** (2026-12-11): ver §14 |
-| 13.6 | Validación final, aceptación y versión 1.4.0 |
+| 13.6 | Validación final, aceptación y versión 1.4.0. **Versión 1.4.0** (2026-12-11) con la validación automática; aceptación en la red del usuario **pendiente**: ver §14 |
 
 ## 13. Riesgos
 
@@ -225,3 +225,11 @@ No se avanza sin validar el anterior.
   - **Anonimización:** la misma de siempre. Quita las MAC (también dentro de los textos), los nombres de los equipos, las notas (también la nota de la aprobación), el cliente y la ubicación, y cambia el nombre de la red. Las IP quedan.
   - Cada exportación queda en el registro de actividad (`cambios`, `linea-base`).
 - **Pruebas:** 5 unitarias (`tests/unit/topology-monitor-export.test.js`): las dos reglas (y cuándo no aplican), la comparación en los cuatro formatos, la anonimización en todos, la línea base y los esquemas IPC. La de integración de eventos suma la exportación de la comparación (Markdown y JSON anonimizado) y de la línea base con relevamientos reales, y el análisis de Seguridad con lo del monitoreo. La autoverificación exporta la comparación desde la pestaña (Markdown) y la línea base anonimizada. Las dos reglas de Seguridad no se ven en la autoverificación ni en la integración (127.0.0.1 no tiene gateway ni segmento de gestión): se prueban con datos de prueba en las unitarias.
+
+### 13.6 (2026-12-11)
+
+- **Versión 1.4.0.** `npm test` (442 pruebas: 438 pasan, 4 omitidas; autoverificación 145/145), `npm run test:package` y `npm run test:installer` aprobadas. Detalle y SHA-256 del instalador en [validacion.md §9](validacion.md#9-monitoreo-de-la-red-fase-13).
+- **Documentación de la versión:** README, manual, limitaciones (monitoreo), privacidad (línea base, avisos, programaciones y notificaciones), arquitectura, base de datos y registro de cambios.
+- **Pendiente:**
+  - la aceptación en la red del usuario (M-D8), con los pasos de validacion.md §9: una programación de al menos un día, un cambio provocado, la notificación real, la omisión por otra red y por batería, y el tamaño de la base para revisar la retención (M-D7);
+  - el monitoreo en Linux.

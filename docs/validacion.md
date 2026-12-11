@@ -125,3 +125,32 @@ Versión 1.3.0, Windows 11 (equipo de desarrollo), 2026-12-11.
 **Sin probar:** un equipo real (tipos de equipo, MIB parciales o con particularidades del fabricante, tablas de reenvío grandes, carga sobre la CPU del equipo consultado), SNMP en Linux (incluido `safeStorage` con y sin llavero) y la revisión visual de las pantallas nuevas (panel SNMP, columna del inventario, enlaces en el mapa).
 
 **Pasos de la aceptación pendiente:** en una red propia con un equipo con SNMP, cargar la credencial (preferentemente SNMPv3) en el panel SNMP, consultar el equipo con la autorización, y revisar el detalle de lo leído, la columna Switch y puerto del inventario, los enlaces y vecinos en el mapa, las VLAN observadas en Segmentación y los hallazgos SNMP en Seguridad. Anotar aquí lo que no coincida con la configuración real del equipo.
+
+## 9. Monitoreo de la red (fase 13)
+
+Versión 1.4.0, Windows 11 (equipo de desarrollo), 2026-12-11.
+
+| Verificación | Resultado |
+| --- | --- |
+| `npm test` (unitarias, integración y autoverificación de Electron) | 442 pruebas: 438 pasan, 0 fallan, 4 omitidas (las mismas de 1.3.0); pruebas del cliente SNMP con Electron 2/2; autoverificación de Electron 145/145 |
+| Relevamientos reales de 127.0.0.1 | Comparación con un servicio que se abre entre dos relevamientos, eventos y línea base, inventario, resumen y mapa, exportación de la comparación y de la línea base, y programación con un reloj falso (corrida hecha por el programador, postergación, batería, pausa, vencimiento) |
+| Autoverificación con la app real | Repetir, comparar, aprobar en la línea base, inventario y Panel; crear, pausar y reanudar una programación desde la interfaz; una corrida hecha por el programador real (con la próxima corrida adelantada); notificaciones en Configuración; exportación de la comparación y de la línea base |
+| Instalador de Windows 1.4.0 | `npm run test:package` (7 pasan, 1 omitida: el `.deb`) y `npm run test:installer` (6/6) aprobadas. `out/V-RAPTOR-Setup-1.4.0.exe`, SHA-256 `5075d85843501391cd566f3a65eb415d2ef0db92c915f8f34e33f097f3cba9bb` |
+| Pantallas | Revisadas con capturas de una base de muestra (relevamientos cargados con datos de prueba): pestaña Cambios, inventario, Panel, programación y Configuración |
+| Aceptación en la red del usuario (M-D8) | **Pendiente** |
+
+**Sin probar:** el monitoreo en una red real; la notificación real del sistema (en la autoverificación se registra sin mostrarse); las reglas de Seguridad del monitoreo con datos reales (127.0.0.1 no tiene gateway ni segmento de gestión: se prueban con datos de prueba); la verificación de red con un gateway real; el tamaño de la base con relevamientos frecuentes en una red real (M-D7); el monitoreo en Linux.
+
+**Pasos de la aceptación pendiente** (en la red propia, con la versión instalada):
+
+1. En Topología, relevar la red (con ping y TCP) y, en la pestaña Cambios, aprobar el inventario en la línea base.
+2. Programar relevamientos cada 1 hora con una vigencia de al menos dos días, desde ese relevamiento. Confirmar que la sección muestra la MAC del gateway esperada.
+3. Dejar la app abierta al menos un día. Provocar un cambio a propósito: conectar un equipo que no estaba (por ejemplo, un teléfono con la MAC aleatoria desactivada para esa red) o abrir un servicio en un equipo (por ejemplo, el escritorio remoto).
+4. Revisar:
+   - que aparezca la notificación del sistema, sin direcciones ni equipos;
+   - el aviso en la pestaña Cambios y en el Panel;
+   - la marca NUEVO en el mapa y el filtro de desconocidos;
+   - la comparación de los dos relevamientos y su exportación.
+5. Con la notebook en otra red (o sin conexión), confirmar que la corrida se omite con el motivo en *Últimas corridas omitidas*. Con el equipo a batería, que se omite por batería.
+6. Anotar el tamaño de `v-raptor.db` (en `%APPDATA%\V-RAPTOR`) antes y después del día de programación, para revisar la retención (M-D7).
+7. Anotar aquí lo que no coincida con lo que pasó en la red.

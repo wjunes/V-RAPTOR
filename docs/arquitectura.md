@@ -1,6 +1,6 @@
 # Arquitectura implementada
 
-> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 10 (2026-11-26) · versión 1.0.0 (2026-11-27) · versión 1.1.0 (2026-11-27), fase 11 (Linux): ver [Linux (Fase 11)](#linux-fase-11) · versión 1.2.0 (2026-12-10), fase 12: ver [Topología y segmentación](#topología-y-segmentación-fase-12) · versión 1.3.0 (2026-12-11), bloque 11 (SNMP de solo lectura).
+> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 10 (2026-11-26) · versión 1.0.0 (2026-11-27) · versión 1.1.0 (2026-11-27), fase 11 (Linux): ver [Linux (Fase 11)](#linux-fase-11) · versión 1.2.0 (2026-12-10), fase 12: ver [Topología y segmentación](#topología-y-segmentación-fase-12) · versión 1.3.0 (2026-12-11), bloque 11 (SNMP de solo lectura) · versión 1.4.0 (2026-12-11), fase 13 (monitoreo de la red).
 > La metodología de cada dato está en [metodologia-medicion.md](metodologia-medicion.md).
 
 ## Runtime verificado
