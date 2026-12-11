@@ -97,7 +97,7 @@ function coveredCount(block, spans) {
  */
 export function deriveSegments({ devices = [], runs = [], stored = [] }) {
   const segments = new Map();
-  const blank = (block) => ({ id: `s:${block.text}`, cidr: block.text, family: block.family, block, observed: false, declared: false, storedId: null, name: null, vlanId: null, vlanOrigin: null, notes: null, userGateway: null, interfaces: new Set(), gateways: new Set(), gatewaysByRun: [], scannedBy: [], deviceIds: [] });
+  const blank = (block) => ({ id: `s:${block.text}`, cidr: block.text, family: block.family, block, observed: false, declared: false, storedId: null, profileKey: null, name: null, vlanId: null, vlanOrigin: null, notes: null, userGateway: null, interfaces: new Set(), gateways: new Set(), gatewaysByRun: [], scannedBy: [], deviceIds: [] });
 
   // 1. Observados.
   for (const run of runs) {
@@ -125,7 +125,7 @@ export function deriveSegments({ devices = [], runs = [], stored = [] }) {
     if (!block) continue;
     const seg = segments.get(`s:${block.text}`) ?? blank(block);
     if (row.origin === 'user') seg.declared = true;
-    Object.assign(seg, { storedId: row.id, name: row.name, vlanId: row.vlanId, vlanOrigin: row.vlanOrigin, notes: row.notes, userGateway: seg.observed ? null : row.gateway });
+    Object.assign(seg, { storedId: row.id, profileKey: row.profileKey ?? null, name: row.name, vlanId: row.vlanId, vlanOrigin: row.vlanOrigin, notes: row.notes, userGateway: seg.observed ? null : row.gateway });
     segments.set(seg.id, seg);
   }
   // Solo los observados o declarados (una anotación huérfana de un observado que ya no aparece no cuenta).
@@ -180,7 +180,7 @@ export function criticalityOf(d) {
 }
 
 /** Equipo de uso general: estación de trabajo, IoT o MAC aleatoria (teléfonos y portátiles personales). */
-function generalUseReason(d) {
+export function generalUseReason(d) {
   const t = effectiveType(d);
   if (t === 'workstation' || t === 'iot') return `${t === 'workstation' ? 'estación de trabajo' : 'dispositivo IoT'}${d.userType ? ' (indicado por el usuario)' : ''}`;
   if (d.macRandom && t === 'unknown') return 'MAC aleatoria (habitual en teléfonos y portátiles personales)';
@@ -191,8 +191,10 @@ function generalUseReason(d) {
  * Análisis de segmentación de la red actual.
  * @param {{ devices: object[], runs: object[], stored?: object[], ipMacs?: { runId: number, startedAt: string, ip: string, mac: string }[] }} input
  */
-export function analyzeSegmentation({ devices = [], runs = [], stored = [], ipMacs = [] }) {
+export function analyzeSegmentation({ devices = [], runs = [], stored = [], ipMacs = [], snmp = null }) {
   const derived = deriveSegments({ devices, runs, stored });
+  // VLAN observadas de cada equipo (tabla de reenvío de los switches leídos por SNMP).
+  const vlansOf = (d) => new Set((d.snmp?.vlans ?? []).map((v) => v.vlan));
   const byId = new Map(devices.map((d) => [d.id, d]));
   // Primero los relevados; dentro de cada grupo, los observados antes que los declarados.
   const segList = [...derived.segments.values()].sort((a, b) => Number(b.scannedBy.length > 0) - Number(a.scannedBy.length > 0) || Number(b.observed) - Number(a.observed) || a.cidr.localeCompare(b.cidr, 'en', { numeric: true }));
@@ -280,19 +282,25 @@ export function analyzeSegmentation({ devices = [], runs = [], stored = [], ipMa
     const critical = members.map((d) => ({ d, c: criticalityOf(d) })).filter((x) => x.c?.value === 'critical');
     const general = members.map((d) => ({ d, why: generalUseReason(d) })).filter((x) => x.why && !critical.some((c) => c.d === x.d));
     if (critical.length && general.length) {
+      // La tabla de reenvío prueba que comparten VLAN (el mismo dominio de difusión).
+      const shared = [];
+      for (const c of critical) for (const g of general) for (const v of vlansOf(c.d)) if (vlansOf(g.d).has(v)) shared.push({ c, g, v });
+      const sharedVlans = [...new Set(shared.map((x) => x.v))].sort((a, b) => a - b);
+      const userCritical = critical.some((x) => x.c.origin === 'user');
       issue({
         id: `critical-in-general:${seg.cidr}`,
         rule: 'critical-in-general',
-        certainty: critical.some((x) => x.c.origin === 'user') ? 'probable' : 'possible',
+        certainty: shared.length ? (shared.some((x) => x.c.c.origin === 'user') ? 'confirmed' : 'probable') : userCritical ? 'probable' : 'possible',
         title: `Equipos críticos en un segmento de uso general (${label})`,
         detail: `${plural(critical.length, 'equipo crítico comparte', 'equipos críticos comparten')} la subred con ${plural(general.length, 'equipo de uso general', 'equipos de uso general')}.`,
         evidence: [
           ...critical.map((x) => `Crítico: ${deviceLabel(x.d)}, ${x.c.origin === 'user' ? 'según el usuario' : 'inferido por ser un servidor (posible)'}.`),
           ...general.slice(0, 8).map((x) => `Uso general: ${deviceLabel(x.d)}, ${x.why}.`),
           ...(general.length > 8 ? [`… y ${general.length - 8} equipo(s) de uso general más.`] : []),
+          ...(sharedVlans.length ? [`La tabla de reenvío de los switches muestra equipos críticos y de uso general en la VLAN ${sharedVlans.join(', ')} (SNMP).`] : []),
         ],
         segmentIds: [seg.id],
-        limitations: 'Estar en la misma subred no prueba que se puedan comunicar: el switch o el punto de acceso pueden aislar a los clientes. Este equipo no se cuenta como de uso general.',
+        limitations: 'Estar en la misma subred (o en la misma VLAN) no prueba que se puedan comunicar: el switch o el punto de acceso pueden aislar a los clientes. Este equipo no se cuenta como de uso general.',
       });
     }
 
@@ -317,6 +325,44 @@ export function analyzeSegmentation({ devices = [], runs = [], stored = [], ipMa
     );
   }
 
+  // VLAN observadas por SNMP y su relación con las subredes (inferida: una subred no es una VLAN).
+  const observedVlans = (snmp?.vlans ?? []).map((v) => {
+    const counts = new Map();
+    for (const id of v.deviceIds) {
+      const segId = derived.assignment.get(id);
+      if (segId) counts.set(segId, (counts.get(segId) ?? 0) + 1);
+    }
+    const subnets = [...counts]
+      .map(([segmentId, n]) => ({ segmentId, cidr: (derived.segments.get(segmentId) ?? derived.groups.get(segmentId))?.cidr ?? null, devices: n }))
+      .sort((a, b) => b.devices - a.devices);
+    return { id: v.id, name: v.names[0] ?? null, names: v.names, switches: v.switches, deviceIds: v.deviceIds, unknownMacs: v.unknownMacs, subnets, origin: 'observed' };
+  });
+  const vlansBySegment = new Map();
+  for (const seg of segList) {
+    const counts = new Map();
+    let known = 0;
+    for (const id of seg.deviceIds) {
+      const set = vlansOf(byId.get(id));
+      if (set.size) known++;
+      for (const v of set) counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+    if (!counts.size) continue;
+    const list = [...counts].map(([vlan, n]) => ({ vlan, devices: n })).sort((a, b) => b.devices - a.devices || a.vlan - b.vlan);
+    vlansBySegment.set(seg.id, { list, known, total: seg.deviceIds.length });
+    if (seg.vlanId && !counts.has(seg.vlanId)) {
+      issue({
+        id: `vlan-mismatch:${seg.cidr}`,
+        rule: 'vlan-mismatch',
+        certainty: 'probable',
+        title: `La VLAN de ${seg.cidr} no coincide con la observada`,
+        detail: `Se indicó la VLAN ${seg.vlanId}, pero la tabla de reenvío de los switches ubica a los equipos de esta subred en ${list.map((x) => `la VLAN ${x.vlan}`).join(' y ')}.`,
+        evidence: [`VLAN indicada: ${seg.vlanId}${seg.vlanOrigin === 'user' ? ' (por el usuario)' : ''}.`, ...list.map((x) => `VLAN ${x.vlan}: ${plural(x.devices, 'equipo', 'equipos')} de ${known} con VLAN observada (SNMP).`)],
+        segmentIds: [seg.id],
+        limitations: 'La relación entre una subred y una VLAN se infiere de los equipos vistos; un equipo con dos interfaces o un router en un troncal puede aparecer en varias VLAN.',
+      });
+    }
+  }
+
   // La misma VLAN en varios segmentos.
   const byVlan = new Map();
   for (const s of segList) if (s.vlanId) byVlan.set(s.vlanId, [...(byVlan.get(s.vlanId) ?? []), s]);
@@ -330,14 +376,17 @@ export function analyzeSegmentation({ devices = [], runs = [], stored = [], ipMa
   issues.sort((a, b) => order[a.level] - order[b.level] || certaintyOrder[a.certainty] - certaintyOrder[b.certainty] || a.id.localeCompare(b.id));
 
   return {
-    segments: segList.map((s) => publicSegment(s)),
+    segments: segList.map((s) => ({ ...publicSegment(s), observedVlans: vlansBySegment.get(s.id) ?? null })),
+    observedVlans,
     groups: [...derived.groups.values()].map((g) => ({ id: g.id, kind: g.kind, cidr: g.cidr, label: containerLabel(g), deviceIds: g.deviceIds })),
     assignment: Object.fromEntries(derived.assignment),
     issues,
     gaps,
     notes: [
-      'Una subred no equivale a una VLAN. Las VLAN que se muestran son las que indicó el usuario (configuradas); V-RAPTOR no las verifica.',
-      'Las VLAN observadas llegan con la lectura de switches por SNMP (versión 1.3.0).',
+      'Una subred no equivale a una VLAN. La VLAN de cada segmento es la que indicó el usuario (configurada).',
+      snmp?.available
+        ? 'Las VLAN observadas salen de la lectura SNMP de los switches; la relación entre una subred y una VLAN es inferida, por los equipos de la subred vistos en esa VLAN.'
+        : 'Sin lecturas SNMP no hay VLAN observadas: las de los segmentos no están verificadas.',
       'Desde un solo equipo no se ve si hay filtrado entre segmentos ni entre equipos del mismo segmento.',
     ],
   };
@@ -357,6 +406,7 @@ function publicSegment(s) {
     observed: s.observed,
     declared: s.declared,
     annotated: s.storedId !== null,
+    profileKey: s.profileKey,
     name: s.name,
     vlan: s.vlanId ? { id: s.vlanId, origin: s.vlanOrigin } : null,
     notes: s.notes,

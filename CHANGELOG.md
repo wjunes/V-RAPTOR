@@ -9,7 +9,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 - **SNMP** (fase 12, bloque 11, en curso; ver [la especificación](docs/fase-12-bloque-11-snmp-especificacion.md)):
   - 11.1: dependencia `net-snmp` 3.29.3 (MIT) y cliente SNMPv2c/v3 de **solo lectura** (GET, GETNEXT, GETBULK y recorrido de tablas) con ritmo, límite de valores, cancelación y errores sin datos sensibles. Todavía no se usa desde la interfaz.
   - 11.2: migración v5 de la base (corridas y observaciones SNMP, credenciales) y **credenciales SNMP** por red con los secretos cifrados por `safeStorage`; sin almacén seguro no se guardan. La interfaz nunca recibe el secreto. Canales `snmp:*`; todavía sin pantalla.
-  - 11.3: lectura de las MIB estándar (sistema, interfaces, direcciones, ARP, bridge, VLAN, tabla de reenvío, LLDP y CDP) y **corrida SNMP** de solo lectura con autorización registrada, destinos privados (hasta 32), un equipo a la vez, límites, cancelación y credencial guardada o sin guardar. Se guarda lo leído; todavía no cambia el inventario ni el mapa.
+  - 11.3: lectura de las MIB estándar (sistema, interfaces, direcciones, ARP, bridge, VLAN, tabla de reenvío, LLDP y CDP) y **corrida SNMP** de solo lectura con autorización registrada, destinos privados (hasta 32), un equipo a la vez, límites, cancelación y credencial guardada o sin guardar. Se guarda lo leído.
+  - 11.4: lo leído entra en el **modelo** (se deriva al leer): tipo del equipo consultado (switch, router o switch de capa 3, *probable*), MAC de la tabla ARP para equipos conocidos solo por IP, **enlaces físicos** por LLDP/CDP (confirmados) y por la tabla de reenvío (probables o inferidos), ubicación de cada equipo (switch y puerto), **VLAN observadas** con su subred inferida, discrepancia con la VLAN indicada y hallazgos nuevos (SNMPv2c, comunidad por defecto, usuarios en la VLAN de gestión, equipos finales en la VLAN 1). La interfaz llega en 11.5.
 
 ## [1.2.0] - 2026-12-10
 

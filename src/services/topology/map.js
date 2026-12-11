@@ -24,6 +24,7 @@ import { containerLabel, deriveSegments, effectiveType, isSelfDevice } from './s
 
 export const LINK_STYLE = Object.freeze({
   physical: { label: 'Físico confirmado', width: 3, dash: null },
+  'physical-probable': { label: 'Físico probable', width: 3, dash: '8 3' },
   logical: { label: 'Lógico confirmado', width: 1.5, dash: null },
   inferred: { label: 'Inferido', width: 1.5, dash: '6 4' },
   unknown: { label: 'Desconocido', width: 1.5, dash: '2 4' },
@@ -46,12 +47,13 @@ export const TYPE_LABEL = {
 const CERTAINTY_LABEL = { confirmed: 'confirmado', probable: 'probable', possible: 'posible', unverifiable: 'no verificable' };
 
 /**
- * @param {{ devices: object[], runs: object[], segments?: object[] }} input
- *   repo.listDevices, repo.listRuns (más reciente primero) y repo.listSegments (datos del usuario)
+ * @param {{ devices: object[], runs: object[], segments?: object[], snmp?: object|null }} input
+ *   repo.listDevices (o applySnmp), repo.listRuns (más reciente primero), repo.listSegments
+ *   (datos del usuario) y el modelo SNMP de applySnmp
  * @param {{ types?: string[]|null, segments?: string[]|null, vlans?: number[]|null }} [filter]
  *   null = todos; [] = ninguno. En vlans, 0 = sin VLAN indicada.
  */
-export function buildTopologyModel({ devices, runs, segments: stored = [] }, filter = {}) {
+export function buildTopologyModel({ devices, runs, segments: stored = [], snmp = null }, filter = {}) {
   // 1. Segmentos (observados y declarados), grupos y pertenencia: los mismos que en la pestaña Segmentación.
   const derived = deriveSegments({ devices: devices ?? [], runs: runs ?? [], stored });
   const segments = derived.segments;
@@ -142,6 +144,18 @@ export function buildTopologyModel({ devices, runs, segments: stored = [] }, fil
     }
   }
 
+  // Enlaces físicos e inferidos de las lecturas SNMP, entre equipos que se muestran.
+  const shownIds = new Set(nodes.map((n) => n.id));
+  let snmpLinks = 0;
+  for (const l of snmp?.links ?? []) {
+    if (l.from.deviceId === null || l.to.deviceId === null) continue;
+    const from = `d:${l.from.deviceId}`;
+    const to = `d:${l.to.deviceId}`;
+    if (!shownIds.has(from) || !shownIds.has(to)) continue;
+    snmpLinks++;
+    links.push({ from, to, kind: l.kind === 'physical' && l.certainty === 'probable' ? 'physical-probable' : l.kind, certainty: l.certainty, source: l.source, fromPort: l.from.port, toPort: l.to.port, basis: l.basis });
+  }
+
   const vlanText = (c) => (c.vlanId ? `VLAN ${c.vlanId} (configurada por el usuario, no verificada).` : 'No se sabe si es una VLAN.');
   const containerOut = visibleContainers.map((c) => ({
     id: c.id,
@@ -173,8 +187,11 @@ export function buildTopologyModel({ devices, runs, segments: stored = [] }, fil
     allSegments: allContainers.map((c) => ({ id: c.id, label: containerLabel(c) })),
     allVlans: [...new Set(allContainers.map(vlanOf))].sort((a, b) => a - b),
     counts: { devices: deviceNodes.filter((n) => n.deviceId !== null).length, shown: nodes.filter((n) => n.deviceId !== null).length },
+    snmp: snmp?.available ? { unsurveyed: snmp.unsurveyed, notInInventory: snmp.notInInventory, links: snmpLinks } : null,
     notes: [
-      'No hay enlaces físicos: requieren leer los switches por SNMP (versión 1.3.0).',
+      snmp?.available
+        ? `Enlaces físicos de las lecturas SNMP: ${snmpLinks} entre equipos del mapa${snmp.unsurveyed.length ? `, más ${snmp.unsurveyed.length} vecino(s) LLDP/CDP no relevado(s)` : ''}. Un enlace probable puede tener un switch no administrable o un AP en el medio.`
+        : 'No hay enlaces físicos: requieren leer los switches por SNMP.',
       'Las subredes son las de las interfaces de este equipo en cada relevamiento, más las que declaró el usuario; una subred no equivale a una VLAN.',
     ],
   };
@@ -226,6 +243,8 @@ export function layoutTopology(model, L = LAYOUT) {
     const center = (gws[0].x + gws.at(-1).x + L.nodeW) / 2;
     pos.set('internet', { x: center - L.nodeW / 2, y: L.internetY, w: L.nodeW, h: L.nodeH - 10 });
   }
+  // Con enlaces físicos, la leyenda suma dos entradas.
+  if (model.links.some((l) => l.kind === 'physical' || l.kind === 'physical-probable')) width = Math.max(width, 2 * L.margin + 5 * 170);
   const height = maxBottom + L.margin + L.legendH;
   return { width: Math.ceil(width), height: Math.ceil(height), positions: pos };
 }
@@ -320,7 +339,7 @@ export function renderTopologySvg(model, layout, { title, generatedAt = null }) 
   const ly = layout.height - LAYOUT.legendH + 18;
   out.push(`<g class="tm-legend" aria-hidden="true">`);
   let lx = LAYOUT.margin;
-  for (const kind of ['logical', 'inferred', 'unknown']) {
+  for (const kind of [...(model.links.some((l) => l.kind === 'physical' || l.kind === 'physical-probable') ? ['physical', 'physical-probable'] : []), 'logical', 'inferred', 'unknown']) {
     const s = LINK_STYLE[kind];
     out.push(`<line class="tm-link tm-link-${kind}" x1="${lx}" y1="${ly}" x2="${lx + 36}" y2="${ly}" stroke="${kind === 'unknown' ? COLORS.unknown : COLORS.link}" stroke-width="${s.width}"${s.dash ? ` stroke-dasharray="${s.dash}"` : ''}/>`);
     out.push(`<text class="tm-sub" x="${lx + 44}" y="${ly + 4}" font-size="11" fill="${COLORS.muted}">${esc(s.label)}</text>`);

@@ -120,7 +120,7 @@ No se avanza sin validar el anterior.
 | 11.1 ✔ | Dependencia `net-snmp`, módulo de solo lectura, agente de prueba local, documentación de la dependencia. **Hecho** (2026-12-11): ver §13 |
 | 11.2 ✔ | Migración v5 y credenciales con `safeStorage` (IPC, repositorio, pruebas). **Hecho** (2026-12-11): ver §13 |
 | 11.3 ✔ | Consulta e interpretación de las MIB de la §4; corrida SNMP con autorización, límites y cancelación. **Hecho** (2026-12-11): ver §13 |
-| 11.4 | Modelo: tipo del equipo, enlaces físicos, VLAN observadas, tabla ARP del router, detecciones y hallazgos |
+| 11.4 ✔ | Modelo: tipo del equipo, enlaces físicos, VLAN observadas, tabla ARP del router, detecciones y hallazgos. **Hecho** (2026-12-11): ver §13 |
 | 11.5 | Interfaz: panel SNMP, inventario, mapa, segmentación y seguridad |
 | 11.6 | Planificador, plan y exportaciones con los datos SNMP |
 | 11.7 | Validación final y aceptación; versión 1.3.0 |
@@ -214,3 +214,44 @@ No se avanza sin validar el anterior.
   - `npm test`: 396 pruebas, 392 pasan y 4 se omiten (las mismas); `test:package` aprobado.
 - **Corrección en la interfaz:** la vista de relevamiento ignoraba solo los eventos de aislamiento. Los de SNMP rompían su barra de progreso (lo detectó la autoverificación). Ahora solo atiende los de relevamiento.
 
+### 11.4 (2026-12-11)
+
+- **Decisión de diseño: se deriva al leer, no se guarda.** El modelo SNMP (`services/snmp/model.js`, `applySnmp`, puro) se calcula cada vez desde la última lectura SNMP de cada IP (`listSnmpReadings` del repositorio). No escribe en `devices` ni en `links`: así una lectura nueva o un relevamiento nuevo lo cambian sin migrar datos, y lo observado en la base (las observaciones) sigue siendo la única fuente. La tabla `links` queda para un uso futuro.
+- **Tipo del equipo consultado:**
+  - con puertos de bridge, switch *probable*; con `ipForwarding` = 1, router *probable*; con las dos cosas, switch de capa 3 *probable*;
+  - queda como evidencia `snmp` del equipo;
+  - el tipo que indicó el usuario y un tipo inferido *confirmado* tienen prioridad;
+  - el equipo se asocia al inventario por la IP consultada; un equipo leído que no está en el inventario se informa ("releve su subred").
+- **Tabla ARP de los equipos leídos:** agrega la MAC a equipos del inventario que no la tenían (origen `snmp-arp`, con evidencia). Si dos lecturas dan MAC distintas para la misma IP, no se agrega.
+- **Enlaces:**
+  - LLDP o CDP: físico *confirmado*, asociado por MAC de chasis o de puerto, dirección de administración o chasis de tipo dirección de red. Si los dos extremos lo informan, queda un solo enlace con los dos puertos. Un vecino que no está en el inventario queda como "vecino LLDP no relevado", con sus datos.
+  - Tabla de reenvío, en un puerto sin vecino LLDP/CDP: una sola MAC, físico *probable*; varias, *inferido* ("N equipos; posible switch no administrable o AP"). Si la tabla de reenvío se leyó incompleta, la única MAC de un puerto también queda como *inferido*.
+  - Las MAC de un puerto con vecino (troncal) no ubican equipos; las propias del switch y las entradas `self` o `invalid` no cuentan.
+  - Cada equipo final lleva su ubicación: switch, puerto (con el nombre de la interfaz), VLAN y certeza.
+- **VLAN:**
+  - las de `dot1qVlanStaticTable`, por switch, con nombre y puertos con y sin etiqueta;
+  - la VLAN de cada equipo, por su MAC en la tabla de reenvío (en cualquier puerto, también troncales);
+  - las MAC sin relevar de cada VLAN se cuentan.
+- **Segmentación:**
+  - tabla de VLAN observadas con las subredes de sus equipos (relación *inferida*, con la cantidad de equipos);
+  - cada segmento lleva sus VLAN observadas;
+  - detección nueva `vlan-mismatch` (*probable*) cuando la VLAN indicada no aparece entre las observadas de sus equipos;
+  - críticos con uso general: *confirmado* si la tabla de reenvío los muestra en la misma VLAN y la criticidad la indicó el usuario; *probable* si la criticidad es inferida.
+- **Seguridad:** reglas nuevas, con la estructura de 1.2.0:
+  - `snmp-v2c` (media, confirmada);
+  - `snmp-default-community` (alta, confirmada; se aclara que se sabe porque el usuario cargó esa credencial);
+  - `untrusted-in-management-vlan` (media): equipos de uso general, o de un segmento de usuarios o invitados, vistos en la VLAN de un segmento con perfil de gestión o de infraestructura;
+  - `vlan1-endpoints` (baja, informativa).
+  - Además, "críticos en segmentos de usuarios" pasa a severidad alta cuando la detección está confirmada.
+- **Mapa:**
+  - enlaces físicos confirmados, físicos probables (línea con trazos, entrada `physical-probable` de la leyenda) e inferidos entre equipos del mapa, con el puerto de cada extremo;
+  - la leyenda suma las dos entradas físicas solo si hay enlaces físicos;
+  - la nota cambia según haya o no lecturas SNMP;
+  - los vecinos no relevados van en `model.snmp` para la interfaz (11.5).
+  - El dibujo de esos enlaces es provisorio: 11.5 lo revisa en la interfaz.
+- **Integración:** `main/topology.js` (`currentDevices`) aplica el modelo al inventario, el mapa, la segmentación, la seguridad y el contexto del planificador. Sin lecturas SNMP, todo queda como en 1.2.0.
+- **Pruebas:**
+  - unitarias (`tests/unit/snmp-model.test.js`): tipo, prioridad del usuario, ARP, cada clase de enlace, troncal, tabla incompleta, LLDP informado por los dos extremos, VLAN y subredes, discrepancia, críticos confirmados, reglas de seguridad, mapa y filtro;
+  - integración: corrida SNMP contra el agente y después inventario, segmentación, seguridad y mapa, verificando que el inventario de la base no cambia;
+  - autoverificación: el inventario y la segmentación de la app real usan lo leído (125 de 125).
+  - `npm test`: 407 pruebas, 403 pasan y 4 se omiten (las mismas).

@@ -10,11 +10,13 @@
  * - Red actual: sale de la segmentación (bloque 5), de los puertos abiertos del inventario y de
  *   las verificaciones de aislamiento. Lo único que confirma un fallo de aislamiento desde un solo
  *   equipo es una conexión que funciona desde el segmento que debería estar aislado.
+ * - SNMP (bloque 11.4): la versión y la credencial con que respondió cada equipo leído, y las VLAN
+ *   observadas en la tabla de reenvío de los switches.
  * - Propuesta: sale del documento (bloque 6) y de los perfiles. Lo que dice el documento está
  *   confirmado (es el diseño); si se cumplirá en la red, no se sabe hasta implementarlo.
  */
 import { parseIp, specialRangesOf, parseCidr, isPrivateScope } from '../../core/cidr.js';
-import { criticalityOf, deviceLabel, effectiveType, isSelfDevice } from './segmentation.js';
+import { criticalityOf, deviceLabel, effectiveType, generalUseReason, isSelfDevice } from './segmentation.js';
 import { SERVICES } from './planner.js';
 import { mapLimit } from './discovery.js';
 import { localDay } from '../../core/dates.js';
@@ -34,6 +36,10 @@ export const SECURITY_RULES = Object.freeze({
   'no-access-log': 'Sin registro de accesos',
   'isolation-breach': 'Aislamiento no efectivo (verificado)',
   'isolation-verified': 'Aislamiento verificado',
+  'snmp-v2c': 'SNMP sin cifrar (v2c)',
+  'snmp-default-community': 'Comunidad SNMP por defecto',
+  'untrusted-in-management-vlan': 'Equipos de usuarios o invitados en la VLAN de gestión',
+  'vlan1-endpoints': 'Equipos finales en la VLAN 1',
 });
 
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
@@ -186,7 +192,7 @@ function isolationFindings(isoRuns) {
  * @param {{ devices: object[], segmentation: object, isolationRuns?: object[], runs?: object[] }} input
  *   segmentation: resultado de analyzeSegmentation · isolationRuns: corridas kind = 'isolation'
  */
-export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRuns = [], runs = [] }) {
+export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRuns = [], runs = [], snmp = null }) {
   const out = [];
   const byId = new Map(devices.map((d) => [d.id, d]));
   const lastRunDate = new Map(runs.map((r) => [r.id, r.startedAt]));
@@ -200,7 +206,7 @@ export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRu
           title: i.title,
           description: `${i.detail} Si un equipo de uso general se infecta o lo usa alguien no autorizado, llega directamente a los críticos.`,
           evidence: i.evidence,
-          severity: i.certainty === 'probable' ? 'high' : 'medium',
+          severity: i.certainty === 'confirmed' || i.certainty === 'probable' ? 'high' : 'medium',
           certainty: i.certainty,
           impact: 'Los equipos críticos quedan expuestos a todo lo que pase en los equipos de uso general.',
           recommendation: 'Llevar los equipos críticos a un segmento propio y permitir solo los servicios que los usuarios necesitan (Planificador).',
@@ -272,7 +278,105 @@ export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRu
   }
 
   out.push(...isolationFindings(isolationRuns));
+  if (snmp?.available) out.push(...snmpFindings({ devices, segmentation, snmp }));
   return sortFindings(out);
+}
+
+/** Hallazgos de las lecturas SNMP (§5 de la especificación del bloque 11). */
+function snmpFindings({ devices, segmentation, snmp }) {
+  const out = [];
+  const byId = new Map(devices.map((d) => [d.id, d]));
+  const label = (q) => (q.deviceId && byId.get(q.deviceId) ? deviceLabel(byId.get(q.deviceId)) : `${q.system.name ? `${q.system.name} ` : ''}${q.ip}`);
+  const at = (q) => `lectura SNMP del ${dateOf(q.observedAt)}`;
+
+  for (const q of snmp.queried) {
+    if (q.credential?.version !== '2c') continue;
+    const refs = q.deviceId ? { devices: [q.deviceId] } : {};
+    if (q.credential.defaultCommunity) {
+      out.push(
+        finding({
+          rule: 'snmp-default-community',
+          fingerprint: `snmp-default-community:${q.ip}`,
+          title: `${label(q)} responde por SNMP con la comunidad «${q.credential.defaultCommunity}»`,
+          description: 'La comunidad que funcionó es una de las conocidas por defecto: cualquiera en la red puede leer la configuración del equipo, y si además permite escritura, cambiarla.',
+          evidence: [`Respondió con la credencial «${q.credential.name ?? 'sin guardar'}» (SNMPv2c, comunidad conocida por defecto) en la ${at(q)}.`],
+          severity: 'high',
+          certainty: 'confirmed',
+          impact: 'Expone interfaces, VLAN, vecinos y equipos conectados; es lo primero que se prueba en un ataque.',
+          recommendation: 'Cambiar la comunidad por una larga y propia o, mejor, pasar a SNMPv3 con autenticación y cifrado; limitar el acceso SNMP a la red de gestión.',
+          limitations: 'Se sabe porque el usuario cargó esa credencial; V-RAPTOR no prueba comunidades por su cuenta. No se verificó si permite escritura.',
+          refs,
+        }),
+      );
+    }
+    out.push(
+      finding({
+        rule: 'snmp-v2c',
+        fingerprint: `snmp-v2c:${q.ip}`,
+        title: `${label(q)} responde por SNMPv2c`,
+        description: 'En SNMPv2c la comunidad viaja en texto claro: quien capture el tráfico la obtiene.',
+        evidence: [`Respondió por SNMPv2c en la ${at(q)}.`],
+        severity: 'medium',
+        certainty: 'confirmed',
+        impact: 'Con la comunidad, cualquiera en el camino puede leer los datos del equipo.',
+        recommendation: 'Usar SNMPv3 con autenticación y cifrado (authPriv), y desactivar v1/v2c si nada los necesita.',
+        limitations: 'Se confirmó que responde por v2c con la credencial cargada; puede responder también por v3.',
+        refs,
+      }),
+    );
+  }
+
+  // VLAN de los segmentos de gestión (perfil indicado por el usuario).
+  const mgmt = new Map();
+  for (const sgm of segmentation.segments ?? []) if (sgm.vlan?.id && ['management', 'infrastructure'].includes(sgm.profileKey)) mgmt.set(sgm.vlan.id, sgm);
+  const userSegIds = new Set((segmentation.segments ?? []).filter((x) => ['users', 'guests'].includes(x.profileKey)).map((x) => x.id));
+  const assignment = segmentation.assignment ?? {};
+  for (const [vlan, sgm] of mgmt) {
+    const hits = devices
+      .filter((d) => !isSelfDevice(d) && (d.snmp?.vlans ?? []).some((v) => v.vlan === vlan))
+      .map((d) => ({ d, why: userSegIds.has(assignment[d.id]) ? 'su IP está en un segmento de usuarios o invitados' : generalUseReason(d) }))
+      .filter((x) => x.why);
+    if (!hits.length) continue;
+    out.push(
+      finding({
+        rule: 'untrusted-in-management-vlan',
+        fingerprint: `untrusted-in-management-vlan:${vlan}`,
+        title: `Equipos de usuarios o invitados en la VLAN ${vlan} (gestión)`,
+        description: `La VLAN ${vlan} es la del segmento de gestión ${sgm.name ?? sgm.cidr}, pero la tabla de reenvío muestra en ella ${hits.length} equipo(s) que no son de gestión.`,
+        evidence: hits.slice(0, 10).map((x) => `${deviceLabel(x.d)}: ${x.why}; visto en la VLAN ${vlan} (SNMP).`).concat(hits.length > 10 ? [`… y ${hits.length - 10} más.`] : []),
+        severity: 'medium',
+        certainty: 'confirmed',
+        impact: 'Desde la VLAN de gestión se llega a las interfaces de administración de la red.',
+        recommendation: 'Mover esos equipos a su VLAN (puerto de acceso o SSID) y dejar en la de gestión solo los equipos de administración.',
+        limitations: 'La VLAN de gestión es la que indicó el usuario para ese segmento. El tipo de los equipos puede ser inferido.',
+        refs: { segments: [sgm.id], devices: hits.map((x) => x.d.id) },
+      }),
+    );
+  }
+
+  // VLAN 1 con equipos finales.
+  const v1 = snmp.vlans.find((v) => v.id === 1);
+  if (v1) {
+    const finals = v1.deviceIds.map((id) => byId.get(id)).filter((d) => d && !isSelfDevice(d) && !['router', 'switch', 'firewall', 'access-point'].includes(effectiveType(d)));
+    if (finals.length || v1.unknownMacs) {
+      out.push(
+        finding({
+          rule: 'vlan1-endpoints',
+          fingerprint: 'vlan1-endpoints:1',
+          title: 'Equipos finales en la VLAN 1',
+          description: `La VLAN 1 (la predeterminada de los switches) tiene ${finals.length} equipo(s) final(es) del inventario${v1.unknownMacs ? ` y ${v1.unknownMacs} MAC sin relevar` : ''}.`,
+          evidence: [...finals.slice(0, 10).map((d) => `${deviceLabel(d)} en la VLAN 1 (SNMP).`), ...(finals.length > 10 ? [`… y ${finals.length - 10} más.`] : []), `Switches: ${v1.switches.map((x) => x.name ?? x.ip).join(', ') || 'los leídos'}.`],
+          severity: 'low',
+          certainty: 'confirmed',
+          impact: 'La VLAN 1 suele ser la nativa de los troncales y la de gestión por defecto: mezclar en ella equipos finales facilita el salto de VLAN y el acceso a la gestión.',
+          recommendation: 'Usar VLAN propias para los equipos finales y dejar la VLAN 1 sin uso.',
+          limitations: 'En redes pequeñas sin VLAN es lo habitual; es informativo.',
+          refs: { devices: finals.map((d) => d.id) },
+        }),
+      );
+    }
+  }
+  return out;
 }
 
 /* ---------- Propuesta ---------- */

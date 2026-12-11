@@ -34,6 +34,7 @@ import { BUILTIN_PROFILES, ENDPOINTS, PROFILE_DEFAULTS, SERVICES, TRUST_LEVELS, 
 import { localDay } from '../core/dates.js';
 import { createClient as defaultSnmpClient } from '../services/snmp/client.js';
 import { SNMP_LIMITS, runSnmp, runStatus, validateSnmpTargets } from '../services/snmp/run.js';
+import { applySnmp } from '../services/snmp/model.js';
 
 const JOB_TIMEOUT_MS = 20 * 60 * 1000;
 const OS_NAME = { win32: 'Windows', linux: 'Linux' };
@@ -242,9 +243,18 @@ export function createTopologyService({
     return network;
   }
 
+  /**
+   * Inventario con lo derivado de las lecturas SNMP (bloque 11.4): tipo de los equipos consultados,
+   * MAC por la tabla ARP, ubicación (switch y puerto) y VLAN observadas. Se calcula al leer; no se guarda.
+   */
+  function currentDevices(networkId) {
+    return applySnmp({ devices: repo.listDevices(networkId), readings: repo.listSnmpReadings(networkId) });
+  }
+
   function buildMap(networkId, filter) {
     const network = requireNetwork(networkId);
-    const model = buildTopologyModel({ devices: repo.listDevices(networkId), runs: repo.listRuns(networkId), segments: repo.listSegments(networkId) }, filter);
+    const { devices, model: snmp } = currentDevices(networkId);
+    const model = buildTopologyModel({ devices, runs: repo.listRuns(networkId), segments: repo.listSegments(networkId), snmp }, filter);
     const layout = layoutTopology(model);
     const title = `Topología lógica: ${network.name}${network.client ? ` (${network.client})` : ''}`;
     return { network, model, layout, svg: renderTopologySvg(model, layout, { title, generatedAt: now().toISOString() }) };
@@ -279,11 +289,11 @@ export function createTopologyService({
 
   function getSecurity({ networkId }) {
     requireNetwork(networkId);
-    const devices = repo.listDevices(networkId);
+    const { devices, model: snmp } = currentDevices(networkId);
     const runs = repo.listRuns(networkId);
     const isolationRuns = repo.listRuns(networkId, { kind: 'isolation', limit: 100 });
-    const segmentation = analyzeSegmentation({ devices, runs, stored: repo.listSegments(networkId), ipMacs: repo.listIpMacs(networkId) });
-    const findings = repo.syncFindings({ networkId, scope: 'current', runId: runs[0]?.id ?? null }, analyzeCurrentSecurity({ devices, segmentation, isolationRuns, runs }));
+    const segmentation = analyzeSegmentation({ devices, runs, stored: repo.listSegments(networkId), ipMacs: repo.listIpMacs(networkId), snmp });
+    const findings = repo.syncFindings({ networkId, scope: 'current', runId: runs[0]?.id ?? null }, analyzeCurrentSecurity({ devices, segmentation, isolationRuns, runs, snmp }));
     const active = findings.filter((f) => f.status === 'open' || f.status === 'accepted');
     // Destinos sugeridos para la verificación: gateways, equipos críticos y de infraestructura del inventario.
     const suggestions = devices
@@ -535,12 +545,12 @@ export function createTopologyService({
 
   function getSegmentation({ networkId }) {
     requireNetwork(networkId);
-    const devices = repo.listDevices(networkId);
-    const result = analyzeSegmentation({ devices, runs: repo.listRuns(networkId), stored: repo.listSegments(networkId), ipMacs: repo.listIpMacs(networkId) });
+    const { devices, model: snmp } = currentDevices(networkId);
+    const result = analyzeSegmentation({ devices, runs: repo.listRuns(networkId), stored: repo.listSegments(networkId), ipMacs: repo.listIpMacs(networkId), snmp });
     const byId = new Map(devices.map((d) => [d.id, d]));
     const brief = (id) => {
       const d = byId.get(id);
-      return { id, ip: d.ip, name: d.userName ?? d.hostname ?? null, type: d.userType ?? d.inferredType ?? 'unknown', typeOrigin: d.userType ? 'user' : 'inferred', criticality: d.userCriticality ?? null };
+      return { id, ip: d.ip, name: d.userName ?? d.hostname ?? null, type: d.userType ?? d.inferredType ?? 'unknown', typeOrigin: d.userType ? 'user' : 'inferred', criticality: d.userCriticality ?? null, vlans: (d.snmp?.vlans ?? []).map((v) => v.vlan) };
     };
     return { ...result, segments: result.segments.map((s) => ({ ...s, devices: s.deviceIds.map(brief) })), groups: result.groups.map((g) => ({ ...g, devices: g.deviceIds.map(brief) })) };
   }
@@ -565,7 +575,7 @@ export function createTopologyService({
   }
 
   function listDevicesWithSegment({ networkId }) {
-    const devices = repo.listDevices(networkId);
+    const { devices } = currentDevices(networkId);
     const derived = deriveSegments({ devices, runs: repo.listRuns(networkId), stored: repo.listSegments(networkId) });
     const containers = new Map([...derived.segments.values()].map((s) => [s.id, { ...s, kind: 'segment' }]).concat([...derived.groups.values()].map((g) => [g.id, g])));
     return devices.map((d) => {
@@ -594,7 +604,7 @@ export function createTopologyService({
 
   /** Lo que la validación y las sugerencias necesitan de la red actual. */
   function planningContext(networkId) {
-    const devices = repo.listDevices(networkId);
+    const { devices } = currentDevices(networkId);
     const runs = repo.listRuns(networkId);
     const stored = repo.listSegments(networkId);
     const derived = deriveSegments({ devices, runs, stored });

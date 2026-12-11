@@ -181,3 +181,48 @@ test('cancelación: los equipos que faltaban quedan como cancelados', async () =
   assert.equal(run.status, 'cancelled');
   assert.deepEqual(run.details.targets.map((t) => t.status), ['cancelled', 'cancelled']);
 });
+
+test('modelo (11.4): lo leído entra en inventario, segmentación, seguridad y mapa, sin guardarse en el inventario', async () => {
+  const { service, repo, finished, networkId } = setup();
+  // Relevamiento previo (datos de prueba): el agente, un equipo conocido solo por IP y el router.
+  const at = '2026-12-11T09:00:00.000Z';
+  const dev = (ip, mac, type = null, certainty = null) => ({ ip, mac, macRandom: false, hostname: null, type, typeCertainty: certainty, os: null, osCertainty: null, evidence: [] });
+  repo.saveRun(
+    { networkId, startedAt: at, durationMs: 1000, status: 'completed', scope: [{ kind: 'subnet', text: '10.0.0.0/24', connected: true, interfaceName: 'Ethernet', family: 4 }], addressCount: 254, methods: ['passive', 'icmp'], authorizedBy: 'Prueba', details: { subnets: [{ interfaceName: 'Ethernet', type: 'ethernet', ipv4: ['10.0.0.5/24'], gateways: ['10.0.0.1'] }] } },
+    { devices: [dev('127.0.0.1', null), dev('10.0.0.10', null, 'workstation', 'probable'), dev('10.0.0.1', SWITCH.routerMac, 'router', 'confirmed')] },
+  );
+  const before = repo.listDevices(networkId);
+
+  const { jobId } = await service.startSnmp({ networkId, targets: [{ ip: '127.0.0.1', credentialId: null }], credential: { version: '2c', community: COMMUNITY }, authorization: AUTH });
+  assert.equal((await finished(jobId)).status, 'completed');
+
+  const list = service.listDevices({ networkId });
+  const byIp = (ip) => list.find((d) => d.ip === ip);
+  const sw = byIp('127.0.0.1');
+  assert.deepEqual([sw.inferredType, sw.inferredTypeCertainty], ['switch', 'probable']);
+  assert.equal(sw.snmp.reading.system.name, 'agente-prueba');
+  assert.ok(sw.snmp.reading.type.layer3);
+  const host = byIp('10.0.0.10');
+  assert.equal(host.mac, SWITCH.hosts[0].mac, 'MAC agregada por la tabla ARP del equipo leído');
+  assert.equal(host.snmp.macOrigin, 'snmp-arp');
+  assert.deepEqual(host.snmp.locations.map((l) => [l.port, l.vlan, l.certainty]), [['puerto 1 (puerto-1)', 1, 'probable']]);
+  assert.deepEqual(byIp('10.0.0.1').snmp.locations, [], 'el puerto con vecino LLDP es troncal');
+  // Nada de esto se guarda: el inventario de la base sigue igual.
+  assert.deepEqual(repo.listDevices(networkId).map((d) => [d.ip, d.mac, d.inferredType]), before.map((d) => [d.ip, d.mac, d.inferredType]));
+
+  const seg = service.getSegmentation({ networkId });
+  assert.deepEqual(seg.observedVlans.map((v) => [v.id, v.name]), [[1, 'default'], [20, 'camaras']]);
+  assert.deepEqual(seg.observedVlans[0].subnets.map((s) => s.cidr), ['10.0.0.0/24']);
+
+  const sec = service.getSecurity({ networkId });
+  const rules = sec.findings.map((f) => f.rule);
+  assert.ok(rules.includes('snmp-v2c'));
+  assert.equal(rules.includes('snmp-default-community'), false, 'la comunidad de prueba no es una conocida por defecto');
+  assert.ok(sec.findings.find((f) => f.rule === 'vlan1-endpoints').refs.devices.includes(host.id));
+
+  const map = service.getMap({ networkId });
+  const link = (to) => map.model.links.find((l) => l.from === `d:${sw.id}` && l.to === `d:${to}`);
+  assert.equal(link(byIp('10.0.0.1').id).kind, 'physical');
+  assert.equal(link(host.id).kind, 'physical-probable');
+  assert.match(map.svg, /Físico confirmado/);
+});

@@ -323,6 +323,30 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
         .map((r) => ({ id: r.id, observedAt: r.observed_at, method: r.method, ip: r.ip, mac: r.mac, hostname: r.hostname, data: JSON.parse(r.data_json) }));
     },
 
+    /**
+     * Última lectura SNMP de cada IP de la red (bloque 11.4), con la credencial usada según los
+     * detalles de su corrida (nombre, versión, nivel; nunca el secreto).
+     */
+    listSnmpReadings(networkId) {
+      const rows = db
+        .prepare(
+          `SELECT o.run_id AS runId, o.observed_at AS observedAt, o.ip, o.data_json, r.details_json
+           FROM observations o JOIN discovery_runs r ON r.id = o.run_id
+           WHERE r.network_id = ? AND r.kind = 'snmp' AND o.method = 'snmp' AND o.ip IS NOT NULL
+           ORDER BY r.started_at DESC, r.id DESC, o.id`,
+        )
+        .all(networkId);
+      const seen = new Set();
+      const out = [];
+      for (const r of rows) {
+        if (seen.has(r.ip)) continue;
+        seen.add(r.ip);
+        const target = (JSON.parse(r.details_json).targets ?? []).find((t) => t.ip === r.ip);
+        out.push({ runId: r.runId, observedAt: r.observedAt, ip: r.ip, credential: target?.credential ?? null, data: JSON.parse(r.data_json) });
+      }
+      return out;
+    },
+
     getRun(id) {
       return toRun(db.prepare('SELECT * FROM discovery_runs WHERE id = ?').get(id));
     },

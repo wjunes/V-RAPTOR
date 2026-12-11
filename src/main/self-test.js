@@ -234,6 +234,11 @@ async function rendererProbe(args = {}) {
     const runId = r.snmpRuns?.data?.[0]?.id;
     r.snmpRun = runId ? await window.vraptor.topo.getSnmpRun({ runId }) : null;
     r.snmpRunLeak = JSON.stringify([r.snmpRuns, r.snmpRun]).includes(args.snmpCredential.authKey) || JSON.stringify([r.snmpRuns, r.snmpRun]).includes(args.snmpCredential.privKey);
+    // Bloque 11.4: lo leído entra en el inventario (tipo) y en la segmentación (VLAN observadas).
+    const devs = await window.vraptor.topo.listDevices({ networkId: topoNetId });
+    const seg = await window.vraptor.topo.getSegmentation({ networkId: topoNetId });
+    const sw = devs.data?.find((d) => d.ip === '127.0.0.1');
+    r.snmpModel = { type: sw?.inferredType ?? null, certainty: sw?.inferredTypeCertainty ?? null, reading: sw?.snmp?.reading?.system?.name ?? null, vlans: seg.data?.observedVlans?.map((v) => v.id) ?? null };
   }
 
   // Topología: mapa, selección, tabla equivalente y exportación.
@@ -550,6 +555,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
       check('SNMP: consulta de punta a punta al agente de prueba (SNMPv3 con DES, credencial guardada)', r.snmpStart?.ok && run?.status === 'completed' && run.kind === 'snmp' && run.authorizedBy === 'Autoverificación' && run.details.targets[0]?.credential?.name === 'Agente de prueba', run ?? r.snmpStart);
       check('SNMP: interpreta sistema, VLAN, tabla de reenvío y LLDP', dev?.system?.name === 'agente-prueba' && dev.vlans?.length === 2 && dev.fdb?.length === 5 && dev.lldp?.neighbors?.[0]?.sysName === 'router-prueba' && dev.lldp.neighbors[0].managementAddresses?.[0] === '10.0.0.1', dev && { system: dev.system, vlans: dev.vlans?.length, fdb: dev.fdb?.length, lldp: dev.lldp?.neighbors });
       check('SNMP: la corrida guardada no incluye secretos', r.snmpRunLeak === false, r.snmpRunLeak);
+      check('SNMP: el inventario y la segmentación usan lo leído (switch probable, VLAN observadas)', r.snmpModel?.type === 'switch' && r.snmpModel.certainty === 'probable' && r.snmpModel.reading === 'agente-prueba' && JSON.stringify(r.snmpModel.vlans) === '[1,20]', r.snmpModel);
     }
     check('Topología: rechaza caracteres no permitidos en el alcance', r.topoInjection?.error?.code === 'E_INVALID_ARG', r.topoInjection);
     check('Topología: el mapa muestra el equipo relevado', /127\.0\.0\.1/.test(r.topoMap?.label ?? '') && r.topoMap.panelHidden, r.topoMap);
