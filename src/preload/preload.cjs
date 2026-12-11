@@ -119,6 +119,10 @@ const api = Object.freeze({
     listEvents: invoke('topo:listEvents'),
     setEventStatus: invoke('topo:setEventStatus'),
     getMonitorSummary: invoke('topo:getMonitorSummary'),
+    listSchedules: invoke('topo:listSchedules'),
+    createSchedule: invoke('topo:createSchedule'),
+    updateSchedule: invoke('topo:updateSchedule'),
+    deleteSchedule: invoke('topo:deleteSchedule'),
     onEvent: subscribe('topo:event'),
   }),
   snmp: Object.freeze({

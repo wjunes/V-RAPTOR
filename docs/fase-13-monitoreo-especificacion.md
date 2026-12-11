@@ -146,7 +146,7 @@ No se avanza sin validar el anterior.
 | 13.1 ✔ | Comparación derivada al leer (§3) con pruebas; medición del tamaño de un relevamiento. **Hecho** (2026-12-11): ver §14 |
 | 13.2 ✔ | Migración v6, línea base y eventos (§4, §6 sin notificación). **Hecho** (2026-12-11): ver §14 |
 | 13.3 ✔ | Interfaz: comparación, línea base, repetir relevamiento, inventario y mapa. **Hecho** (2026-12-11): ver §14 |
-| 13.4 | Programación (§5.2) y notificación del sistema |
+| 13.4 ✔ | Programación (§5.2) y notificación del sistema. **Hecho** (2026-12-11): ver §14 |
 | 13.5 | Seguridad y exportaciones (§7) |
 | 13.6 | Validación final, aceptación y versión 1.4.0 |
 
@@ -197,3 +197,19 @@ No se avanza sin validar el anterior.
 - **Mapa:** marca **NUEVO** en los equipos nuevos del último relevamiento y borde de otro color en los que no están en la línea base (también en el texto para lector de pantalla); filtro *Solo los equipos que no están en la línea base* (el gateway se muestra siempre).
 - **Panel:** tarjeta **Cambios sin revisar** con la cantidad por red y el enlace a Topología.
 - **Pruebas:** 2 unitarias (filtro y marcas del mapa; esquemas de los canales nuevos), la de integración de eventos suma el inventario, el resumen y el mapa, y la autoverificación recorre Repetir, la comparación, la línea base, el inventario y el Panel (7 verificaciones «Monitoreo»). Pantallas revisadas con capturas de una base de muestra (dos relevamientos con dobles; no es una red real).
+
+### 13.4 (2026-12-11)
+
+- **Reglas** (`services/topology/schedule.js`, puro): intervalo de 1 hora a 7 días (`SCHEDULE_LIMITS.maxIntervalMinutes`, nuevo) y vigencia futura de hasta 90 días en la que entre al menos una corrida; próxima corrida = ahora + intervalo, o ninguna si pasa la vigencia; en cada momento, *esperar*, *vencer*, *postergar* (otra prueba en curso), *omitir* (batería) o *correr*.
+- **Verificación de red** antes de cada corrida, con la información de red y la tabla de vecinos de ese momento: alguna entrada del alcance tiene que estar en una subred de este equipo y el gateway de esa interfaz tiene que tener la MAC del gateway observado en el relevamiento de referencia. Si no hay gateway, si la tabla de vecinos no tiene su MAC o si es otra, la corrida se omite y queda en la actividad (`run-skipped`, con el motivo). Solo un alcance de 127.0.0.1 (admitido únicamente en las pruebas) se verifica sin gateway.
+- **Servicio** (`main/topology.js`): `createSchedule` desde un relevamiento completo de referencia (mismo alcance y mismos métodos; la MAC del gateway sale de sus observaciones y sin ella no se puede programar), con autorización (quién, referencia, confirmación), una sola programación no vencida por red; `updateSchedule` (pausar, reanudar, intervalo; el alcance no se cambia); `deleteSchedule` (las corridas se conservan sin la programación); `runSchedules` hace como mucho una corrida por paso con `launchDiscovery`, el mismo camino que el relevamiento manual. Las corridas llevan `schedule_id` y la autorización de la programación; sus eventos de progreso, `scheduleId`.
+- **Precisiones respecto de la §5.2:**
+  - Una corrida que se perdió con la app cerrada se hace una sola vez al abrirla; no se recuperan todas.
+  - Con otra prueba en curso, la corrida se posterga al minuto siguiente (no se pierde). Con batería, se omite esa vez.
+  - *Ahorro de energía*: Electron no tiene una consulta del modo de ahorro de energía. Se cubre no corriendo con batería, que es cuando el sistema lo activa por defecto. No se detecta un ahorro de energía activado a mano con el equipo enchufado.
+  - Al reanudar, la próxima corrida es ahora + intervalo. Si ya no entra en la vigencia, la programación vence.
+- **Programador** (`main/monitor-scheduler.js`): revisa cada minuto, solo con la app abierta (no se instala nada en el sistema); batería con `powerMonitor.isOnBatteryPower()`. **Notificación** (`Notification` de Electron, M-D5): «V-RAPTOR detectó N cambio(s) en la red X» cuando una corrida genera avisos nuevos, y «Venció la programación de relevamientos de la red X». Nunca con direcciones ni equipos. Se desactiva en Configuración (`monitorNotifications`, activada por defecto); al hacer clic, trae la ventana al frente.
+- **Interfaz:** sección *Relevamientos programados* en la pestaña Cambios (formulario con relevamiento de referencia, frecuencia, vigencia y autorización; estado, próxima corrida, MAC del gateway esperada, últimas omisiones, pausar, reanudar y eliminar con confirmación). Una corrida programada en curso se ve en Relevamiento y se puede cancelar. En Configuración, la opción *Notificaciones*.
+- **Canales IPC** (4 nuevos, 84 en total): `topo:listSchedules`, `topo:createSchedule`, `topo:updateSchedule` (solo `active` o `paused`), `topo:deleteSchedule`.
+- **Pruebas:** 7 unitarias (`tests/unit/topology-schedule.test.js`): vigencia, próxima corrida, decisión, verificación de red, gateway de referencia, programador con dobles y esquemas IPC. 1 de integración con un reloj falso: corrida real de 127.0.0.1 hecha por el programador, postergación, omisión por batería, pausa, reanudación, vencimiento y registro de actividad. La autoverificación crea, pausa y reanuda una programación desde la interfaz, hace una corrida con el programador real (adelantando la próxima corrida) y desactiva y activa las notificaciones. En la autoverificación las notificaciones se registran sin mostrarse. La corrida no generó cambios, así que se verificó que no hubo notificación; el texto de la notificación se prueba en las unitarias.
+- **Pendiente para la aceptación (13.6):** una programación real de al menos un día en la red del usuario, con un cambio provocado (§10), y ver la notificación real del sistema.

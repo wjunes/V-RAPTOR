@@ -36,6 +36,7 @@ import { createClient as defaultSnmpClient } from '../services/snmp/client.js';
 import { SNMP_LIMITS, runSnmp, runStatus, validateSnmpTargets } from '../services/snmp/run.js';
 import { applySnmp } from '../services/snmp/model.js';
 import { compareRuns as compareSnapshots, eventsFromComparison, snapshotRun } from '../services/topology/compare.js';
+import { checkNetwork, decideSchedule, nextRunAt, referenceGatewayMac, validateScheduleTiming } from '../services/topology/schedule.js';
 
 const JOB_TIMEOUT_MS = 20 * 60 * 1000;
 const OS_NAME = { win32: 'Windows', linux: 'Linux' };
@@ -145,7 +146,16 @@ export function createTopologyService({
     const scopeTexts = analysis.entries.map((e) => e.text);
     const methodList = ['passive', ...['icmp', 'tcp', 'dns'].filter((m) => methods[m])];
     repo.logRunAuthorized(networkId, { scope: scopeTexts, addressCount: analysis.addressCount, methods: methodList, authorizedBy: authorization.by.trim(), note: authorization.note || null });
+    const { jobId, addressCount } = launchDiscovery({ networkId, analysis, snapshot, methods, authorization });
+    return { jobId, addressCount };
+  }
 
+  /**
+   * Corre un relevamiento ya validado y autorizado: el mismo camino para el manual y el programado.
+   * `done` se resuelve cuando la corrida quedó guardada, con su estado y los cambios (fase 13).
+   */
+  function launchDiscovery({ networkId, analysis, snapshot, methods, authorization, scheduleId = null }) {
+    const methodList = ['passive', ...['icmp', 'tcp', 'dns'].filter((m) => methods[m])];
     const startedAt = now().toISOString();
     const t0 = performance.now();
     const limits = { ...DEFAULT_LIMITS, ...testOverrides?.limits };
@@ -155,7 +165,7 @@ export function createTopologyService({
     const { id } = jobs.start(
       'topology-discovery',
       async ({ id: jobId, signal }) => {
-        const emit = (event) => broadcast('topo:event', { jobId, networkId, ...event });
+        const emit = (event) => broadcast('topo:event', { jobId, networkId, ...(scheduleId ? { scheduleId } : {}), ...event });
         let result = null;
         let error = null;
         let status = 'completed';
@@ -205,6 +215,7 @@ export function createTopologyService({
               authorizedBy: authorization.by.trim(),
               authorizationNote: authorization.note || null,
               interfaceName: analysis.entries.find((e) => e.interfaceName)?.interfaceName ?? null,
+              scheduleId,
               details: {
                 platform,
                 limits,
@@ -233,18 +244,18 @@ export function createTopologyService({
           }
         }
         emit({ type: 'finished', status, error, runId: saved?.runId ?? null, deviceCount: result?.devices.length ?? 0, stats: result?.stats ?? null, warnings: result?.warnings ?? [], monitor });
-        release();
+        release({ status, error, runId: saved?.runId ?? null, monitor });
         if (error && !result) throw new VRaptorError(error.code, { message: error.message, detail: error.detail });
         return saved;
       },
       { timeoutMs: JOB_TIMEOUT_MS },
     );
     // El servicio queda ocupado hasta que la corrida se guarda, aunque el job ya haya terminado por cancelación.
-    running = { jobId: id, kind: 'discovery', networkId, startedAt, progress: null };
+    running = { jobId: id, kind: 'discovery', networkId, startedAt, progress: null, scheduleId };
     finished.then(() => {
       if (running?.jobId === id) running = null;
     });
-    return { jobId: id, addressCount: analysis.addressCount };
+    return { jobId: id, addressCount: analysis.addressCount, done: finished };
   }
 
   function requireNetwork(networkId) {
@@ -639,6 +650,161 @@ export function createTopologyService({
   function getMonitorSummary() {
     const byNetwork = repo.countNewEventsByNetwork();
     return { total: byNetwork.reduce((n, x) => n + x.count, 0), byNetwork };
+  }
+
+  /* ---------- Programación (fase 13, bloque 13.4) ---------- */
+
+  const methodsOf = (list) => ({ icmp: list.includes('icmp'), tcp: list.includes('tcp'), dns: list.includes('dns') });
+  const withSkips = (sch) => ({ ...sch, skips: repo.listSkips(sch.id, { limit: 5 }) });
+
+  function listSchedules({ networkId }) {
+    requireNetwork(networkId);
+    return repo.listSchedules(networkId).map(withSkips);
+  }
+
+  function requireSchedule(scheduleId) {
+    const sch = repo.getSchedule(scheduleId);
+    if (!sch) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La programación indicada no existe.', detail: `schedule ${scheduleId}` });
+    return sch;
+  }
+
+  /**
+   * Programación nueva a partir de un relevamiento completo de referencia: mismo alcance y mismos
+   * métodos, con una autorización propia (quién, referencia, intervalo y vigencia). La MAC del
+   * gateway del relevamiento de referencia es la que se verifica antes de cada corrida.
+   */
+  async function createSchedule({ networkId, referenceRunId, intervalMinutes, validUntil, authorization }) {
+    requireNetwork(networkId);
+    if (!authorization.confirmed || !authorization.by.trim()) {
+      throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Indique quién autorizó los relevamientos programados y confirme que tiene autorización.', detail: 'sin autorización' });
+    }
+    const ref = repo.getRun(referenceRunId);
+    if (!ref || ref.networkId !== networkId || ref.kind !== 'discovery') throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El relevamiento de referencia no existe en esta red.', detail: `run ${referenceRunId}` });
+    if (ref.status !== 'completed') throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El relevamiento de referencia tiene que estar completo.', detail: `run ${referenceRunId} ${ref.status}` });
+    if (repo.listSchedules(networkId).some((x) => x.status !== 'expired')) {
+      throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Esta red ya tiene una programación. Elimínela antes de crear otra.', detail: 'programación existente' });
+    }
+    const t = now();
+    const timing = validateScheduleTiming({ intervalMinutes, validUntil }, t);
+    if (!timing.ok) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: timing.errors[0], detail: timing.errors.join(' | ') });
+    const scope = ref.scope.map((e) => e.text);
+    const { analysis } = await analyze(scope);
+    if (!analysis.ok) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: analysis.errors[0], detail: analysis.errors.join(' | ') });
+    if (!analysis.entries.some((e) => e.connected)) {
+      throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Para programar, este equipo tiene que estar conectado a una subred del alcance: cada corrida verifica que sigue en la misma red.', detail: 'sin subred conectada' });
+    }
+    const gatewayMac = referenceGatewayMac(snapshotRun({ run: ref, observations: repo.listObservations(ref.id) }));
+    if (!gatewayMac && analysis.entries.some((e) => e.connected && e.interfaceName)) {
+      throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'El relevamiento de referencia no tiene la MAC del gateway, y sin ella no se puede verificar antes de cada corrida que es la misma red. Elija otro relevamiento.', detail: 'sin MAC del gateway' });
+    }
+    return withSkips(
+      repo.createSchedule({
+        networkId,
+        referenceRunId,
+        scope,
+        methods: ref.methods,
+        intervalMinutes,
+        validUntil: new Date(Date.parse(validUntil)).toISOString(),
+        authorizedBy: authorization.by.trim(),
+        authorizationNote: authorization.note?.trim() || null,
+        gatewayMac,
+        nextRunAt: nextRunAt(t, intervalMinutes, validUntil),
+      }),
+    );
+  }
+
+  /** Pausar, reanudar o cambiar el intervalo. El alcance no se cambia: hace falta otra autorización. */
+  function updateSchedule({ scheduleId, status = null, intervalMinutes = null }) {
+    const sch = requireSchedule(scheduleId);
+    if (sch.status === 'expired') throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La programación venció: cree otra con una autorización nueva.', detail: 'vencida' });
+    const interval = intervalMinutes ?? sch.intervalMinutes;
+    if (intervalMinutes !== null) {
+      const timing = validateScheduleTiming({ intervalMinutes, validUntil: sch.validUntil }, now());
+      if (!timing.ok) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: timing.errors[0], detail: timing.errors.join(' | ') });
+    }
+    const target = status ?? sch.status;
+    const patch = { ...(status ? { status } : {}), ...(intervalMinutes !== null ? { intervalMinutes } : {}) };
+    if (target === 'paused') patch.nextRunAt = null;
+    else if (status === 'active' || intervalMinutes !== null) {
+      patch.nextRunAt = nextRunAt(now(), interval, sch.validUntil);
+      if (!patch.nextRunAt) Object.assign(patch, { status: 'expired', reason: 'No entra otra corrida en la vigencia.' });
+    }
+    return withSkips(repo.updateSchedule(scheduleId, patch));
+  }
+
+  function deleteSchedule({ scheduleId }) {
+    requireSchedule(scheduleId);
+    if (running?.scheduleId === scheduleId) throw new VRaptorError(ErrorCode.BUSY, { message: 'Hay un relevamiento de esta programación en curso: cancélelo antes de eliminarla.' });
+    return { deleted: repo.deleteSchedule(scheduleId) };
+  }
+
+  const scheduleEvent = (sch, data) => broadcast('topo:event', { kind: 'schedule', networkId: sch.networkId, scheduleId: sch.id, ...data });
+
+  /** Avanza la próxima corrida; si ya no entra en la vigencia, la programación vence. */
+  function advance(sch, reason = null) {
+    const next = nextRunAt(now(), sch.intervalMinutes, sch.validUntil);
+    return next ? repo.updateSchedule(sch.id, { nextRunAt: next }, { quiet: true }) : repo.updateSchedule(sch.id, { status: 'expired', nextRunAt: null, reason: reason ?? 'No entra otra corrida en la vigencia.' });
+  }
+
+  /**
+   * Un paso del programador: revisa las programaciones activas y hace como mucho una corrida.
+   * `busy`: hay otra prueba en curso (se posterga); `onBattery`: se omite esa vez.
+   * Devuelve lo que pasó con cada programación que tocó.
+   */
+  async function runSchedules({ busy = false, onBattery = false } = {}) {
+    const outcomes = [];
+    let ran = false;
+    for (const sch of repo.listSchedules().filter((x) => x.status === 'active')) {
+      const network = repo.getNetwork(sch.networkId);
+      const d = decideSchedule(sch, { now: now(), busy: busy || ran || Boolean(running), onBattery });
+      if (d.action === 'wait') continue;
+      if (d.action === 'postpone') {
+        outcomes.push({ scheduleId: sch.id, networkId: sch.networkId, network: network?.name ?? null, action: 'postponed', reason: d.reason });
+        continue;
+      }
+      if (d.action === 'expire') {
+        repo.updateSchedule(sch.id, { status: 'expired', nextRunAt: null, reason: d.reason });
+        scheduleEvent(sch, { type: 'expired' });
+        outcomes.push({ scheduleId: sch.id, networkId: sch.networkId, network: network?.name ?? null, action: 'expired', reason: d.reason });
+        continue;
+      }
+      if (d.action === 'skip') {
+        repo.logRunSkipped(sch.networkId, { scheduleId: sch.id, reason: d.reason });
+        advance(sch);
+        scheduleEvent(sch, { type: 'skipped', reason: d.reason });
+        outcomes.push({ scheduleId: sch.id, networkId: sch.networkId, network: network?.name ?? null, action: 'skipped', reason: d.reason });
+        continue;
+      }
+      // Verificación de red con la información de hoy: subred del alcance y MAC del gateway.
+      let check;
+      let analysis;
+      let snapshot;
+      try {
+        ({ snapshot, analysis } = await analyze(sch.scope));
+        const { entries } = await readNeighbors({});
+        check = checkNetwork({ analysis, snapshot, neighbors: entries, expectedGatewayMac: sch.gatewayMac });
+      } catch (err) {
+        check = { ok: false, reason: `No se pudo verificar la red: ${serializeError(err).message}` };
+      }
+      if (!check.ok) {
+        repo.logRunSkipped(sch.networkId, { scheduleId: sch.id, reason: check.reason });
+        advance(sch);
+        scheduleEvent(sch, { type: 'skipped', reason: check.reason });
+        outcomes.push({ scheduleId: sch.id, networkId: sch.networkId, network: network?.name ?? null, action: 'skipped', reason: check.reason });
+        continue;
+      }
+      ran = true;
+      let result;
+      try {
+        const { done } = launchDiscovery({ networkId: sch.networkId, analysis, snapshot, methods: methodsOf(sch.methods), authorization: { by: sch.authorizedBy, note: sch.authorizationNote }, scheduleId: sch.id });
+        result = await done;
+      } catch (err) {
+        result = { status: 'failed', error: serializeError(err), runId: null, monitor: null };
+      }
+      advance(sch);
+      outcomes.push({ scheduleId: sch.id, networkId: sch.networkId, network: network?.name ?? null, action: 'ran', status: result.status, runId: result.runId, monitor: result.monitor });
+    }
+    return outcomes;
   }
 
   function listBaseline({ networkId }) {
@@ -1103,6 +1269,11 @@ export function createTopologyService({
     listEvents,
     setEventStatus,
     getMonitorSummary,
+    listSchedules,
+    createSchedule,
+    updateSchedule,
+    deleteSchedule,
+    runSchedules,
     getSnmpRun,
     cancel: (jobId) => ({ cancelled: running?.jobId === jobId ? jobs.cancel(jobId) : false }),
     listNetworks: () => repo.listNetworks(),

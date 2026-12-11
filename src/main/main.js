@@ -5,7 +5,7 @@
 import path from 'node:path';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, safeStorage, session, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, powerMonitor, protocol, safeStorage, session, shell, utilityProcess } from 'electron';
 import { APP_ENTRY_URL, handleAppProtocol, isTrustedOrigin, registerAppSchemePrivileges } from './app-protocol.js';
 import { applySessionPolicies, applyWebContentsPolicies } from './security.js';
 import { createIpcRouter } from './ipc/router.js';
@@ -38,6 +38,7 @@ import { createSnmpCredentialService } from './snmp-credentials.js';
 import { registerSnmpHandlers } from './ipc/handlers/snmp.js';
 import { createTopologyService } from './topology.js';
 import { registerTopologyHandlers } from './ipc/handlers/topology.js';
+import { createMonitorScheduler } from './monitor-scheduler.js';
 import { createHistoryRepository } from '../persistence/history.js';
 import { createHistoryService } from './history.js';
 import { registerHistoryHandlers } from './ipc/handlers/history.js';
@@ -226,30 +227,57 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     };
     // Credenciales SNMP (bloque 11): secretos cifrados con safeStorage, que ya está listo (app ready).
     const snmpCredentials = createSnmpCredentialService({ repo: snmpRepo, vault: createSecretVault({ safeStorage }) });
-    registerTopologyHandlers(
-      router,
-      createTopologyService({
-        snmpCredentials,
-        exec,
-        jobs,
-        repo: topoRepo,
-        networkInfo,
-        broadcast,
-        testOverrides: selfTestTargets?.topology ?? null,
-        renderPng,
-        renderPdf,
-        writeFile,
-        appVersion: APP_VERSION,
-        logoDataUri,
-        // En autoverificación se guarda en la carpeta temporal de la prueba, sin diálogo.
-        chooseSavePath: selfTestTargets
-          ? async ({ defaultName }) => path.join(selfTestTargets.exportDir, defaultName)
-          : async ({ defaultName, format }) => {
-              const r = await dialog.showSaveDialog(mainWindow, { title: 'Exportar topología', defaultPath: path.join(app.getPath('documents'), defaultName), filters: EXPORT_FILTERS[format] });
-              return r.canceled || !r.filePath ? null : r.filePath;
-            },
-      }),
-    );
+    const topology = createTopologyService({
+      snmpCredentials,
+      exec,
+      jobs,
+      repo: topoRepo,
+      networkInfo,
+      broadcast,
+      testOverrides: selfTestTargets?.topology ?? null,
+      renderPng,
+      renderPdf,
+      writeFile,
+      appVersion: APP_VERSION,
+      logoDataUri,
+      // En autoverificación se guarda en la carpeta temporal de la prueba, sin diálogo.
+      chooseSavePath: selfTestTargets
+        ? async ({ defaultName }) => path.join(selfTestTargets.exportDir, defaultName)
+        : async ({ defaultName, format }) => {
+            const r = await dialog.showSaveDialog(mainWindow, { title: 'Exportar topología', defaultPath: path.join(app.getPath('documents'), defaultName), filters: EXPORT_FILTERS[format] });
+            return r.canceled || !r.filePath ? null : r.filePath;
+          },
+    });
+    registerTopologyHandlers(router, topology);
+
+    // Relevamientos programados (fase 13.4): solo con la app abierta. En la autoverificación las
+    // notificaciones no se muestran (se registran) y el temporizador no arranca: la prueba llama a tick().
+    const selfTestNotifications = [];
+    const monitorScheduler = createMonitorScheduler({
+      topology,
+      jobs,
+      isOnBattery: () => powerMonitor.isOnBatteryPower(),
+      notificationsEnabled: () => settings.get().monitorNotifications,
+      notify: selfTest
+        ? (n) => selfTestNotifications.push(n)
+        : ({ title, body }) => {
+            if (!Notification.isSupported()) return;
+            const n = new Notification({ title, body, silent: false });
+            n.on('click', () => {
+              if (!mainWindow) return;
+              if (mainWindow.isMinimized()) mainWindow.restore();
+              mainWindow.focus();
+            });
+            n.show();
+          },
+      onError: (err) => log.error('programador', 'error al revisar las programaciones', err),
+    });
+    if (!selfTest && !smokeOut) monitorScheduler.start();
+    // Solo autoverificación: adelanta la próxima corrida de las programaciones activas.
+    const forceSchedulesDue = () => {
+      for (const sch of topoRepo.listSchedules().filter((x) => x.status === 'active')) topoRepo.updateSchedule(sch.id, { nextRunAt: new Date(Date.now() - 1000).toISOString() }, { quiet: true });
+    };
+    app.on('before-quit', () => monitorScheduler.stop());
 
     registerSnmpHandlers(router, snmpCredentials);
 
@@ -312,7 +340,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       mainWindow.webContents.once('did-finish-load', async () => {
         const loaded = new URL(mainWindow.webContents.getURL());
         loaded.hash = '';
-        const ok = loaded.href === APP_ENTRY_URL && (await runSelfTest(mainWindow, selfTestOut, { consoleErrors, exportDir: selfTestTargets?.exportDir, startupMs: process.uptime() * 1000, getMetrics: () => app.getAppMetrics(), logFile: log.file, snmpCredentials, probeArgs: { snmpCredential: selfTestTargets?.snmp?.credential ?? null } }));
+        const ok = loaded.href === APP_ENTRY_URL && (await runSelfTest(mainWindow, selfTestOut, { consoleErrors, exportDir: selfTestTargets?.exportDir, startupMs: process.uptime() * 1000, getMetrics: () => app.getAppMetrics(), logFile: log.file, snmpCredentials, monitorScheduler, selfTestNotifications, forceSchedulesDue, probeArgs: { snmpCredential: selfTestTargets?.snmp?.credential ?? null } }));
         app.exit(ok ? 0 : 1);
       });
       mainWindow.webContents.once('did-fail-load', () => app.exit(1));

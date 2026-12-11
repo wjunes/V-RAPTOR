@@ -75,8 +75,8 @@ export const CHANGE_KINDS = Object.freeze([
 ]);
 export const EVENT_STATUS = Object.freeze(['new', 'reviewed', 'expected']);
 export const SCHEDULE_STATUS = Object.freeze(['active', 'paused', 'expired']);
-/** Límites de una programación (M-D3): intervalo mínimo en minutos y vigencia máxima en días. */
-export const SCHEDULE_LIMITS = Object.freeze({ minIntervalMinutes: 60, maxValidityDays: 90 });
+/** Límites de una programación (M-D3): intervalo mínimo y máximo en minutos y vigencia máxima en días. */
+export const SCHEDULE_LIMITS = Object.freeze({ minIntervalMinutes: 60, maxIntervalMinutes: 7 * 24 * 60, maxValidityDays: 90 });
 
 /**
  * Credenciales SNMP (bloque 11, migración v5). Sin SNMPv1 (S-D2). AES-192 no existe en el

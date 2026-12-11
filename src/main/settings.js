@@ -9,7 +9,7 @@
  */
 import { readFileSync, renameSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { nullable, number, object, oneOf, optional, string } from '../core/validation.js';
+import { boolean, nullable, number, object, oneOf, optional, string } from '../core/validation.js';
 
 export const THEMES = Object.freeze(['system', 'light', 'dark']);
 
@@ -22,6 +22,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   mlabConsentAt: null,
   /** Ruta de iperf3 elegida por el usuario con el diálogo nativo. Solo la modifica lan:chooseIperf. */
   iperf3Path: null,
+  /** Notificación del sistema cuando un relevamiento programado detecta cambios (fase 13, M-D5). */
+  monitorNotifications: true,
 });
 
 const speed = () => nullable(number({ min: 0.01, max: 100000 }));
@@ -40,6 +42,7 @@ export const validateSettingsPatch = object({
   theme: optional(oneOf(THEMES)),
   contractedDownloadMbps: optional(speed()),
   contractedUploadMbps: optional(speed()),
+  monitorNotifications: optional(boolean()),
 });
 
 /** Validador de todas las claves, incluidas las internas (para leer el archivo). */
@@ -49,6 +52,7 @@ const validateStored = object({
   contractedUploadMbps: optional(speed()),
   mlabConsentAt: optional(nullable(string({ maxLength: 30, pattern: ISO_DATE }))),
   iperf3Path: optional(nullable(string({ maxLength: 1024, pattern: iperfPathPattern() }))),
+  monitorNotifications: optional(boolean()),
 });
 
 /** Valida un archivo leído de disco: descarta claves inválidas en lugar de fallar entero. */

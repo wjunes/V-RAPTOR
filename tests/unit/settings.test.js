@@ -47,7 +47,7 @@ test('claves inválidas o desconocidas en disco se descartan individualmente', (
   createSettingsStore({ filePath: file }).update({ theme: 'light' });
   writeFileSync(file, JSON.stringify({ theme: 'dark', contractedDownloadMbps: -3, contractedUploadMbps: 50, admin: true, mlabConsentAt: 'ayer' }));
   const s = createSettingsStore({ filePath: file }).get();
-  assert.deepEqual(s, { theme: 'dark', contractedDownloadMbps: null, contractedUploadMbps: 50, mlabConsentAt: null, iperf3Path: null });
+  assert.deepEqual(s, { theme: 'dark', contractedDownloadMbps: null, contractedUploadMbps: 50, mlabConsentAt: null, iperf3Path: null, monitorNotifications: true });
 });
 
 test('el consentimiento se conserva en disco pero no se puede cambiar con settings:update', (t) => {

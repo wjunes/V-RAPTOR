@@ -328,7 +328,8 @@ export async function render({ signal }) {
   const status = el('div', { role: 'alert' });
   const stageText = el('p', { class: 'field-hint', 'aria-live': 'polite' });
   const bar = el('progress', { class: 'phase-progress', max: '100', value: '0', 'aria-label': 'Progreso de la etapa' });
-  const liveSection = el('section', { class: 'panel', 'aria-labelledby': 'topo-live-title', hidden: true }, el('h2', { id: 'topo-live-title', text: 'Relevamiento en curso' }), stageText, bar);
+  const liveOrigin = el('p', { id: 'topo-live-origin', class: 'field-hint', hidden: true });
+  const liveSection = el('section', { class: 'panel', 'aria-labelledby': 'topo-live-title', hidden: true }, el('h2', { id: 'topo-live-title', text: 'Relevamiento en curso' }), liveOrigin, stageText, bar);
   const resultSlot = el('div');
   const inventorySlot = el('div');
 
@@ -590,12 +591,21 @@ export async function render({ signal }) {
 
   const unsubscribe = api.topo.onEvent((e) => {
     if (signal.aborted || !isDiscovery(e.kind) || (jobId && e.jobId !== jobId)) return;
+    // Una corrida programada (13.4) que empieza con la pantalla abierta: se muestra y se puede cancelar.
+    if (!jobId && e.scheduleId && e.type === 'progress') {
+      jobId = e.jobId;
+      const net = networks.find((n) => n.id === e.networkId);
+      liveOrigin.textContent = `Relevamiento programado${net ? ` de la red ${net.name}` : ''}.`;
+      liveOrigin.hidden = false;
+      setRunning(true);
+    }
     if (e.type === 'progress') {
       const d = e.data;
       stageText.textContent = `${DISCOVERY_STAGE[d.stage] ?? d.stage}${d.total ? ` · ${d.done} de ${d.total}` : ''}${Number.isInteger(d.found) ? ` · ${d.found} equipo(s) encontrados` : ''}`;
       bar.value = d.total ? String(Math.round((d.done / d.total) * 100)) : '0';
     } else if (e.type === 'finished') {
       jobId = null;
+      liveOrigin.hidden = true;
       setRunning(false);
       resultSlot.replaceChildren(runSummary(e), monitorSummary(e));
       refreshBadge();
@@ -700,6 +710,10 @@ export async function render({ signal }) {
   }
 
   paintNetworks();
+  if (jobId && state.running?.scheduleId) {
+    liveOrigin.textContent = 'Relevamiento programado.';
+    liveOrigin.hidden = false;
+  }
   setRunning(Boolean(jobId));
   loadInventory();
 

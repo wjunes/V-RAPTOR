@@ -149,6 +149,13 @@ Qué cambió en la red entre un relevamiento y otro, calculado con lo observado 
 - **Relevamientos de esta red:** **Repetir** carga el mismo alcance y los mismos métodos en la pestaña Relevamiento; la autorización se vuelve a pedir. **Aprobar sus equipos** pasa a la línea base los equipos de ese relevamiento.
 - **Línea base:** los equipos que usted reconoce. Un equipo que no está aprobado aparece como **Desconocido** en el inventario, el mapa y los cambios: no significa que sea malicioso, solo que nadie lo reconoció. Se puede aprobar un equipo desde la comparación, los de un relevamiento o todo el inventario (con confirmación), con una nota opcional, y quitarlo después. Un equipo con MAC aleatoria puede volver con otra MAC y no coincidir.
 
+- **Relevamientos programados:** repiten un relevamiento completo de referencia (mismo alcance, mismos métodos) cada cierto tiempo (de 1 hora a 1 semana) hasta una fecha (como máximo 90 días). Hay que indicar quién autorizó y confirmarlo. Funcionan **solo mientras V-RAPTOR está abierto**: no se instala ningún servicio. Si la app estuvo cerrada, la corrida pendiente se hace una sola vez al abrirla.
+  - Antes de cada corrida, V-RAPTOR verifica que este equipo sigue en la misma red: tiene que estar conectado a una subred del alcance, y el gateway tiene que tener la misma MAC que en el relevamiento de referencia. Si no (por ejemplo, la notebook está en la red de otro cliente), la corrida se **omite** y queda anotada en *Últimas corridas omitidas*.
+  - Si hay otra prueba en curso, espera a que termine. Con el equipo funcionando a batería, la corrida se omite.
+  - Se puede **pausar**, **reanudar** y **eliminar**. Al pasar la fecha, se detiene sola (*Vencida*). Para cambiar el alcance, elimínela y cree otra con una autorización nueva.
+  - Una corrida programada que empieza con la pestaña Relevamiento abierta se ve ahí y se puede cancelar. En la lista de relevamientos aparece como *Programado*.
+  - Si una corrida detecta cambios para revisar, o si la programación vence, aparece una **notificación del sistema** con la cantidad y el nombre de la red (sin direcciones ni equipos). Se desactiva en Configuración.
+
 En el inventario, las columnas **Línea base** y **Cambios** muestran lo mismo por equipo. En el mapa, los equipos nuevos del último relevamiento llevan la marca **NUEVO** y los desconocidos otro borde; el filtro *Solo los equipos que no están en la línea base* deja solo esos (y el gateway). En el **Panel**, la tarjeta **Cambios sin revisar** muestra los avisos nuevos de cada red.
 
 ### Topología
@@ -253,6 +260,7 @@ Usted elige dónde guardar cada archivo. Cada exportación queda en el registro 
 | --- | --- |
 | Tema | Según el sistema, claro u oscuro |
 | Velocidad contratada | Referencia para comparar las mediciones. Vacío = no declarada. |
+| Notificaciones | Notificación del sistema cuando un relevamiento programado detecta cambios para revisar o vence una programación. Activada por defecto. |
 
 ## 10. Problemas frecuentes
 

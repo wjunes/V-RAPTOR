@@ -307,3 +307,10 @@ export const EVENT_STATUS = Object.freeze({
   reviewed: ['Revisado', 'neutral'],
   expected: ['Esperado', 'ok'],
 });
+
+/** Estado de una programación de relevamientos (fase 13.4). */
+export const SCHEDULE_STATUS = Object.freeze({
+  active: ['Activa', 'ok'],
+  paused: ['Pausada', 'neutral'],
+  expired: ['Vencida', 'warn'],
+});

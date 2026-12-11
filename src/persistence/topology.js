@@ -167,6 +167,10 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
         .get(id),
     );
 
+  const getSchedule = (id) => {
+    const r = db.prepare('SELECT * FROM monitor_schedules WHERE id = ?').get(id);
+    return r ? toSchedule(r) : null;
+  };
   const requireNetwork = (id) => {
     const n = getNetwork(id);
     if (!n) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La red indicada no existe.', detail: `network ${id}` });
@@ -741,12 +745,94 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
       return db.prepare('SELECT id FROM proposal_versions WHERE proposal_id = ? AND version = ?').get(proposalId, version)?.id ?? null;
     },
 
+    /* ---------- Programaciones (fase 13, bloque 13.4) ---------- */
+
+    listSchedules(networkId = null) {
+      const rows = networkId === null ? db.prepare('SELECT * FROM monitor_schedules ORDER BY id').all() : db.prepare('SELECT * FROM monitor_schedules WHERE network_id = ? ORDER BY id').all(networkId);
+      return rows.map(toSchedule);
+    },
+
+    getSchedule,
+
+    createSchedule(s) {
+      requireNetwork(s.networkId);
+      return tx(() => {
+        const at = ts();
+        const { lastInsertRowid } = db
+          .prepare(
+            `INSERT INTO monitor_schedules (network_id, reference_run_id, scope_json, methods_json, interval_minutes, valid_until, authorized_by, authorization_note, gateway_mac, status, next_run_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+          )
+          .run(s.networkId, s.referenceRunId, JSON.stringify(s.scope), JSON.stringify(s.methods), s.intervalMinutes, s.validUntil, s.authorizedBy, s.authorizationNote ?? null, s.gatewayMac ?? null, s.nextRunAt, at, at);
+        const id = Number(lastInsertRowid);
+        logActivity('schedule-created', s.networkId, { scheduleId: id, referenceRunId: s.referenceRunId, scope: s.scope, methods: s.methods, intervalMinutes: s.intervalMinutes, validUntil: s.validUntil, authorizedBy: s.authorizedBy, note: s.authorizationNote ?? null, gatewayMac: s.gatewayMac ?? null });
+        return getSchedule(id);
+      });
+    },
+
+    /**
+     * Cambia estado, intervalo o próxima corrida. Se registra en la actividad salvo que sea solo el
+     * avance de la próxima corrida (`quiet`).
+     */
+    updateSchedule(id, patch, { quiet = false } = {}) {
+      const cur = getSchedule(id);
+      if (!cur) return null;
+      const next = { status: patch.status ?? cur.status, intervalMinutes: patch.intervalMinutes ?? cur.intervalMinutes, nextRunAt: patch.nextRunAt === undefined ? cur.nextRunAt : patch.nextRunAt };
+      return tx(() => {
+        db.prepare('UPDATE monitor_schedules SET status = ?, interval_minutes = ?, next_run_at = ?, updated_at = ? WHERE id = ?').run(next.status, next.intervalMinutes, next.nextRunAt, ts(), id);
+        if (!quiet) logActivity('schedule-updated', cur.networkId, { scheduleId: id, ...(patch.status ? { status: patch.status } : {}), ...(patch.intervalMinutes ? { intervalMinutes: patch.intervalMinutes } : {}), ...(patch.reason ? { reason: patch.reason } : {}) });
+        return getSchedule(id);
+      });
+    },
+
+    deleteSchedule(id) {
+      const cur = getSchedule(id);
+      if (!cur) return false;
+      tx(() => {
+        db.prepare('DELETE FROM monitor_schedules WHERE id = ?').run(id);
+        logActivity('schedule-deleted', cur.networkId, { scheduleId: id });
+      });
+      return true;
+    },
+
+    /** Corrida programada omitida (otra red, batería, error al verificar): queda en la actividad. */
+    logRunSkipped(networkId, detail) {
+      logActivity('run-skipped', networkId, detail);
+    },
+
+    /** Últimas omisiones de una programación. */
+    listSkips(scheduleId, { limit = 10 } = {}) {
+      return db
+        .prepare(`SELECT at, detail_json FROM activity_log WHERE action = 'run-skipped' AND json_extract(detail_json, '$.scheduleId') = ? ORDER BY id DESC LIMIT ?`)
+        .all(scheduleId, limit)
+        .map((r) => ({ at: r.at, ...JSON.parse(r.detail_json) }));
+    },
+
     listActivity(networkId, { limit = 100 } = {}) {
       return db
         .prepare('SELECT id, at, network_id, action, detail_json FROM activity_log WHERE network_id = ? ORDER BY id DESC LIMIT ?')
         .all(networkId, limit)
         .map((r) => ({ id: r.id, at: r.at, networkId: r.network_id, action: r.action, detail: JSON.parse(r.detail_json) }));
     },
+  };
+}
+
+function toSchedule(r) {
+  return {
+    id: r.id,
+    networkId: r.network_id,
+    referenceRunId: r.reference_run_id,
+    scope: JSON.parse(r.scope_json),
+    methods: JSON.parse(r.methods_json),
+    intervalMinutes: r.interval_minutes,
+    validUntil: r.valid_until,
+    authorizedBy: r.authorized_by,
+    authorizationNote: r.authorization_note,
+    gatewayMac: r.gateway_mac,
+    status: r.status,
+    nextRunAt: r.next_run_at,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
   };
 }
 

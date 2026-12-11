@@ -1,5 +1,5 @@
 /**
- * Configuración: tema y velocidad contratada.
+ * Configuración: tema, velocidad contratada y notificaciones del monitoreo (fase 13.4).
  * El tema se aplica en el proceso principal (nativeTheme) y el CSS lo refleja al instante.
  */
 import { api } from '../api.js';
@@ -127,6 +127,32 @@ function contractedPanel(settings) {
   );
 }
 
+function notificationsPanel(settings) {
+  const status = el('span', { class: 'form-status', role: 'status' });
+  const box = el('input', { id: 'monitor-notifications', type: 'checkbox', checked: settings.monitorNotifications !== false });
+  box.addEventListener('change', async () => {
+    setStatus(status, 'Guardando…');
+    try {
+      await api.settings.update({ monitorNotifications: box.checked });
+      setStatus(status, box.checked ? 'Notificaciones activadas.' : 'Notificaciones desactivadas.', 'ok');
+    } catch (err) {
+      setStatus(status, `No se pudo guardar: ${err.message}`, 'danger');
+    }
+  });
+  return el(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'notif-title' },
+    el(
+      'div',
+      { class: 'panel-header' },
+      el('h2', { id: 'notif-title', text: 'Notificaciones' }),
+      el('p', { text: 'Cuando un relevamiento programado detecta cambios para revisar, o cuando vence una programación. El texto dice solo la cantidad y el nombre de la red, sin direcciones ni equipos, porque queda en el centro de notificaciones del sistema.' }),
+    ),
+    el('label', { class: 'choice', for: 'monitor-notifications' }, box, 'Mostrar notificaciones del sistema del monitoreo de redes'),
+    status,
+  );
+}
+
 export async function render() {
   const settings = await api.settings.get();
   return el(
@@ -135,5 +161,6 @@ export async function render() {
     el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Configuración' }), el('p', { text: 'Los cambios se guardan en este equipo.' })),
     themePanel(settings),
     contractedPanel(settings),
+    notificationsPanel(settings),
   );
 }

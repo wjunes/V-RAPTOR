@@ -122,6 +122,10 @@ export const api = Object.freeze({
     listEvents: (networkId, status = null) => unwrap(bridge.topo.listEvents({ networkId, status })),
     setEventStatus: (eventId, status, note = null) => unwrap(bridge.topo.setEventStatus({ eventId, status, note })),
     getMonitorSummary: () => unwrap(bridge.topo.getMonitorSummary()),
+    listSchedules: (networkId) => unwrap(bridge.topo.listSchedules({ networkId })),
+    createSchedule: (input) => unwrap(bridge.topo.createSchedule(input)),
+    updateSchedule: (scheduleId, { status = null, intervalMinutes = null } = {}) => unwrap(bridge.topo.updateSchedule({ scheduleId, status, intervalMinutes })),
+    deleteSchedule: (scheduleId) => unwrap(bridge.topo.deleteSchedule({ scheduleId })),
     onEvent: (callback) => bridge.topo.onEvent(callback),
   }),
   /** Credenciales SNMP (bloque 11): el secreto se envía al crear o cambiar y nunca vuelve. */

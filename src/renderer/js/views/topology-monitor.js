@@ -1,6 +1,6 @@
 /**
  * Cambios en la red (fase 13, bloque 13.3): avisos, comparación entre relevamientos, lista de
- * relevamientos (con "Repetir") y línea base.
+ * relevamientos (con "Repetir"), relevamientos programados (13.4) y línea base.
  *
  * - La comparación se calcula en el proceso principal desde lo observado; no se guarda.
  * - Los avisos son los cambios que conviene revisar; su estado (nuevo, revisado, esperado) lo da
@@ -15,6 +15,7 @@ import { toneBadge } from '../components/metric-card.js';
 import { formatDateTime } from '../lib/format.js';
 import { CERTAINTY, CHANGE_KIND, EVENT_STATUS, TEST_STATUS, labelOf, toneOf } from '../lib/labels.js';
 import { field } from './topology-forms.js';
+import { createSchedulePanel } from './topology-schedule.js';
 
 const METHOD_TEXT = { passive: 'pasivo', icmp: 'ping', tcp: 'TCP', dns: 'DNS' };
 const runText = (r) => `${formatDateTime(r.startedAt)} · ${labelOf(TEST_STATUS, r.status)} · ${r.scope.map((e) => e.text).join(', ')}`;
@@ -56,6 +57,7 @@ export function createMonitorPanel({ signal, onRepeat, onChanged }) {
   const runsSlot = el('div', { id: 'topo-runs' });
   const baselineSlot = el('div', { id: 'topo-baseline' });
   const baselineMsg = el('div', { role: 'status' });
+  const schedule = createSchedulePanel({ signal });
   const note = field('topo-baseline-note', 'Nota de la aprobación (opcional)', { maxLength: 500, hint: 'Por ejemplo: «revisado con el responsable de TI».' });
 
   const node = el(
@@ -73,6 +75,7 @@ export function createMonitorPanel({ signal, onRepeat, onChanged }) {
     compareSlot,
     el('h3', { text: 'Relevamientos de esta red' }),
     runsSlot,
+    schedule.node,
     el('h3', { text: 'Línea base' }),
     el('p', { class: 'field-hint', text: 'Los equipos que usted reconoce. Un equipo que no está aprobado aparece como «Desconocido» en el inventario, el mapa y los cambios: no significa que sea malicioso, solo que nadie lo reconoció. Un equipo con MAC aleatoria puede volver con otra MAC y no coincidir.' }),
     note.node,
@@ -321,6 +324,7 @@ export function createMonitorPanel({ signal, onRepeat, onChanged }) {
     if (!networkId) {
       runs = [];
       for (const s of [eventsSlot, runsSlot, baselineSlot, compareSlot]) s.replaceChildren();
+      await schedule.load(null, []);
       eventsSlot.replaceChildren(infoAlert('Sin red', el('p', { text: 'Registre o elija una red en la parte superior.' })));
       return;
     }
@@ -329,11 +333,19 @@ export function createMonitorPanel({ signal, onRepeat, onChanged }) {
       if (signal.aborted) return;
       paintRunSelects();
       paintRuns();
+      await schedule.load(networkId, runs);
     } catch (err) {
       runsSlot.replaceChildren(errorState(err, { title: 'No se pudieron leer los relevamientos' }));
     }
     await Promise.all([loadEvents(), loadBaseline()]);
   }
+
+  // Una corrida programada que termina, se omite o vence actualiza la lista y la programación.
+  const unsubscribe = api.topo.onEvent((e) => {
+    if (signal.aborted || !networkId || e.networkId !== networkId) return;
+    if (e.kind === 'schedule' || (e.type === 'finished' && e.scheduleId)) load(networkId);
+  });
+  signal.addEventListener('abort', unsubscribe);
 
   return { node, load, compare };
 }

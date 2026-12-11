@@ -41,10 +41,12 @@
  *  topo:listBaseline { networkId } · topo:approveBaseline { networkId, deviceIds, runId, all, note }
  *  topo:removeBaseline { networkId, identities } · topo:listEvents { networkId, status }
  *  topo:setEventStatus { eventId, status, note } · topo:getMonitorSummary → eventos nuevos por red
+ *  topo:listSchedules { networkId } · topo:createSchedule { networkId, referenceRunId, intervalMinutes, validUntil, authorization }
+ *  topo:updateSchedule { scheduleId, status, intervalMinutes } (pausar, reanudar, intervalo) · topo:deleteSchedule { scheduleId }
  * Eventos: 'topo:event' (ver preload); los de la verificación llevan kind = 'isolation'; los de SNMP, 'snmp'.
  */
 import { arrayOf, boolean, integer, none, nullable, object, oneOf, optional, string } from '../../../core/validation.js';
-import { CRITICALITY, DEVICE_TYPES, EVENT_STATUS, FINDING_STATUS, SCOPE_LIMITS } from '../../../core/topology-model.js';
+import { CRITICALITY, DEVICE_TYPES, EVENT_STATUS, FINDING_STATUS, SCHEDULE_LIMITS, SCOPE_LIMITS } from '../../../core/topology-model.js';
 import { ISOLATION_LIMITS } from '../../../services/topology/security.js';
 import { PROFILE_DEFAULTS, PROPOSAL_DOCUMENT } from '../../../services/topology/planner.js';
 import { TABLE_KINDS } from '../../../reports/topology.js';
@@ -73,6 +75,7 @@ const mapFilter = object({
 const identity = string({ minLength: 5, maxLength: 60, pattern: /^(mac|ip):[0-9A-Fa-f.:]+$/ });
 // Subred en notación CIDR (la validación completa está en segmentation.validateSegmentInput).
 const cidr = string({ minLength: 3, maxLength: 50, pattern: /^[0-9A-Fa-f.:]+\/\d{1,3}$/ });
+const interval = integer({ min: SCHEDULE_LIMITS.minIntervalMinutes, max: SCHEDULE_LIMITS.maxIntervalMinutes });
 const ipText = string({ minLength: 2, maxLength: 45, pattern: /^[0-9A-Fa-f.:]+$/ });
 const authorization = object({ by: string({ minLength: 1, maxLength: 120, pattern: /\S/ }), note: nullable(string({ maxLength: 500 })), confirmed: boolean() });
 
@@ -132,6 +135,10 @@ export const SCHEMAS = Object.freeze({
   removeBaseline: object({ networkId: id, identities: arrayOf(identity, { minLength: 1, maxLength: SCOPE_LIMITS.maxAddresses }) }),
   listEvents: object({ networkId: id, status: nullable(oneOf(EVENT_STATUS)) }),
   setEventStatus: object({ eventId: id, status: oneOf(EVENT_STATUS), note: nullable(string({ maxLength: 500 })) }),
+  createSchedule: object({ networkId: id, referenceRunId: id, intervalMinutes: interval, validUntil: string({ minLength: 20, maxLength: 30, pattern: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/ }), authorization }),
+  // Desde la interfaz solo se pausa o se reanuda: el vencimiento lo decide el programador.
+  updateSchedule: object({ scheduleId: id, status: nullable(oneOf(['active', 'paused'])), intervalMinutes: nullable(interval) }),
+  bySchedule: object({ scheduleId: id }),
   updateDevice: object({
     id,
     userName: optional(nullable(string({ maxLength: 80 }))),
@@ -192,5 +199,9 @@ export function registerTopologyHandlers(router, service) {
   router.register('topo:listEvents', { validate: SCHEMAS.listEvents, handler: (input) => service.listEvents(input) });
   router.register('topo:setEventStatus', { validate: SCHEMAS.setEventStatus, handler: ({ eventId, ...rest }) => service.setEventStatus({ id: eventId, ...rest }) });
   router.register('topo:getMonitorSummary', { validate: none(), handler: () => service.getMonitorSummary() });
+  router.register('topo:listSchedules', { validate: SCHEMAS.byNetwork, handler: (input) => service.listSchedules(input) });
+  router.register('topo:createSchedule', { validate: SCHEMAS.createSchedule, handler: (input) => service.createSchedule(input) });
+  router.register('topo:updateSchedule', { validate: SCHEMAS.updateSchedule, handler: (input) => service.updateSchedule(input) });
+  router.register('topo:deleteSchedule', { validate: SCHEMAS.bySchedule, handler: (input) => service.deleteSchedule(input) });
   router.register('topo:suggestAssignment', { validate: SCHEMAS.suggestAssignment, handler: (input) => service.suggestAssignment(input) });
 }

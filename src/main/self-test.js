@@ -227,6 +227,25 @@ async function rendererProbe(args = {}) {
   r.monBadStatus = await window.vraptor.topo.setEventStatus({ eventId: 1, status: 'open', note: null });
   r.monBadIdentity = await window.vraptor.topo.removeBaseline({ networkId: topoNetId, identities: ['127.0.0.1'] });
   r.monBadApprove = await window.vraptor.topo.approveBaseline({ networkId: topoNetId, deviceIds: null, runId: null, all: false, note: null });
+  // Programación (fase 13.4): crear desde la pestaña Cambios, pausar y reanudar. La corrida la
+  // dispara después el proceso principal con el programador (sin esperar el intervalo).
+  main.querySelector('#topo-tab-cambios')?.click();
+  await waitFor(() => main.querySelector('#topo-schedule-form') || main.querySelector('#topo-schedule-current'), 10000);
+  if (main.querySelector('#topo-schedule-form')) {
+    main.querySelector('#topo-schedule-by').value = 'Autoverificación (programada)';
+    main.querySelector('#topo-schedule-ok').checked = true;
+    main.querySelector('#topo-schedule-create').click();
+  }
+  r.schedActive = await waitFor(() => (main.querySelector('#topo-schedule-current')?.dataset.status === 'active' ? main.querySelector('#topo-schedule-current').textContent : null), 10000);
+  main.querySelector('#topo-schedule-toggle')?.click();
+  r.schedPaused = await waitFor(() => main.querySelector('#topo-schedule-current')?.dataset.status === 'paused', 5000);
+  main.querySelector('#topo-schedule-toggle')?.click();
+  r.schedResumed = await waitFor(() => main.querySelector('#topo-schedule-current')?.dataset.status === 'active', 5000);
+  r.schedList = await window.vraptor.topo.listSchedules({ networkId: topoNetId });
+  r.schedBadInterval = await window.vraptor.topo.createSchedule({ networkId: topoNetId, referenceRunId: r.monRuns?.data?.[0]?.id ?? 1, intervalMinutes: 30, validUntil: new Date(Date.now() + 86400000).toISOString(), authorization: { by: 'x', note: null, confirmed: true } });
+  r.schedBadStatus = await window.vraptor.topo.updateSchedule({ scheduleId: r.schedList.data?.[0]?.id ?? 1, status: 'expired', intervalMinutes: null });
+  r.schedDuplicate = await window.vraptor.topo.createSchedule({ networkId: topoNetId, referenceRunId: r.monRuns?.data?.[0]?.id ?? 1, intervalMinutes: 60, validUntil: new Date(Date.now() + 86400000).toISOString(), authorization: { by: 'x', note: null, confirmed: true } });
+
   location.hash = '#/';
   r.monDashboard = await waitFor(() => main.querySelector('#dash-monitor-grid .card')?.textContent ?? null, 10000);
   location.hash = '#/topologia';
@@ -528,12 +547,24 @@ async function rendererProbe(args = {}) {
   await sleep(50);
   r.formInvalidMarked = input.getAttribute('aria-invalid') === 'true';
   r.formNotSaved = (await window.vraptor.settings.get()).data.contractedDownloadMbps === 300;
+  // Notificaciones del monitoreo (13.4): se desactivan y se vuelven a activar desde Configuración.
+  const notif = main.querySelector('#monitor-notifications');
+  r.notifDefault = notif?.checked === true;
+  notif?.click();
+  r.notifOff = false;
+  for (let i = 0; i < 60 && !r.notifOff; i++) {
+    await sleep(50);
+    r.notifOff = (await window.vraptor.settings.get()).data.monitorNotifications === false;
+  }
+  notif?.click();
+  await sleep(300);
+  r.notifOn = (await window.vraptor.settings.get()).data.monitorNotifications === true;
 
   r.globalAlertHidden = document.getElementById('global-alert').hidden;
   return r;
 }
 
-export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir = null, startupMs = null, getMetrics = () => [], logFile = null, snmpCredentials = null, probeArgs = null } = {}) {
+export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir = null, startupMs = null, getMetrics = () => [], logFile = null, snmpCredentials = null, monitorScheduler = null, selfTestNotifications = [], forceSchedulesDue = null, probeArgs = null } = {}) {
   const checks = [];
   const check = (name, pass, detail) => checks.push({ name, pass: Boolean(pass), ...(pass ? {} : { detail }) });
 
@@ -624,6 +655,24 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('Monitoreo: línea base desde la interfaz y equipo aprobado en el inventario', r.monBaseline === 'ip:127.0.0.1' && /Aprobado/.test(r.monInventory ?? ''), { b: r.monBaseline, inv: r.monInventory });
     check('Monitoreo: el Panel muestra los cambios sin revisar', /Cambios sin revisar/.test(r.monDashboard ?? '') && r.monSummary?.ok === true, r.monDashboard);
     check('Monitoreo: IPC rechaza estados, identidades y aprobaciones fuera de esquema', [r.monBadStatus, r.monBadIdentity].every((x) => x?.error?.code === 'E_INVALID_ARG') && r.monBadApprove?.error?.code === 'E_INVALID_ARG', [r.monBadStatus, r.monBadIdentity, r.monBadApprove]);
+    check('Programación: se crea desde la pestaña Cambios con la autorización, se pausa y se reanuda', /Activa/.test(r.schedActive ?? '') && /Autoverificación \(programada\)/.test(r.schedActive) && r.schedPaused && r.schedResumed, { text: r.schedActive, paused: r.schedPaused, resumed: r.schedResumed });
+    check('Programación: IPC rechaza intervalos y estados fuera de esquema, y una segunda programación en la misma red', r.schedBadInterval?.error?.code === 'E_INVALID_ARG' && r.schedBadStatus?.error?.code === 'E_INVALID_ARG' && /ya tiene una programación/.test(r.schedDuplicate?.error?.message ?? ''), [r.schedBadInterval, r.schedBadStatus, r.schedDuplicate]);
+    check('Notificaciones del monitoreo: activadas por defecto y desactivables en Configuración', r.notifDefault && r.notifOff && r.notifOn, { d: r.notifDefault, off: r.notifOff, on: r.notifOn });
+    if (monitorScheduler && forceSchedulesDue) {
+      // El programador real, con la corrida adelantada (sin esperar el intervalo): verificación de red, relevamiento y comparación.
+      let outcomes = [];
+      for (let i = 0; i < 20; i++) {
+        forceSchedulesDue();
+        outcomes = await monitorScheduler.tick();
+        if (!outcomes.some((o) => o.action === 'postponed')) break;
+        await new Promise((res) => setTimeout(res, 500));
+      }
+      const ran = outcomes.find((o) => o.action === 'ran');
+      const after = await win.webContents.executeJavaScript(`window.vraptor.topo.listRuns({ networkId: ${JSON.stringify(r.schedList?.data?.[0]?.networkId ?? 1)} })`, true);
+      const schedRun = after?.data?.find((x) => x.id === ran?.runId);
+      check('Programación: el programador hace la corrida, marcada como programada y con la autorización de la programación', ran?.status === 'completed' && schedRun?.scheduleId === r.schedList?.data?.[0]?.id && schedRun?.authorizedBy === 'Autoverificación (programada)', { outcomes, run: schedRun });
+      check('Programación: sin cambios nuevos, no hay notificación (y nunca con datos de la red)', (ran?.monitor?.created ?? 0) > 0 ? selfTestNotifications.length > 0 : selfTestNotifications.length === 0, { monitor: ran?.monitor, notes: selfTestNotifications });
+    }
     check('Topología: rechaza caracteres no permitidos en el alcance', r.topoInjection?.error?.code === 'E_INVALID_ARG', r.topoInjection);
     check('Topología: el mapa muestra el equipo relevado', /127\.0\.0\.1/.test(r.topoMap?.label ?? '') && r.topoMap.panelHidden, r.topoMap);
     check('Topología: panel de propiedades al seleccionar', r.topoProps === '127.0.0.1', r.topoProps);

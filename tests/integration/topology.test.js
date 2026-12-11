@@ -76,7 +76,7 @@ test('ping de un eco a 127.0.0.1 con la herramienta del sistema', { skip: !realT
   assert.ok(Number.isInteger(r.ttl) && r.ttl > 0, `TTL ${r.ttl}`);
 });
 
-function setup({ snapshot = { primaryIndex: null, adapters: [] } } = {}) {
+function setup({ snapshot = { primaryIndex: null, adapters: [] }, now } = {}) {
   const db = openDatabase(':memory:');
   const repo = createTopologyRepository(db);
   const events = [];
@@ -86,6 +86,7 @@ function setup({ snapshot = { primaryIndex: null, adapters: [] } } = {}) {
     repo,
     networkInfo: { getSnapshot: async () => snapshot },
     broadcast: (channel, payload) => events.push({ channel, ...payload }),
+    ...(now ? { now } : {}),
     // Loopback solo en pruebas; la tabla de vecinos y el DNS son dobles (127.0.0.1 no está en ARP).
     testOverrides: { allowLoopback: true, readNeighbors: async () => ({ entries: [], errors: [] }), reverseLookup: async () => [], limits: { spacingMs: 0 } },
   });
@@ -296,4 +297,68 @@ test('eventos y línea base (fase 13, 13.2): al terminar un relevamiento complet
   assert.deepEqual([removed.removed, removed.baseline.length], [1, 0]);
   const actions = repo.listActivity(net.id).map((a) => a.action);
   assert.ok(actions.includes('baseline-approved') && actions.includes('baseline-removed'), actions.join(','));
+});
+
+test('programación (fase 13, 13.4): corridas con un reloj falso, postergación, batería, pausa y vencimiento', { skip: !realTools && 'requiere Windows o Linux', timeout: 120000 }, async () => {
+  let clock = new Date('2026-12-11T12:00:00.000Z');
+  const later = (min) => (clock = new Date(clock.getTime() + min * 60_000));
+  const { repo, service, finished, events } = setup({ now: () => clock });
+  const net = service.createNetwork({ name: 'Programada', client: null, location: null, notes: null });
+  const { jobId } = await service.start({ networkId: net.id, scope: ['127.0.0.1'], methods: { icmp: true, tcp: false, dns: false }, authorization: AUTH, confirmRouted: false });
+  assert.equal((await finished(jobId)).status, 'completed');
+  const [ref] = service.listRuns({ networkId: net.id });
+  const until = new Date(clock.getTime() + 6 * 3_600_000).toISOString();
+  const input = { networkId: net.id, referenceRunId: ref.id, intervalMinutes: 60, validUntil: until, authorization: { by: 'Responsable (programación)', note: 'OT-1', confirmed: true } };
+
+  await assert.rejects(service.createSchedule({ ...input, authorization: { ...input.authorization, confirmed: false } }), /autorización/);
+  await assert.rejects(service.createSchedule({ ...input, referenceRunId: 9999 }), /no existe/);
+  await assert.rejects(service.createSchedule({ ...input, validUntil: new Date(clock.getTime() + 91 * 86_400_000).toISOString() }), /90 días/);
+  const sch = await service.createSchedule(input);
+  assert.deepEqual([sch.status, sch.scope, sch.methods, sch.gatewayMac, sch.nextRunAt], ['active', ['127.0.0.1'], ['passive', 'icmp'], null, '2026-12-11T13:00:00.000Z']);
+  await assert.rejects(service.createSchedule(input), /ya tiene una programación/);
+
+  assert.deepEqual(await service.runSchedules(), [], 'todavía no le toca');
+  later(61);
+  assert.equal((await service.runSchedules({ busy: true }))[0].action, 'postponed');
+  assert.equal(service.listSchedules({ networkId: net.id })[0].nextRunAt, '2026-12-11T13:00:00.000Z', 'postergada: no cambia la próxima corrida');
+  const skipped = await service.runSchedules({ onBattery: true });
+  assert.deepEqual([skipped[0].action, /batería/.test(skipped[0].reason)], ['skipped', true]);
+  const afterSkip = service.listSchedules({ networkId: net.id })[0];
+  assert.equal(afterSkip.nextRunAt, '2026-12-11T14:01:00.000Z');
+  assert.equal(afterSkip.skips.length, 1);
+  assert.ok(events.some((e) => e.kind === 'schedule' && e.type === 'skipped'));
+
+  later(61);
+  const [ran] = await service.runSchedules();
+  assert.deepEqual([ran.action, ran.status], ['ran', 'completed'], JSON.stringify(ran));
+  const run = repo.getRun(ran.runId);
+  assert.deepEqual([run.scheduleId, run.authorizedBy, run.authorizationNote, run.methods], [sch.id, 'Responsable (programación)', 'OT-1', ['passive', 'icmp']]);
+  assert.ok(events.some((e) => e.type === 'finished' && e.scheduleId === sch.id), 'los eventos de la corrida indican la programación');
+  assert.ok(ran.monitor && !ran.monitor.error, 'se comparó con el anterior');
+  assert.equal(service.getState().running, null);
+
+  // Pausa y reanudación; el intervalo se puede cambiar, el alcance no (no hay forma de pedirlo).
+  const paused = service.updateSchedule({ scheduleId: sch.id, status: 'paused' });
+  assert.deepEqual([paused.status, paused.nextRunAt], ['paused', null]);
+  later(120);
+  assert.deepEqual(await service.runSchedules(), []);
+  const resumed = service.updateSchedule({ scheduleId: sch.id, status: 'active' });
+  assert.deepEqual([resumed.status, resumed.nextRunAt], ['active', '2026-12-11T17:02:00.000Z']);
+  assert.throws(() => service.updateSchedule({ scheduleId: sch.id, intervalMinutes: 30 }), /1 hora/);
+  later(120);
+  const [gone] = await service.runSchedules();
+  assert.equal(gone.action, 'expired', 'pasada la vigencia, vence sola');
+  assert.throws(() => service.updateSchedule({ scheduleId: sch.id, status: 'active' }), /venció/);
+
+  // Vencida, se puede crear otra; al pasar la vigencia vence sola.
+  const second = await service.createSchedule({ ...input, validUntil: new Date(clock.getTime() + 2 * 3_600_000).toISOString() });
+  later(24 * 60);
+  const [exp] = await service.runSchedules();
+  assert.equal(exp.action, 'expired');
+  assert.equal(service.listSchedules({ networkId: net.id }).find((x) => x.id === second.id).status, 'expired');
+
+  assert.deepEqual(service.deleteSchedule({ scheduleId: sch.id }), { deleted: true });
+  assert.equal(repo.getRun(ran.runId).scheduleId, null, 'la corrida se conserva sin la programación');
+  const actions = repo.listActivity(net.id, { limit: 200 }).map((a) => a.action);
+  for (const a of ['schedule-created', 'schedule-updated', 'schedule-deleted', 'run-skipped']) assert.ok(actions.includes(a), `${a}: ${actions.join(',')}`);
 });
