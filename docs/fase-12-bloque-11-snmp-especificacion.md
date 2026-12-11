@@ -1,0 +1,167 @@
+# Fase 12, bloque 11: SNMP (especificación)
+
+> Estado: **aprobada** por el usuario (2026-12-11), decisiones S-D1 a S-D8 incluidas; en implementación por sub-bloques (§10) · Versión objetivo: **1.3.0** · Base: 1.2.0 (`66c5010`) · Parte de [la especificación de la fase 12](fase-12-topologia-especificacion.md) (T-D1, T-D2)
+
+## 1. Objetivo
+
+Leer por SNMP, **solo lectura**, los equipos de red administrables que el usuario autorice (switches, routers, puntos de acceso), para sumar al modelo de 1.2.0 lo que no se ve desde un solo equipo (§10.2 de la especificación de la fase 12):
+
+1. **Inventario de equipos de red:** descripción del sistema, nombre, interfaces y sus estados.
+2. **Topología física:** qué equipo está conectado a qué puerto, por LLDP (y CDP si el equipo lo publica) y por la tabla de reenvío de los switches.
+3. **VLAN observadas:** las VLAN configuradas en los switches, sus puertos y los equipos vistos en cada una.
+
+V-RAPTOR sigue sin modificar ningún equipo: **no se envía ninguna operación de escritura SNMP** (SET), no se escuchan traps y no se cambia la configuración SNMP de los equipos.
+
+## 2. Alcance
+
+**Incluido:**
+
+- SNMPv2c y SNMPv3 (con SNMPv3 recomendado). Operaciones GET, GETNEXT y GETBULK.
+- Las MIB estándar de la §4. CDP solo si el equipo lo publica.
+- Destinos: direcciones privadas que estén en el inventario de la red o que indique el usuario, con autorización registrada como en el relevamiento.
+
+**Excluido:**
+
+- SET, traps, informes y cualquier escritura.
+- SNMPv1: es obsoleto y no tiene GETBULK (S-D2).
+- **Probar comunidades o usuarios por defecto** (por ejemplo, `public`) de forma automática: es adivinar credenciales. Solo se usan las que carga el usuario (S-D3).
+- MIB propietarias de fabricantes (salvo la tabla de CDP), ENTITY-MIB (modelo y número de serie) y `sysContact` (puede contener datos personales).
+- Archivo de fabricantes (OUI o números de empresa de IANA): el número de empresa de `sysObjectID` se muestra como número (T-D2).
+
+## 3. Credenciales
+
+- **Perfiles de credencial por red**, con nombre:
+  - v2c: comunidad.
+  - v3: usuario; nivel (`noAuthNoPriv`, `authNoPriv`, `authPriv`); autenticación MD5, SHA-1, SHA-224, SHA-256, SHA-384 o SHA-512; privacidad DES, AES-128 o AES-256. AES-256 tiene dos variantes de extensión de la clave que no son compatibles entre sí, y los fabricantes usan una u otra: Blumenthal (`aes256b`) y Reeder (`aes256r`). Se ofrecen las dos (decidido al implementar 11.1).
+  - **DES** funciona con el motor de Electron; el Node 24 de desarrollo (OpenSSL 3) no lo trae, así que su prueba corre dentro de Electron (§9).
+  - **AES-192 no se ofrece:** el motor criptográfico de Electron (BoringSSL) no lo incluye. Verificado en Electron 45.5.0: `aes-128-cfb`, `aes-256-cfb`, `des-cbc`, MD5 y la familia SHA están disponibles; `aes-192-cfb`, no.
+- **Guardado** (§6 de la especificación de la fase 12): los secretos (comunidad, claves de autenticación y privacidad) se cifran con `safeStorage` de Electron (DPAPI en Windows; llavero del sistema en Linux). Si no hay almacén seguro (`safeStorage` no disponible o, en Linux, el modo `basic_text`), **no se guardan**: se usan solo en memoria durante la corrida y se avisa.
+- **El secreto no vuelve a la interfaz:** después de guardarlo, el renderer solo recibe nombre, versión, usuario, niveles y protocolos. Para cambiar un secreto se escribe de nuevo.
+- Nunca aparecen en exportaciones, registros técnicos ni en el registro de actividad (que anota crear, cambiar, borrar y usar una credencial, sin el secreto).
+- SNMPv2c: aviso de que la comunidad viaja en texto claro por la red.
+
+## 4. Qué se lee
+
+| MIB | Objetos | Para qué |
+| --- | --- | --- |
+| SNMPv2-MIB | `sysDescr`, `sysObjectID`, `sysUpTime`, `sysName`, `sysLocation`, `sysServices` | Identificar el equipo |
+| IF-MIB | `ifTable`/`ifXTable`: índice, nombre, descripción, alias, tipo, estado administrativo y operativo, velocidad, MAC | Puertos e interfaces |
+| IP-MIB | `ipAddressTable` (o `ipAddrTable`), `ipNetToPhysicalTable` (o `ipNetToMediaTable`), `ipForwarding` | Direcciones del equipo; tabla ARP del router (MAC de equipos en otras subredes); si enruta |
+| BRIDGE-MIB | `dot1dBasePortTable`, `dot1dTpFdbTable` | Puerto de bridge → interfaz; MAC aprendidas por puerto |
+| Q-BRIDGE-MIB | `dot1qVlanStaticTable` (nombre, puertos de salida y sin etiqueta), `dot1qPvid`, `dot1qTpFdbTable` | VLAN configuradas, sus puertos y MAC por VLAN y puerto |
+| LLDP-MIB | `lldpLocPortTable`, `lldpRemTable`, `lldpRemManAddrTable` | Vecinos directos: chasis, puerto, nombre y dirección de administración |
+| CISCO-CDP-MIB | `cdpCacheTable` | Vecinos por CDP, si el equipo lo publica |
+
+**Límites por defecto:** un equipo a la vez; GETBULK con 20 repeticiones; 2 s de espera y 1 reintento por pedido; 20 ms entre pedidos; como máximo 50 000 valores por equipo; 32 destinos por corrida; 10 minutos por corrida. Cancelable en cualquier momento, como el relevamiento. Las tablas grandes (la de reenvío de un switch con muchos equipos) se leen igual, con el ritmo limitado para no cargar la CPU del equipo consultado.
+
+Si un objeto no existe en el equipo (`noSuchObject`), se registra como "no disponible", no como error. Si el equipo no responde o rechaza la credencial, la corrida queda **parcial** para ese destino, con el motivo (sin respuesta, autenticación, tiempo de espera).
+
+## 5. Cómo entra en el modelo (por evidencia, con certeza)
+
+Lo leído se guarda en `observations` (inmutable), con el método `snmp`. Todo lo demás se deriva al leer, como en 1.2.0:
+
+- **Tipo del equipo consultado:** si tiene puertos de bridge (`dot1dBaseNumPorts` > 0), switch *probable*; si `ipForwarding` = 1, router *probable*; los dos datos juntos, switch de capa 3 *probable*. `sysDescr` queda como evidencia de texto, sin interpretarlo por fabricante. El tipo que indicó el usuario sigue teniendo prioridad.
+- **Enlaces físicos:**
+  - **LLDP o CDP:** el equipo informa un vecino en un puerto concreto → enlace `physical`, origen `observed`, *confirmado*. Se asocia al equipo del inventario por MAC de chasis o por dirección de administración. Si no está en el inventario, aparece como "vecino LLDP no relevado".
+  - **Tabla de reenvío:** una MAC aprendida en un puerto que no tiene vecino LLDP y en el que se ve **solo esa MAC** → enlace `physical`, *probable* (puede haber un switch no administrable o un AP en el medio). Un puerto con varias MAC y sin vecino LLDP → enlace `inferred`: "detrás de este puerto hay N equipos; posible switch no administrable o AP".
+  - Un puerto con vecino LLDP hacia otro switch es un enlace entre switches (troncal); sus MAC no se usan para ubicar equipos finales.
+- **VLAN:**
+  - Las VLAN de `dot1qVlanStaticTable` son *observadas* en ese switch, con nombre y puertos (con y sin etiqueta).
+  - La VLAN de cada equipo es *observada* cuando su MAC aparece en la tabla de reenvío de esa VLAN.
+  - **Una subred no es una VLAN** (§3.4 de la fase 12): la relación entre una subred y una VLAN es **inferida** cuando los equipos de esa subred aparecen en esa VLAN, con esa evidencia y la cantidad de equipos. Solo pasa a *configurada* si el usuario la confirma. Si la VLAN que declaró el usuario no coincide con la observada, es una detección.
+- **Tabla ARP del router:** agrega MAC a equipos de subredes enrutadas (que en 1.2.0 se conocían solo por IP), con origen `observed`.
+- **Hallazgos nuevos** (pestaña Seguridad, con la misma estructura de 1.2.0):
+  - El equipo responde por SNMPv2c: comunidad en texto claro (media).
+  - La credencial que funcionó es una comunidad conocida por defecto (`public`, `private`): alta. Solo se sabe porque el usuario la cargó; no se prueba sola.
+  - Equipos de usuarios o invitados vistos en la VLAN de un segmento de gestión (media).
+  - VLAN 1 con equipos finales (baja, informativa).
+  - Equipos críticos y de uso general en la misma VLAN observada: la detección de 1.2.0 pasa de *posible* a *confirmada* cuando lo prueba la tabla de reenvío.
+- **Planificador, simulación y plan:** el plan puede listar los puertos concretos de cada VLAN y el puerto de switch de cada equipo afectado, todavía sin comandos (T-D6). Si no hay datos SNMP, todo funciona como en 1.2.0.
+
+## 6. Persistencia (migración v5)
+
+- `snmp_credentials`: red, nombre, versión, usuario, nivel, protocolos de autenticación y privacidad, `secret_blob` (solo el texto cifrado por `safeStorage`), fechas. Sin secretos en claro en ninguna columna.
+- `discovery_runs.kind` admite `snmp`; `observations.method` admite `snmp`.
+- `activity_log.action` admite `credential-created`, `credential-updated` y `credential-deleted` (sin el secreto). El uso de una credencial queda en la autorización de la corrida (`run-authorized`, con el nombre de la credencial).
+- `links` ya admite `physical` e `inferred` con origen `observed`/`inferred`; `segments.vlan_origin` ya admite `observed` (migración v4).
+- `topology-model.js` y la prueba de esquema se actualizan juntos, como pide ese archivo.
+
+## 7. Interfaz
+
+- **Topología → Relevamiento:** panel **SNMP** con las credenciales de la red (crear, cambiar, borrar), los destinos (sugeridos: gateways, switches, routers y AP del inventario; o direcciones escritas), la autorización, el progreso por destino y la cancelación.
+- **Inventario:** en el detalle de un equipo consultado, sistema, interfaces, VLAN y vecinos; en cada equipo final, el switch y el puerto donde se lo vio.
+- **Mapa:** los enlaces físicos con el puerto en cada extremo; los enlaces inferidos con línea punteada, como en 1.2.0.
+- **Segmentación:** tabla de VLAN observadas (VLAN, nombre, switch, puertos, equipos, subred inferida) y las discrepancias con lo declarado.
+- **Seguridad:** las reglas nuevas de la §5.
+
+## 8. Seguridad del módulo
+
+- **Solo lectura por construcción:** la app usa `net-snmp` a través de un módulo propio que solo expone `get`, `getNext`, `getBulk` y `walk`. Una prueba verifica que ningún archivo de la app llame a `set`, a la creación de agentes ni a la recepción de traps (el agente de `net-snmp` se usa solo en las pruebas).
+- **No abre puertos para escuchar:** solo un socket UDP de cliente hacia el puerto 161 de los destinos autorizados.
+- Destinos solo privados, máximo 32, autorización obligatoria y registrada (T-D4).
+- La dependencia corre solo en el proceso principal; el renderer no la importa.
+- Credenciales: §3. Los mensajes de error de `net-snmp` se filtran para que no incluyan secretos.
+- Riesgo de carga en equipos débiles: ritmo y límites de la §4.
+
+## 9. Pruebas
+
+- **Unitarias:** interpretación de cada tabla de la §4 con valores de muestra; derivación de enlaces y VLAN con su certeza; reglas de hallazgos nuevas; credenciales con un `safeStorage` doble (incluido el caso sin almacén seguro); esquemas IPC cerrados.
+- **Integración:** el agente que trae `net-snmp`, en 127.0.0.1 y en un puerto alto, cargado con datos de muestra: corrida completa con v2c y con v3 `authPriv` (SHA-256 y AES-128), credencial equivocada, equipo sin respuesta, cancelación y límites. Nada sale de este equipo.
+- **Autoverificación de Electron:** la misma corrida contra el agente local, para probar el cifrado de SNMPv3 con el motor criptográfico de Electron (no el de Node), y el guardado con `safeStorage` real.
+- **Aceptación:** en un equipo con SNMP de la red del usuario (S-D8).
+- **Linux:** lo mismo cuando se valide el §11 de la fase 12, incluido `safeStorage` con y sin llavero.
+
+## 10. Plan por sub-bloques
+
+No se avanza sin validar el anterior.
+
+| Sub-bloque | Contenido |
+| --- | --- |
+| 11.1 ✔ | Dependencia `net-snmp`, módulo de solo lectura, agente de prueba local, documentación de la dependencia. **Hecho** (2026-12-11): ver §13 |
+| 11.2 | Migración v5 y credenciales con `safeStorage` (IPC, repositorio, pruebas) |
+| 11.3 | Consulta e interpretación de las MIB de la §4; corrida SNMP con autorización, límites y cancelación |
+| 11.4 | Modelo: tipo del equipo, enlaces físicos, VLAN observadas, tabla ARP del router, detecciones y hallazgos |
+| 11.5 | Interfaz: panel SNMP, inventario, mapa, segmentación y seguridad |
+| 11.6 | Planificador, plan y exportaciones con los datos SNMP |
+| 11.7 | Validación final y aceptación; versión 1.3.0 |
+
+## 11. Decisiones a aprobar
+
+| # | Decisión propuesta |
+| --- | --- |
+| S-D1 | **Dependencia `net-snmp` 3.29.x** (MIT; depende de `asn1-ber` y `smart-buffer`, ambas MIT y sin dependencias; JavaScript puro, sin módulos nativos; última versión del 2026-11-18). La alternativa, implementar SNMPv2c/v3 (codificación BER, USM, cifrado) desde cero, es mucho código criptográfico propio sin necesidad. |
+| S-D2 | SNMPv2c y SNMPv3; sin SNMPv1. |
+| S-D3 | Sin prueba automática de comunidades o usuarios por defecto: solo credenciales que carga el usuario. |
+| S-D4 | Secretos solo con `safeStorage`; sin almacén seguro, se usan en memoria durante la corrida y no se guardan. |
+| S-D5 | MIB de la §4; CDP solo si el equipo lo publica; sin ENTITY-MIB ni `sysContact`. |
+| S-D6 | Destinos privados, del inventario o indicados, máximo 32 por corrida, con autorización registrada. |
+| S-D7 | La relación subred–VLAN es *inferida* (nunca *confirmada*) salvo que el usuario la confirme. |
+| S-D8 | **Aceptación:** hace falta al menos un equipo con SNMP en una red propia (switch administrable, router o AP). Si no hay ninguno, 1.3.0 se valida solo con el agente local y la aceptación en un equipo real queda pendiente, como en Linux. |
+
+## 12. Riesgos
+
+1. **Agentes SNMP con errores o incompletos** en equipos domésticos y de gama baja (tablas vacías, índices inconsistentes): cada tabla se interpreta por separado y lo que falta se informa como "no disponible".
+2. **Tablas de reenvío grandes:** límite de valores por equipo y ritmo; si se alcanza el límite, la corrida queda parcial para ese equipo.
+3. **SNMPv3:** el descubrimiento del motor y la sincronización de tiempo (USM) pueden fallar en equipos mal configurados; el error se informa con su motivo.
+4. **Linux sin llavero:** las credenciales no se guardan (S-D4).
+5. **Sin equipo real para la aceptación** (S-D8).
+
+## 13. Estado de los sub-bloques
+
+### 11.1 (2026-12-11)
+
+- **Dependencia:** `net-snmp` 3.29.3, versión exacta, con `asn1-ber` 1.2.2 y `smart-buffer` 4.2.0. `npm audit --omit=dev`: 0 vulnerabilidades. Registrada en [dependencias.md](dependencias.md); licencias en `THIRD-PARTY-NOTICES.txt`.
+- **Cliente** `src/services/snmp/client.js`, el único que importa `net-snmp`:
+  - expone solo `get`, `getNext`, `getBulk`, `walk`, `stats` y `close`;
+  - acepta credenciales v2c y v3 con un esquema cerrado, y destinos solo como IP literal de red local;
+  - aplica los límites de la §4: una consulta a la vez por equipo, 20 ms entre consultas, GETBULK de 20, 2 s de espera y 1 reintento, 50 000 valores por equipo (el `walk` queda `truncated`);
+  - se cancela con un `AbortSignal`;
+  - convierte los valores a objetos serializables (cadenas en hexadecimal, Counter64 como texto decimal, `noSuchObject` como tipo y no como error);
+  - devuelve errores con motivo fijo (`timeout`, `auth` con el motivo USM, `agent-error`, `protocol`, `socket`, `aborted`, `closed`), sin el texto de `net-snmp`.
+- **Comportamiento observado en el agente de prueba:** con una clave de autenticación o de privacidad equivocada, el agente no responde, en vez de enviar un informe USM. Por eso "sin respuesta" incluye credenciales incorrectas en el mensaje. Un usuario desconocido o un nivel no admitido sí se informan como credencial rechazada.
+- **Pruebas:**
+  - unitarias, en `tests/unit/snmp-client.test.js`, incluida la verificación estática de solo lectura;
+  - de integración contra el agente de `net-snmp` en 127.0.0.1, en `tests/integration/snmp-client.test.js`;
+  - con el motor criptográfico de Electron, en `tests/e2e/snmp-electron.test.js`: v2c y las 7 combinaciones v3 de prueba, DES incluido, todas correctas;
+  - la prueba de humo de la app empaquetada carga el cliente y verifica los cifrados.
+  - Resultados: `npm test` con 366 pruebas, 362 pasan y 4 se omiten (3 de Linux y DES con el Node de desarrollo); `npm run test:package` aprobado.

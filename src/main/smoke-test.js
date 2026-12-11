@@ -83,6 +83,13 @@ export async function runSmokeTest({ win, outPath, rendererDir, workerPath, fork
     });
     check('proceso de medición se carga desde el paquete', workerReply?.type === 'error' && workerReply.error.code === 'E_FORBIDDEN', workerReply);
 
+    // Cliente SNMP (bloque 11): net-snmp se carga desde el paquete y el motor criptográfico tiene
+    // los cifrados de SNMPv3 que ofrece la app. No envía nada: solo valida una credencial.
+    const snmpClient = await import('../services/snmp/client.js');
+    const privOk = snmpClient.PRIV_PROTOCOLS.every((p) => snmpClient.privAvailable(p));
+    const cred = snmpClient.normalizeCredential({ version: '3', user: 'prueba', level: 'authPriv', authProtocol: 'sha256', authKey: 'clave-prueba', privProtocol: 'des', privKey: 'clave-prueba' });
+    check('cliente SNMP de solo lectura se carga desde el paquete', privOk && cred.user.privProtocol > 0, { privOk });
+
     const pdf = await renderPdf('<!doctype html><html><body><p>Prueba</p></body></html>');
     check('generación de PDF', pdf.subarray(0, 5).toString('latin1') === '%PDF-', pdf.length);
   } catch (err) {

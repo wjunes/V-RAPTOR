@@ -7,7 +7,7 @@ Aplicación Electron para medir y diagnosticar redes e Internet. Autor: Algoritm
 - Comunicación y documentación en **español**.
 - Trabajo **por fases**: cada fase empieza con una especificación en `docs/` y no se escribe código hasta que el usuario la aprueba explícitamente.
 - **Sin datos inventados ni simulados** en la app ni en la documentación. Si un resultado no se midió, se dice.
-- **Ninguna dependencia nueva** sin aprobación del usuario. Hoy: `ws` (producción); `electron`, `electron-builder`, `chart.js` (desarrollo).
+- **Ninguna dependencia nueva** sin aprobación del usuario. Hoy: `ws` y `net-snmp` (producción); `electron`, `electron-builder`, `chart.js` (desarrollo).
 - Seguridad de Electron estricta: ver `docs/auditoria-seguridad.md`. No desactivar sandbox, aislamiento ni fuses.
 - Procesos externos solo a través de `src/platform/safe-exec.js`: allowlist por ruta absoluta, sin shell.
 - La documentación refleja el código real. Validar (`npm test`) antes de dar algo por terminado.
@@ -23,7 +23,7 @@ Aplicación Electron para medir y diagnosticar redes e Internet. Autor: Algoritm
 - **1.0.0** publicada para Windows (2026-11-27).
 - **1.1.0** (2026-11-27): Linux (fase 11), paquete `.deb` validado en Ubuntu 24.04. Instalador de Windows 1.1.0 validado (2026-12-10: `npm test`, `test:package`, `test:installer`). Pendientes de Linux: L2 (LAN entre dos equipos) y Ethernet en L3. Ver `docs/fase-11-linux-especificacion.md` y `docs/validacion.md`.
 - **1.2.0** (2026-12-10): Topología y segmentación (fase 12, sin SNMP), cerrada en Windows con la aceptación en la red propia del usuario (bloque 10). Especificación: `docs/fase-12-topologia-especificacion.md`. Falta validar el relevamiento en Linux: pasos en §11 de esa especificación.
-- Siguiente: bloque 11 (SNMP, 1.3.0). No avanzar de bloque sin validar el anterior.
+- **Bloque 11** (SNMP, 1.3.0), especificación aprobada (2026-12-11): `docs/fase-12-bloque-11-snmp-especificacion.md`. Sub-bloque 11.1 hecho (dependencia y cliente de solo lectura). No avanzar de sub-bloque sin validar el anterior.
 
 ## Comandos
 

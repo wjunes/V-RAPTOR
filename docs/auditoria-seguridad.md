@@ -59,11 +59,13 @@ Hay 65 canales (2026-12-10, con los de topología de la fase 12), todos con vali
 - **Datos del usuario en topología:** la edición de un equipo solo acepta los campos `user_*` (nombre, tipo, criticidad, notas); los campos observados no se pueden escribir desde la interfaz. Los segmentos se validan (CIDR sin bits de host, gateway dentro de la subred, VLAN 1–4094) en el proceso principal.
 - **Datos exportados:** el CSV neutraliza las fórmulas; el PDF se arma en una ventana sin JavaScript, con todo el texto escapado. El HTML del PDF (y del PNG del mapa) se escribe en una carpeta temporal propia (`mkdtemp`) que se borra al terminar; la sesión aislada de esa ventana solo permite URL `data:` y la URL `file:` exacta del documento en generación, y la CSP del documento (`default-src 'none'`) impide cargar cualquier otra cosa. El Markdown escapa los caracteres de formato. La exportación anonimizada quita MAC, nombres de equipos, notas, cliente y ubicación.
 
+- **SNMP (fase 12, bloque 11; en implementación):** `net-snmp` solo se usa a través de `services/snmp/client.js`, que expone lectura y nada más (sin SET, traps, informes, agentes ni receptores; lo verifica una prueba estática). Destinos solo como IP literal de red local; ritmo, límite de valores y cancelación en el cliente. Los errores no llevan el mensaje de `net-snmp` (podría incluir la comunidad): solo un motivo fijo. Un paquete malformado no puede terminar el proceso (oyente de `error` en la sesión). El socket UDP es solo de cliente; no se escucha en el puerto 161 ni en el 162.
+
 ### Dependencias
 
 | Ámbito | Resultado de `npm audit` | Tratamiento |
 | --- | --- | --- |
-| Producción (`ws`) | 0 vulnerabilidades | — |
+| Producción (`ws`, `net-snmp`, `asn1-ber`, `smart-buffer`) | 0 vulnerabilidades (2026-12-11) | — |
 | Desarrollo (herramientas de empaquetado) | 6 de severidad moderada (2026-11-27; 9 en la fase 9), todas por `minimatch` 7–11 (GHSA-g3hv-75wg-m249, denegación de servicio con patrones maliciosos) dentro de `electron-builder` | **Riesgo aceptado.** No se distribuye con la app y solo procesa los patrones de nuestra propia configuración. `npm audit fix --force` rompería `electron-builder`. Se revisará al actualizarlo. |
 
 ## 3. Endurecimiento del ejecutable (fuses)

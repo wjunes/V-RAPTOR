@@ -1,3 +1,4 @@
+validado
 # V-RAPTOR
 
 Aplicación de escritorio para **medir y diagnosticar redes e Internet** en Windows 10 y 11 y en Linux, pensada para técnicos, administradores de red y soporte IT.

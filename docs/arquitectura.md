@@ -44,6 +44,7 @@ src/
 │   ├── network-info/     index.js (ejecución, deduplicación) · parse.js (Windows, puro) · linux.js (Linux)
 │   ├── diagnostics/      ping.js y traceroute.js (Windows) · ping-linux.js y traceroute-linux.js · dns · tcp-http · guided
 │   ├── connectivity.js   comprobación DNS + TCP 443 e interpretación
+│   ├── snmp/client.js    único punto que usa net-snmp: solo lectura (GET, GETNEXT, GETBULK, walk)
 │   └── internet/         worker.js (entrada del utilityProcess) · run.js (fases)
 │                         ndt7/ locate.js · client.js (ws) · metrics.js (cálculos puros)
 ├── persistence/          db.js (node:sqlite + migraciones) · migrations.js · internet-tests.js (repositorio)
@@ -151,12 +152,12 @@ Renderer ──internet:start──▶ Main (internet-test.js)
 - **Registro técnico** (`main/logger.js`): errores internos de IPC, falla de la base de datos, excepciones no controladas y caídas de procesos. Archivo en `userData/logs`, con rotación.
 - **Recuperación:** si el renderer se cae, se recarga (como máximo 3 veces por minuto). Las caídas de procesos auxiliares (GPU, red, medición) se registran sin cerrar la app.
 - **Prueba de humo** (`main/smoke-test.js`, `--smoke-test=<archivo>`):
-  - Funciona también en la app empaquetada: verifica aislamiento, carga desde el ASAR, script de PowerShell, base de datos, proceso de medición, PDF y que las herramientas de desarrollo estén deshabilitadas.
+  - Funciona también en la app empaquetada: verifica aislamiento, carga desde el ASAR, script de PowerShell, base de datos, proceso de medición, carga del cliente SNMP con los cifrados de SNMPv3, PDF y que las herramientas de desarrollo estén deshabilitadas.
   - Usa un perfil temporal y no hace mediciones.
   - La autoverificación completa sigue disponible solo en desarrollo.
 - **Empaquetado:**
   - `electron-builder` con la configuración en `package.json` (`build`): ASAR, ícono, metadatos del ejecutable y fuses de seguridad.
-  - Se empaquetan solo `src/` (sin `.md` ni source maps), `package.json`, `LICENSE` y la dependencia de producción `ws`.
+  - Se empaquetan solo `src/` (sin `.md` ni source maps), `package.json`, `LICENSE` y las dependencias de producción `ws` y `net-snmp` (con `asn1-ber` y `smart-buffer`; sin los ejemplos ni las RFC de `net-snmp`).
   - Detalle en [auditoria-seguridad.md](auditoria-seguridad.md).
 
 

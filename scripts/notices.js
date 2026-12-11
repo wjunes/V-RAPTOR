@@ -11,9 +11,20 @@ import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '..');
 const pkg = (p) => JSON.parse(readFileSync(path.join(root, 'node_modules', p, 'package.json'), 'utf8'));
 const read = (...p) => readFileSync(path.join(root, ...p), 'utf8').trim();
+/** net-snmp y asn1-ber no traen archivo LICENSE: el texto MIT está al final de su README. */
+const readmeLicense = (name) => {
+  const text = read('node_modules', name, 'README.md');
+  const heading = '\n# License\n';
+  const at = text.replace(/\r\n/g, '\n').lastIndexOf(heading);
+  if (at < 0) throw new Error(`${name}: no se encontró la sección License del README`);
+  return text.replace(/\r\n/g, '\n').slice(at + heading.length).trim();
+};
 
 const components = [
   { name: 'ws', version: pkg('ws').version, license: 'MIT', url: 'https://github.com/websockets/ws', text: read('node_modules', 'ws', 'LICENSE') },
+  { name: 'net-snmp', version: pkg('net-snmp').version, license: 'MIT', url: 'https://github.com/markabrahams/node-net-snmp', text: readmeLicense('net-snmp') },
+  { name: 'asn1-ber', version: pkg('asn1-ber').version, license: 'MIT', url: 'https://github.com/markabrahams/node-asn1-ber', text: readmeLicense('asn1-ber') },
+  { name: 'smart-buffer', version: pkg('smart-buffer').version, license: 'MIT', url: 'https://github.com/JoshGlazebrook/smart-buffer', text: read('node_modules', 'smart-buffer', 'LICENSE') },
   { name: 'Chart.js', version: pkg('chart.js').version, license: 'MIT', url: 'https://www.chartjs.org/', text: read('node_modules', 'chart.js', 'LICENSE.md') },
 ];
 

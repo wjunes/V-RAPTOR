@@ -4,6 +4,11 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+### Agregado
+
+- **SNMP** (fase 12, bloque 11, en curso; ver [la especificación](docs/fase-12-bloque-11-snmp-especificacion.md)):
+  - 11.1: dependencia `net-snmp` 3.29.3 (MIT) y cliente SNMPv2c/v3 de **solo lectura** (GET, GETNEXT, GETBULK y recorrido de tablas) con ritmo, límite de valores, cancelación y errores sin datos sensibles. Todavía no se usa desde la interfaz.
+
 ## [1.2.0] - 2026-12-10
 
 Para Windows. En Linux, el relevamiento de topología todavía no se validó en un equipo real: ver la §11 de [la especificación de la fase 12](docs/fase-12-topologia-especificacion.md#11-pendientes-en-linux).

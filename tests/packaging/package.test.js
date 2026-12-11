@@ -69,13 +69,14 @@ test(isWindows ? 'empaquetado de Windows' : 'empaquetado de Linux', { skip: !isW
     const { listPackage } = require('@electron/asar');
     const files = listPackage(path.join(OUT, 'resources', 'app.asar'), { isPack: false }).map((f) => f.replace(/\\/g, '/'));
     const has = (p) => files.includes(p);
-    for (const p of ['/package.json', '/LICENSE', '/src/main/main.js', '/src/preload/preload.cjs', '/src/renderer/index.html', '/src/renderer/vendor/chart/chart.umd.min.js', '/src/renderer/vendor/chart/LICENSE.md', '/src/platform/win32/network-info.ps1', '/src/services/network-info/linux.js', '/src/img/V-RAPTOR.png', '/src/img/logo.png', '/src/icons/V-RAPTOR.ico', '/node_modules/ws/package.json', '/node_modules/ws/LICENSE']) {
+    for (const p of ['/package.json', '/LICENSE', '/src/main/main.js', '/src/preload/preload.cjs', '/src/renderer/index.html', '/src/renderer/vendor/chart/chart.umd.min.js', '/src/renderer/vendor/chart/LICENSE.md', '/src/platform/win32/network-info.ps1', '/src/services/network-info/linux.js', '/src/img/V-RAPTOR.png', '/src/img/logo.png', '/src/icons/V-RAPTOR.ico', '/node_modules/ws/package.json', '/node_modules/ws/LICENSE', '/src/services/snmp/client.js', '/node_modules/net-snmp/package.json', '/node_modules/net-snmp/index.js', '/node_modules/net-snmp/lib/mib.js', '/node_modules/asn1-ber/index.js', '/node_modules/smart-buffer/package.json']) {
       assert.ok(has(p), `falta ${p}`);
     }
     assert.ok(!files.some((f) => f.startsWith('/tests/')), 'no incluye las pruebas');
     assert.ok(!files.some((f) => f.startsWith('/node_modules/chart.js/')), 'chart.js solo como copia en vendor/');
     assert.ok(!files.some((f) => f.startsWith('/node_modules/electron')), 'no incluye electron ni electron-builder');
     assert.ok(!files.some((f) => f.endsWith('.map')), 'sin source maps');
+    assert.ok(!files.some((f) => /^\/node_modules\/net-snmp\/(example|ref)\//.test(f)), 'net-snmp sin ejemplos ni RFC de referencia');
   });
 
   await t.test('prueba de humo sobre la app empaquetada', async (tt) => {
