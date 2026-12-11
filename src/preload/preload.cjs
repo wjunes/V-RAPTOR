@@ -119,6 +119,7 @@ const api = Object.freeze({
     listEvents: invoke('topo:listEvents'),
     setEventStatus: invoke('topo:setEventStatus'),
     getMonitorSummary: invoke('topo:getMonitorSummary'),
+    exportComparison: invoke('topo:exportComparison'),
     listSchedules: invoke('topo:listSchedules'),
     createSchedule: invoke('topo:createSchedule'),
     updateSchedule: invoke('topo:updateSchedule'),

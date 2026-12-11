@@ -25,6 +25,26 @@ const PHASE = { preparation: 'Preparación', build: 'Creación (sin corte)', mig
 const IMPACT = { none: 'Sin corte', brief: 'Corte breve' };
 const LEVEL = { blocker: 'Error', warning: 'Aviso', info: 'Info' };
 const AREA_ORIGIN = { observed: 'Observado', user: 'Declarado por el usuario' };
+const RUN_STATUS = { completed: 'Completo', partial: 'Parcial', cancelled: 'Cancelado', failed: 'Con error', timeout: 'Tiempo agotado' };
+const METHOD = { passive: 'pasivo', icmp: 'ping', tcp: 'TCP', dns: 'DNS' };
+/** Tipos de cambio (fase 13): los mismos textos que la interfaz. */
+export const CHANGE_KIND_LABEL = Object.freeze({
+  new: 'Equipo nuevo',
+  returned: 'Volvió a aparecer',
+  missing: 'No respondió',
+  'ip-changed': 'Cambió de IP',
+  'mac-changed': 'Otra MAC en la IP',
+  'name-changed': 'Otro nombre DNS',
+  'ports-opened': 'Puertos abiertos nuevos',
+  'ports-closed': 'Puertos que se cerraron',
+  'type-changed': 'Otro tipo estimado',
+  'snmp-name-changed': 'Otro nombre de sistema (SNMP)',
+  'snmp-location-changed': 'Otro puerto de switch (SNMP)',
+  'snmp-vlan-changed': 'Otra VLAN (SNMP)',
+  'snmp-link-added': 'Enlace LLDP/CDP nuevo',
+  'snmp-link-removed': 'Enlace LLDP/CDP que ya no se informa',
+});
+const APPROVED = (a) => (a === true ? 'Aprobado' : a === false ? 'Desconocido' : 'Sin línea base');
 
 const v = (x) => (x === null || x === undefined || x === '' ? '—' : String(x));
 const yes = (b) => (b === null || b === undefined ? 'No se sabe' : b ? 'Sí' : 'No');
@@ -350,9 +370,40 @@ export const TABLES = Object.freeze({
     ],
     limitations: ['La certeza dice cuánto está probado el hecho; la severidad, qué tan grave sería. Una condición de riesgo no es una vulnerabilidad confirmada.'],
   },
+  baseline: {
+    title: 'Línea base de la red',
+    columns: [
+      ['Identidad', (b) => b.identity],
+      ['IP en el inventario', (b) => b.ip],
+      ['Nombre', (b) => b.deviceName],
+      ['Aprobado el', (b) => b.approvedAt, 'date'],
+      ['Nota', (b) => b.userNotes],
+    ],
+    limitations: ['Son los equipos que el usuario reconoce: no aprobado no significa malicioso. Un equipo con MAC aleatoria puede volver con otra MAC y no coincidir.'],
+  },
+  // Fase 13: la comparación se exporta con exportComparison (elige los dos relevamientos).
+  comparison: {
+    title: 'Cambios entre relevamientos',
+    columns: [
+      ['Revisar', (c) => (c.review ? 'Sí' : 'No')],
+      ['Cambio', (c) => CHANGE_KIND_LABEL[c.kind] ?? c.kind],
+      ['IP', (c) => c.device?.ip],
+      ['MAC', (c) => c.device?.mac],
+      ['Nombre', (c) => c.device?.name],
+      ['Línea base', (c) => APPROVED(c.device?.approved)],
+      ['Certeza', (c) => CERTAINTY[c.certainty]],
+      ['Detalle', (c) => c.detail],
+      ['Posiblemente el mismo equipo que', (c) => (c.possiblySame ?? []).map((x) => x.replace(/^(mac|ip):/, '')).join(', ')],
+    ],
+    limitations: [
+      'Se calcula con lo observado en cada relevamiento: lo que no se vio no se da por ausente con certeza. «No respondió» nunca es confirmado (puede estar apagado o bloquear el ping).',
+      'Los servicios se comparan solo si los dos relevamientos completaron la conexión TCP; los nombres, solo si los dos consultaron el DNS.',
+    ],
+  },
 });
 
-export const TABLE_KINDS = Object.freeze(Object.keys(TABLES));
+/** Tablas que se exportan con topo:exportTable (la comparación tiene su propio canal). */
+export const TABLE_KINDS = Object.freeze(Object.keys(TABLES).filter((k) => k !== 'comparison'));
 
 /**
  * @param {string} kind
@@ -377,6 +428,40 @@ export function exportTable(kind, rows, { format, meta }) {
     { list: t.limitations },
   ];
   return blocksToHtml(blocks, { logoDataUri: meta.logoDataUri, landscape: t.columns.length > 7 });
+}
+
+/**
+ * Comparación entre dos relevamientos (fase 13, 13.5): CSV y JSON con la tabla de cambios; PDF y
+ * Markdown como documento (relevamientos, comparabilidad, resumen, cambios, fuera del alcance).
+ * @param {object} result  compareRuns del servicio (available: true)
+ * @param {{ format: 'csv'|'csv-es'|'json'|'pdf'|'markdown', meta: object }} o  meta como en exportTable
+ */
+export function exportComparison(result, { format, meta }) {
+  const t = TABLES.comparison;
+  if (format === 'csv' || format === 'csv-es') return csvFromColumns(t.columns, result.changes, { variant: format, timeZone: meta.timeZone });
+  const runInfo = (r) => ({ startedAt: r.startedAt, status: r.status, methods: r.methods, scope: r.scope, devices: r.hostCount });
+  if (format === 'json') {
+    const rows = result.changes.map((r) => Object.fromEntries(t.columns.map(([hd, get]) => [hd, get(r) ?? null])));
+    return `${JSON.stringify({ generator: { name: 'V-RAPTOR', version: meta.appVersion }, exportedAt: meta.exportedAt, kind: 'comparison', title: t.title, network: meta.network.name, anonymized: meta.anonymized, before: runInfo(result.before), after: runInfo(result.after), comparable: result.comparability.comparable, notes: result.comparability.notes.map((n) => n.text), review: result.review, unchanged: result.unchanged, count: rows.length, rows, outOfScope: result.outOfScope.map((o) => o.detail), snmp: result.snmp?.available ? 'con lecturas SNMP de los dos momentos' : (result.snmp?.reason ?? null), limitations: t.limitations }, null, 2)}\n`;
+  }
+  const df = new Intl.DateTimeFormat('es', { timeZone: meta.timeZone, dateStyle: 'short', timeStyle: 'short' });
+  const runText = (r) => `${df.format(new Date(r.startedAt))} · ${RUN_STATUS[r.status] ?? r.status} · ${r.methods.map((m) => METHOD[m] ?? m).join(', ')} · alcance ${r.scope.join(', ')} · ${r.hostCount} equipo(s)`;
+  const blocks = [
+    { h: 1, text: t.title },
+    { p: `Red: ${meta.network.name} · Generado el ${df.format(new Date(meta.exportedAt))} con V-RAPTOR ${meta.appVersion}${meta.anonymized ? ' · Anonimizado' : ''}` },
+    { h: 2, text: 'Relevamientos comparados' },
+    { list: [`Anterior: ${runText(result.before)}.`, `Posterior: ${runText(result.after)}.`] },
+    { h: 2, text: 'Comparabilidad' },
+    result.comparability.notes.length ? { list: result.comparability.notes.map((n) => `${LEVEL[n.level === 'error' ? 'blocker' : n.level] ?? n.level}: ${n.text}`) } : { p: 'Mismo alcance y mismos métodos.' },
+    { h: 2, text: 'Resumen' },
+    { p: `${result.changes.length} cambio(s), ${result.review} para revisar. ${result.unchanged} equipo(s) sin cambios.` },
+    { h: 2, text: 'Cambios' },
+    result.changes.length ? { table: { headers: t.columns.map(([hd]) => hd), rows: result.changes.map((c) => t.columns.map(([, get]) => v(get(c)))) } } : { p: 'Sin cambios.' },
+  ];
+  if (result.outOfScope.length) blocks.push({ h: 2, text: 'Fuera del alcance del posterior' }, { list: result.outOfScope.map((o) => o.detail) });
+  blocks.push({ h: 2, text: 'SNMP' }, { p: result.snmp?.available ? 'Comparado con las lecturas SNMP de los dos momentos.' : `Sin comparación SNMP: ${result.snmp?.reason ?? 'sin lecturas'}.` });
+  blocks.push({ h: 2, text: 'Limitaciones' }, { list: t.limitations });
+  return format === 'markdown' ? blocksToMarkdown(blocks) : blocksToHtml(blocks, { logoDataUri: meta.logoDataUri, landscape: true });
 }
 
 /** Nombre de archivo sugerido: v-raptor-plan-oficina-2026-12-10.md */

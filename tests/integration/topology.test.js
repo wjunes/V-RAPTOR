@@ -80,6 +80,7 @@ function setup({ snapshot = { primaryIndex: null, adapters: [] }, now } = {}) {
   const db = openDatabase(':memory:');
   const repo = createTopologyRepository(db);
   const events = [];
+  const saved = new Map();
   const service = createTopologyService({
     exec: createSafeExec({ tools: realTools ? systemTools() : {} }),
     jobs: new JobManager({ maxConcurrent: 1 }),
@@ -87,6 +88,10 @@ function setup({ snapshot = { primaryIndex: null, adapters: [] }, now } = {}) {
     networkInfo: { getSnapshot: async () => snapshot },
     broadcast: (channel, payload) => events.push({ channel, ...payload }),
     ...(now ? { now } : {}),
+    // Exportaciones sin diálogo: se guardan en memoria.
+    chooseSavePath: async ({ defaultName }) => defaultName,
+    writeFile: async (file, data) => void saved.set(file, String(data)),
+    renderPdf: async (html) => html,
     // Loopback solo en pruebas; la tabla de vecinos y el DNS son dobles (127.0.0.1 no está en ARP).
     testOverrides: { allowLoopback: true, readNeighbors: async () => ({ entries: [], errors: [] }), reverseLookup: async () => [], limits: { spacingMs: 0 } },
   });
@@ -100,7 +105,7 @@ function setup({ snapshot = { primaryIndex: null, adapters: [] }, now } = {}) {
         }
       }, 20);
     });
-  return { db, repo, service, events, finished };
+  return { db, repo, service, events, finished, saved };
 }
 
 const AUTH = { by: 'Prueba de integración', note: 'sin tráfico externo', confirmed: true };
@@ -236,7 +241,7 @@ test('repositorio (fase 13): lectura SNMP de un momento (M-D6) e identidades vis
 });
 
 test('eventos y línea base (fase 13, 13.2): al terminar un relevamiento completo se guardan los cambios a revisar', { skip: !realTools && 'requiere Windows o Linux', timeout: 120000 }, async (t) => {
-  const { repo, service, finished } = setup();
+  const { repo, service, finished, saved } = setup();
   const net = service.createNetwork({ name: 'Eventos', client: null, location: null, notes: null });
   const base = { networkId: net.id, scope: ['127.0.0.1'], methods: { icmp: true, tcp: true, dns: false }, authorization: AUTH, confirmRouted: false };
   const go = async () => {
@@ -292,6 +297,22 @@ test('eventos y línea base (fase 13, 13.2): al terminar un relevamiento complet
   repo.syncEvents(net.id, { beforeRunId: before.id, afterRunId: after.id }, [{ kind: ev.kind, identity: ev.identity, certainty: ev.certainty, fingerprint: ev.fingerprint, detail: ev.detail }]);
   assert.equal(service.listEvents({ networkId: net.id, status: 'expected' }).events[0].id, ev.id);
   assert.throws(() => service.setEventStatus({ id: 9999, status: 'reviewed' }), /no existe/);
+
+  // Exportaciones (13.5): la comparación de los dos relevamientos y la línea base.
+  const md = await service.exportComparison({ networkId: net.id, beforeRunId: before.id, afterRunId: after.id, format: 'markdown', anonymize: false });
+  assert.equal(md.saved, true);
+  const mdText = saved.get(md.fileName);
+  assert.match(md.fileName, /^v-raptor-cambios-Eventos-\d{4}-\d{2}-\d{2}\.md$/);
+  assert.ok(mdText.includes('Puertos abiertos nuevos') && mdText.includes(String(server.port)), mdText);
+  const json = JSON.parse(saved.get((await service.exportComparison({ networkId: net.id, beforeRunId: before.id, afterRunId: after.id, format: 'json', anonymize: true })).fileName));
+  assert.deepEqual([json.network, json.anonymized, json.rows.some((r) => r.Cambio === 'Puertos abiertos nuevos')], ['Red (anonimizada)', true, true]);
+  await assert.rejects(service.exportComparison({ networkId: net.id, beforeRunId: before.id, afterRunId: before.id, format: 'csv', anonymize: false }), /distintos/);
+  const bl = await service.exportTable({ networkId: net.id, kind: 'baseline', proposalId: null, version: null, format: 'csv', anonymize: false });
+  assert.match(saved.get(bl.fileName), /ip:127\.0\.0\.1,127\.0\.0\.1,.*equipo de prueba/);
+  // Seguridad con lo del monitoreo: el análisis corre con la línea base y la comparación.
+  assert.ok(Array.isArray(service.getSecurity({ networkId: net.id }).findings));
+  const exportsLogged = repo.listActivity(net.id).filter((a) => a.action === 'export').map((a) => a.detail.what);
+  assert.ok(exportsLogged.includes('cambios') && exportsLogged.includes('linea-base'), exportsLogged.join(','));
 
   const removed = service.removeBaseline({ networkId: net.id, identities: ['ip:127.0.0.1'] });
   assert.deepEqual([removed.removed, removed.baseline.length], [1, 0]);

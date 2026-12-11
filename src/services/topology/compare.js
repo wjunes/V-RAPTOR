@@ -158,7 +158,7 @@ export function compareRuns({ before, after, earlier = { macs: new Set(), ips: n
       continue;
     }
     beforeRest.delete(b);
-    push('mac-changed', a, 'confirmed', `La IP ${a.ip} tenía la MAC ${b.mac} y ahora tiene ${a.mac}. Puede ser un reemplazo del equipo, el DHCP que reasignó la dirección o una suplantación.`, { before: { mac: b.mac }, after: { mac: a.mac } }).review = b.gateway || a.gateway || infra(b) || infra(a) || critical(b) || critical(a);
+    push('mac-changed', a, 'confirmed', `La IP ${a.ip} tenía la MAC ${b.mac} y ahora tiene ${a.mac}. Puede ser un reemplazo del equipo, el DHCP que reasignó la dirección o una suplantación.`, { before: { mac: b.mac }, after: { mac: a.mac }, gateway: Boolean(b.gateway || a.gateway) }).review = b.gateway || a.gateway || infra(b) || infra(a) || critical(b) || critical(a);
   }
 
   // 3. Nuevos y que volvieron.

@@ -147,7 +147,7 @@ No se avanza sin validar el anterior.
 | 13.2 ✔ | Migración v6, línea base y eventos (§4, §6 sin notificación). **Hecho** (2026-12-11): ver §14 |
 | 13.3 ✔ | Interfaz: comparación, línea base, repetir relevamiento, inventario y mapa. **Hecho** (2026-12-11): ver §14 |
 | 13.4 ✔ | Programación (§5.2) y notificación del sistema. **Hecho** (2026-12-11): ver §14 |
-| 13.5 | Seguridad y exportaciones (§7) |
+| 13.5 ✔ | Seguridad y exportaciones (§7). **Hecho** (2026-12-11): ver §14 |
 | 13.6 | Validación final, aceptación y versión 1.4.0 |
 
 ## 13. Riesgos
@@ -213,3 +213,15 @@ No se avanza sin validar el anterior.
 - **Canales IPC** (4 nuevos, 84 en total): `topo:listSchedules`, `topo:createSchedule`, `topo:updateSchedule` (solo `active` o `paused`), `topo:deleteSchedule`.
 - **Pruebas:** 7 unitarias (`tests/unit/topology-schedule.test.js`): vigencia, próxima corrida, decisión, verificación de red, gateway de referencia, programador con dobles y esquemas IPC. 1 de integración con un reloj falso: corrida real de 127.0.0.1 hecha por el programador, postergación, omisión por batería, pausa, reanudación, vencimiento y registro de actividad. La autoverificación crea, pausa y reanuda una programación desde la interfaz, hace una corrida con el programador real (adelantando la próxima corrida) y desactiva y activa las notificaciones. En la autoverificación las notificaciones se registran sin mostrarse. La corrida no generó cambios, así que se verificó que no hubo notificación; el texto de la notificación se prueba en las unitarias.
 - **Pendiente para la aceptación (13.6):** una programación real de al menos un día en la red del usuario, con un cambio provocado (§10), y ver la notificación real del sistema.
+
+### 13.5 (2026-12-11)
+
+- **Seguridad** (`services/topology/security.js`; el servicio pasa los equipos con su `monitor`, la línea base y la comparación de los dos últimos relevamientos completos):
+  - `unknown-in-critical-segment`: equipos no aprobados en un segmento con perfil Administración, Gestión de infraestructura o Servidores críticos, según la asignación por IP de Segmentación. Alta, *confirmado* que no está aprobado (las limitaciones dicen que no significa malicioso). Solo si la red tiene línea base. Este equipo no cuenta. Un hallazgo por segmento.
+  - `gateway-mac-changed`: un cambio `mac-changed` en un equipo que era gateway en alguno de los dos relevamientos (la comparación ahora lo marca con `gateway`). Alta, *probable*: un reemplazo del router o una dirección virtual (VRRP/HSRP) también cambian la MAC. La huella incluye la IP y el par de MAC.
+- **Exportaciones** (`reports/topology.js`):
+  - `topo:exportComparison` (1 canal nuevo, 85 en total). Exporta la comparación de dos relevamientos (o de los dos últimos completos): CSV (Excel en español o estándar) y JSON con una fila por cambio (revisar, cambio, IP, MAC, nombre, línea base, certeza, detalle, posiblemente el mismo equipo), y en JSON también los relevamientos, la comparabilidad, el resumen, lo fuera del alcance y SNMP. PDF y Markdown como documento con esas secciones y las limitaciones. Se exporta desde la pestaña Cambios.
+  - La línea base es una tabla más de `topo:exportTable` (`baseline`): identidad, IP y nombre del inventario, fecha y nota, en CSV, JSON y PDF (la especificación pedía CSV y JSON; el PDF sale del mismo mecanismo). Se exporta desde *Exportar datos* en el Plan de implementación.
+  - **Anonimización:** la misma de siempre. Quita las MAC (también dentro de los textos), los nombres de los equipos, las notas (también la nota de la aprobación), el cliente y la ubicación, y cambia el nombre de la red. Las IP quedan.
+  - Cada exportación queda en el registro de actividad (`cambios`, `linea-base`).
+- **Pruebas:** 5 unitarias (`tests/unit/topology-monitor-export.test.js`): las dos reglas (y cuándo no aplican), la comparación en los cuatro formatos, la anonimización en todos, la línea base y los esquemas IPC. La de integración de eventos suma la exportación de la comparación (Markdown y JSON anonimizado) y de la línea base con relevamientos reales, y el análisis de Seguridad con lo del monitoreo. La autoverificación exporta la comparación desde la pestaña (Markdown) y la línea base anonimizada. Las dos reglas de Seguridad no se ven en la autoverificación ni en la integración (127.0.0.1 no tiene gateway ni segmento de gestión): se prueban con datos de prueba en las unitarias.

@@ -29,7 +29,7 @@ import { analyzeSegmentation, containerLabel, deriveSegments, validateSegmentInp
 import { ISOLATION_LIMITS, SECURITY_RULES, analyzeCurrentSecurity, analyzeProposalSecurity, runIsolation, summarize, validateIsolationTargets } from '../services/topology/security.js';
 import { simulateProposal } from '../services/topology/simulation.js';
 import { ANONYMOUS_NETWORK, anonymize, buildArchitecture, buildPlan, proposalTables } from '../services/topology/plan.js';
-import { blocksToHtml, blocksToMarkdown, documentBlocks, exportTable, topologyFileName } from '../reports/topology.js';
+import { blocksToHtml, blocksToMarkdown, documentBlocks, exportComparison as renderComparison, exportTable, topologyFileName } from '../reports/topology.js';
 import { BUILTIN_PROFILES, ENDPOINTS, PROFILE_DEFAULTS, SERVICES, TRUST_LEVELS, PROPOSAL_DOCUMENT, documentFromCurrent, emptyDocument, priorityTemplate, suggestAddressing, suggestAssignment, validateProposal } from '../services/topology/planner.js';
 import { localDay } from '../core/dates.js';
 import { createClient as defaultSnmpClient } from '../services/snmp/client.js';
@@ -311,7 +311,8 @@ export function createTopologyService({
 
   function getSecurity({ networkId }) {
     requireNetwork(networkId);
-    const { devices, model: snmp } = currentDevices(networkId);
+    const { devices: base, model: snmp } = currentDevices(networkId);
+    const devices = withMonitor(networkId, base);
     const runs = repo.listRuns(networkId);
     const isolationRuns = repo.listRuns(networkId, { kind: 'isolation', limit: 100 });
     const segmentation = analyzeSegmentation({ devices, runs, stored: repo.listSegments(networkId), ipMacs: repo.listIpMacs(networkId), snmp });
@@ -624,7 +625,7 @@ export function createTopologyService({
     const byIdentity = new Map();
     if (latest?.available) {
       for (const c of latest.changes) {
-        const item = { kind: c.kind, certainty: c.certainty, review: c.review, detail: c.detail };
+        const item = { kind: c.kind, certainty: c.certainty, review: c.review, detail: c.detail, ...(c.kind === 'mac-changed' ? { before: c.before, after: c.after, gateway: c.gateway } : {}) };
         const key = c.device.deviceId ?? null;
         if (key !== null) byDevice.set(key, [...(byDevice.get(key) ?? []), item]);
         else byIdentity.set(c.identity, [...(byIdentity.get(c.identity) ?? []), item]);
@@ -1149,6 +1150,14 @@ export function createTopologyService({
       const { model } = currentDevices(networkId);
       return [...model.links, ...model.unsurveyed.map((n) => ({ kind: 'physical', certainty: 'confirmed', source: n.protocol.toLowerCase(), from: n.from, to: { name: n.name ? `${n.name} (no relevado)` : null, ip: n.addresses[0] ?? null, chassis: n.chassis, port: n.port }, basis: n.basis }))];
     }
+    if (kind === 'baseline') {
+      // Nota del usuario como userNotes: la anonimización la quita, como las notas de los equipos.
+      const inv = repo.listDevices(networkId);
+      return repo.listBaseline(networkId).map((b) => {
+        const d = inv.find((x) => x.identity === b.identity || (b.identity.startsWith('ip:') && x.ip === b.identity.slice(3)));
+        return { identity: b.identity, ip: d?.ip ?? null, deviceName: d?.userName ?? d?.hostname ?? null, approvedAt: b.approvedAt, userNotes: b.note };
+      });
+    }
     if (kind === 'findings') {
       const rows = getSecurity({ networkId }).findings.map((f) => ({ ...f, scopeLabel: 'Red actual', ruleLabel: SECURITY_RULES[f.rule] ?? f.rule }));
       if (pv) rows.push(...getProposalSecurity({ proposalId: pv.proposal.id, version: pv.n }).findings.map((f) => ({ ...f, scopeLabel: `Propuesta «${pv.proposal.name}», versión ${pv.n}`, ruleLabel: SECURITY_RULES[f.rule] ?? f.rule })));
@@ -1164,7 +1173,7 @@ export function createTopologyService({
     const needsProposal = ['vlans', 'addressing', 'matrix'].includes(kind);
     if (needsProposal && !proposalId) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Elija una propuesta para exportar esta tabla.', detail: 'sin propuesta' });
     const pv = proposalId ? proposalVersionFor(networkId, proposalId, version) : null;
-    const what = { inventory: 'inventario', vlans: 'vlan', addressing: 'direccionamiento', matrix: 'matriz', findings: 'hallazgos', 'snmp-vlans': 'vlan-observadas', 'snmp-links': 'enlaces-fisicos' }[kind];
+    const what = { baseline: 'linea-base', inventory: 'inventario', vlans: 'vlan', addressing: 'direccionamiento', matrix: 'matriz', findings: 'hallazgos', 'snmp-vlans': 'vlan-observadas', 'snmp-links': 'enlaces-fisicos' }[kind];
     const build = () => {
       let rows = tableRows(networkId, kind, pv);
       if (anon) rows = anonymize(rows, anonymizeOptions(networkId));
@@ -1174,7 +1183,21 @@ export function createTopologyService({
     return saveExport({ networkId, what, format, anonymized: anon, data: build, detail: { kind, proposalId: proposalId ?? null, version: pv?.n ?? null } });
   }
 
+  /** Comparación entre dos relevamientos (fase 13, 13.5): la misma que se ve en la pestaña Cambios. */
+  async function exportComparison({ networkId, beforeRunId, afterRunId, format, anonymize: anon }) {
+    const network = requireNetwork(networkId);
+    const result = compareRuns({ networkId, beforeRunId, afterRunId });
+    if (!result.available) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: result.reason, detail: 'sin comparación' });
+    const build = () => {
+      const data = anon ? anonymize(result, anonymizeOptions(networkId)) : result;
+      const meta = { appVersion, exportedAt: now().toISOString(), timeZone, network: { name: anon ? ANONYMOUS_NETWORK : network.name }, anonymized: Boolean(anon), logoDataUri };
+      return renderComparison(data, { format, meta });
+    };
+    return saveExport({ networkId, what: 'cambios', format, anonymized: anon, data: build, detail: { beforeRunId: result.before.id, afterRunId: result.after.id, changes: result.changes.length } });
+  }
+
   return {
+    exportComparison,
     listProfiles,
     updateProfile: ({ key, name, description, defaults }) => {
       listProfiles();

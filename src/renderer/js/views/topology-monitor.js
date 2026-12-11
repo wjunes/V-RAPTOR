@@ -52,6 +52,15 @@ export function createMonitorPanel({ signal, onRepeat, onChanged }) {
   const afterSelect = el('select', { id: 'topo-compare-after', class: 'input' });
   const compareBtn = el('button', { type: 'button', id: 'topo-compare-run', class: 'btn btn-primary', text: 'Comparar' });
   const compareSlot = el('div', { id: 'topo-compare-result', 'aria-live': 'polite' });
+  // Exportación de la comparación (13.5): los dos relevamientos elegidos arriba.
+  const expFormat = el(
+    'select',
+    { id: 'topo-compare-format', class: 'input input-inline', 'aria-label': 'Formato de la exportación' },
+    [['pdf', 'PDF'], ['markdown', 'Markdown'], ['csv-es', 'CSV (Excel en español)'], ['csv', 'CSV estándar'], ['json', 'JSON']].map(([value, text]) => el('option', { value, text })),
+  );
+  const expAnon = el('input', { id: 'topo-compare-anon', type: 'checkbox' });
+  const expBtn = el('button', { type: 'button', id: 'topo-compare-export', class: 'btn', text: 'Exportar la comparación' });
+  const expMsg = el('div', { role: 'status' });
 
   /* ---------- Relevamientos y línea base ---------- */
   const runsSlot = el('div', { id: 'topo-runs' });
@@ -73,6 +82,8 @@ export function createMonitorPanel({ signal, onRepeat, onChanged }) {
     el('div', { class: 'form-row' }, el('div', { class: 'field' }, el('label', { for: 'topo-compare-before', text: 'Anterior' }), beforeSelect), el('div', { class: 'field' }, el('label', { for: 'topo-compare-after', text: 'Posterior' }), afterSelect)),
     el('div', { class: 'form-actions' }, compareBtn),
     compareSlot,
+    el('div', { class: 'form-actions form-actions-wrap' }, expFormat, el('label', { class: 'choice', for: 'topo-compare-anon' }, expAnon, 'Anonimizar (sin MAC, nombres ni cliente)'), expBtn),
+    expMsg,
     el('h3', { text: 'Relevamientos de esta red' }),
     runsSlot,
     schedule.node,
@@ -147,7 +158,7 @@ export function createMonitorPanel({ signal, onRepeat, onChanged }) {
     const completed = discovery.filter((r) => r.status === 'completed');
     opts(afterSelect, completed[0]?.id ?? discovery[0]?.id);
     opts(beforeSelect, completed[1]?.id ?? discovery[1]?.id);
-    compareBtn.disabled = discovery.length < 2;
+    compareBtn.disabled = expBtn.disabled = discovery.length < 2;
   }
 
   async function compare(beforeRunId = null, afterRunId = null) {
@@ -163,6 +174,24 @@ export function createMonitorPanel({ signal, onRepeat, onChanged }) {
       compareSlot.replaceChildren(errorState(err, { title: 'No se pudo comparar' }));
     }
   }
+  expBtn.addEventListener('click', async () => {
+    const b = Number(beforeSelect.value);
+    const a = Number(afterSelect.value);
+    expMsg.replaceChildren();
+    if (!b || !a || a === b) {
+      expMsg.replaceChildren(errorState({ message: 'Elija dos relevamientos distintos.' }, { title: 'No se puede exportar' }));
+      return;
+    }
+    expBtn.disabled = true;
+    try {
+      const r = await api.topo.exportComparison({ networkId, beforeRunId: b, afterRunId: a, format: expFormat.value, anonymize: expAnon.checked });
+      expMsg.replaceChildren(r.saved ? infoAlert('Archivo guardado', el('p', { text: r.fileName })) : el('p', { class: 'field-hint', text: 'Exportación cancelada.' }));
+    } catch (err) {
+      expMsg.replaceChildren(errorState(err, { title: 'No se pudo exportar la comparación' }));
+    } finally {
+      expBtn.disabled = false;
+    }
+  });
   compareBtn.addEventListener('click', () => {
     const b = Number(beforeSelect.value);
     const a = Number(afterSelect.value);
@@ -318,6 +347,7 @@ export function createMonitorPanel({ signal, onRepeat, onChanged }) {
     if (id !== networkId) {
       networkId = id;
       compareSlot.replaceChildren();
+      expMsg.replaceChildren();
       eventsMsg.replaceChildren();
       baselineMsg.replaceChildren();
     }

@@ -242,6 +242,12 @@ async function rendererProbe(args = {}) {
   main.querySelector('#topo-schedule-toggle')?.click();
   r.schedResumed = await waitFor(() => main.querySelector('#topo-schedule-current')?.dataset.status === 'active', 5000);
   r.schedList = await window.vraptor.topo.listSchedules({ networkId: topoNetId });
+  // Exportaciones del monitoreo (13.5): la comparación desde la pestaña y la línea base por IPC.
+  main.querySelector('#topo-compare-format').value = 'markdown';
+  main.querySelector('#topo-compare-export')?.click();
+  r.monExportMsg = await waitFor(() => (/Archivo guardado|No se pudo/.test(main.querySelector('#topo-compare-export')?.parentElement?.nextElementSibling?.textContent ?? '') ? main.querySelector('#topo-compare-export').parentElement.nextElementSibling.textContent : null), 10000);
+  r.monExportBaseline = await window.vraptor.topo.exportTable({ networkId: topoNetId, kind: 'baseline', proposalId: null, version: null, format: 'json', anonymize: true });
+  r.monExportBad = await window.vraptor.topo.exportComparison({ networkId: topoNetId, beforeRunId: null, afterRunId: null, format: 'html', anonymize: false });
   r.schedBadInterval = await window.vraptor.topo.createSchedule({ networkId: topoNetId, referenceRunId: r.monRuns?.data?.[0]?.id ?? 1, intervalMinutes: 30, validUntil: new Date(Date.now() + 86400000).toISOString(), authorization: { by: 'x', note: null, confirmed: true } });
   r.schedBadStatus = await window.vraptor.topo.updateSchedule({ scheduleId: r.schedList.data?.[0]?.id ?? 1, status: 'expired', intervalMinutes: null });
   r.schedDuplicate = await window.vraptor.topo.createSchedule({ networkId: topoNetId, referenceRunId: r.monRuns?.data?.[0]?.id ?? 1, intervalMinutes: 60, validUntil: new Date(Date.now() + 86400000).toISOString(), authorization: { by: 'x', note: null, confirmed: true } });
@@ -658,6 +664,20 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('Programación: se crea desde la pestaña Cambios con la autorización, se pausa y se reanuda', /Activa/.test(r.schedActive ?? '') && /Autoverificación \(programada\)/.test(r.schedActive) && r.schedPaused && r.schedResumed, { text: r.schedActive, paused: r.schedPaused, resumed: r.schedResumed });
     check('Programación: IPC rechaza intervalos y estados fuera de esquema, y una segunda programación en la misma red', r.schedBadInterval?.error?.code === 'E_INVALID_ARG' && r.schedBadStatus?.error?.code === 'E_INVALID_ARG' && /ya tiene una programación/.test(r.schedDuplicate?.error?.message ?? ''), [r.schedBadInterval, r.schedBadStatus, r.schedDuplicate]);
     check('Notificaciones del monitoreo: activadas por defecto y desactivables en Configuración', r.notifDefault && r.notifOff && r.notifOn, { d: r.notifDefault, off: r.notifOff, on: r.notifOn });
+    if (exportDir) {
+      const files = readdirSync(exportDir);
+      const md = files.find((f) => /^v-raptor-cambios-.*\.md$/.test(f));
+      const base = files.find((f) => /^v-raptor-linea-base-.*\.json$/.test(f));
+      const mdText = md ? readFileSync(path.join(exportDir, md), 'utf8') : '';
+      let baseJson = null;
+      try {
+        baseJson = base ? JSON.parse(readFileSync(path.join(exportDir, base), 'utf8')) : null;
+      } catch {
+        baseJson = null;
+      }
+      check('Monitoreo: exportación de la comparación desde la pestaña Cambios (Markdown)', /Archivo guardado/.test(r.monExportMsg ?? '') && /# Cambios entre relevamientos/.test(mdText) && /## Comparabilidad/.test(mdText), { msg: r.monExportMsg, files });
+      check('Monitoreo: exportación de la línea base anonimizada y formato fuera de esquema rechazado', r.monExportBaseline?.data?.saved && baseJson?.kind === 'baseline' && baseJson.anonymized === true && baseJson.rows.length >= 1 && r.monExportBad?.error?.code === 'E_INVALID_ARG', { base: baseJson, bad: r.monExportBad });
+    }
     if (monitorScheduler && forceSchedulesDue) {
       // El programador real, con la corrida adelantada (sin esperar el intervalo): verificación de red, relevamiento y comparación.
       let outcomes = [];

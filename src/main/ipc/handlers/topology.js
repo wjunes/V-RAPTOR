@@ -31,6 +31,7 @@
  *  topo:generatePlan { proposalId } · topo:listPlans { networkId } · topo:getPlan { planId }
  *  topo:exportPlan { planId, format, anonymize } · topo:exportArchitecture { networkId, proposalId, version, format, anonymize }
  *  topo:exportTable { networkId, kind, proposalId, version, format, anonymize }
+ *  topo:exportComparison { networkId, beforeRunId, afterRunId, format, anonymize } (fase 13.5)
  *  topo:setFindingStatus { findingId, status, note } → estado que asigna el usuario
  *  topo:startIsolation { networkId, origin, targets, icmp, authorization } → { jobId } (se cancela con topo:cancel)
  *  SNMP (bloque 11.3), de solo lectura; se cancela con topo:cancel:
@@ -115,6 +116,7 @@ export const SCHEMAS = Object.freeze({
   exportPlan: object({ planId: id, format: oneOf(['pdf', 'json', 'markdown']), anonymize: boolean() }),
   exportArchitecture: object({ networkId: id, proposalId: nullable(id), version: nullable(integer({ min: 1 })), format: oneOf(['pdf', 'json', 'markdown']), anonymize: boolean() }),
   exportTable: object({ networkId: id, kind: oneOf(TABLE_KINDS), proposalId: nullable(id), version: nullable(integer({ min: 1 })), format: oneOf(['csv', 'csv-es', 'json', 'pdf']), anonymize: boolean() }),
+  exportComparison: object({ networkId: id, beforeRunId: nullable(id), afterRunId: nullable(id), format: oneOf(['csv', 'csv-es', 'json', 'pdf', 'markdown']), anonymize: boolean() }),
   setFindingStatus: object({ findingId: id, status: oneOf(FINDING_STATUS), note: nullable(string({ maxLength: 500 })) }),
   startIsolation: object({
     networkId: id,
@@ -187,6 +189,7 @@ export function registerTopologyHandlers(router, service) {
   router.register('topo:exportPlan', { validate: SCHEMAS.exportPlan, handler: (input) => service.exportPlan(input) });
   router.register('topo:exportArchitecture', { validate: SCHEMAS.exportArchitecture, handler: (input) => service.exportArchitecture(input) });
   router.register('topo:exportTable', { validate: SCHEMAS.exportTable, handler: (input) => service.exportTable(input) });
+  router.register('topo:exportComparison', { validate: SCHEMAS.exportComparison, handler: (input) => service.exportComparison(input) });
   router.register('topo:setFindingStatus', { validate: SCHEMAS.setFindingStatus, handler: (input) => service.setFindingStatus(input) });
   router.register('topo:startIsolation', { validate: SCHEMAS.startIsolation, handler: (input) => service.startIsolation(input) });
   router.register('topo:startSnmp', { validate: SCHEMAS.startSnmp, handler: (input) => service.startSnmp(input) });

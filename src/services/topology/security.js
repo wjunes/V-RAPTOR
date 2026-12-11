@@ -40,6 +40,8 @@ export const SECURITY_RULES = Object.freeze({
   'snmp-default-community': 'Comunidad SNMP por defecto',
   'untrusted-in-management-vlan': 'Equipos de usuarios o invitados en la VLAN de gestión',
   'vlan1-endpoints': 'Equipos finales en la VLAN 1',
+  'unknown-in-critical-segment': 'Equipos desconocidos en un segmento crítico o de gestión',
+  'gateway-mac-changed': 'Cambio de MAC en un gateway',
 });
 
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
@@ -279,7 +281,67 @@ export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRu
 
   out.push(...isolationFindings(isolationRuns));
   if (snmp?.available) out.push(...snmpFindings({ devices, segmentation, snmp }));
+  out.push(...monitorFindings({ devices, segmentation }));
   return sortFindings(out);
+}
+
+/* ---------- Monitoreo (fase 13, bloque 13.5) ---------- */
+
+/** Perfiles de segmento en los que un equipo desconocido es un riesgo alto. */
+const SENSITIVE_PROFILES = new Set(['management', 'infrastructure', 'critical-servers']);
+
+/**
+ * Reglas del monitoreo, con lo que trae cada equipo en `monitor` (línea base y la comparación de
+ * los dos últimos relevamientos completos):
+ * - Equipo desconocido en un segmento crítico o de gestión: solo si la red tiene línea base (sin
+ *   ella, ningún equipo está "sin aprobar"). Confirmado que no está aprobado; no que sea malicioso.
+ * - Cambio de MAC en un gateway: probable, porque puede ser un reemplazo legítimo.
+ */
+function monitorFindings({ devices, segmentation }) {
+  const out = [];
+  const assignment = segmentation.assignment ?? {};
+  for (const sgm of segmentation.segments ?? []) {
+    if (!SENSITIVE_PROFILES.has(sgm.profileKey)) continue;
+    const unknown = devices.filter((d) => !isSelfDevice(d) && assignment[d.id] === sgm.id && d.monitor?.approved === false);
+    if (!unknown.length) continue;
+    const label = sgm.name ?? sgm.cidr;
+    out.push(
+      finding({
+        rule: 'unknown-in-critical-segment',
+        fingerprint: `unknown-in-critical-segment:${sgm.id}`,
+        title: `Equipos desconocidos en el segmento ${label}`,
+        description: `${unknown.length} equipo(s) del segmento ${label} (${sgm.profileKey === 'critical-servers' ? 'servidores críticos' : 'gestión'}) no están en la línea base de la red: nadie los reconoció.`,
+        evidence: unknown.slice(0, 10).map((d) => `${deviceLabel(d)}: no está aprobado en la línea base${d.monitor?.isNew ? '; apareció en el último relevamiento' : ''}.`).concat(unknown.length > 10 ? [`… y ${unknown.length - 10} más.`] : []),
+        severity: 'high',
+        certainty: 'confirmed',
+        impact: 'Un equipo no reconocido en un segmento de gestión o de servidores críticos llega a lo más sensible de la red.',
+        recommendation: 'Identificar cada equipo. Si corresponde, aprobarlo en la línea base (pestaña Cambios); si no, desconectarlo e investigar cómo llegó a ese segmento.',
+        limitations: 'Lo confirmado es que no está aprobado, no que sea malicioso. Un equipo con MAC aleatoria puede volver con otra MAC y figurar como desconocido.',
+        refs: { segments: [sgm.id], devices: unknown.map((d) => d.id) },
+      }),
+    );
+  }
+  for (const d of devices) {
+    for (const c of d.monitor?.changes ?? []) {
+      if (c.kind !== 'mac-changed' || !c.gateway) continue;
+      out.push(
+        finding({
+          rule: 'gateway-mac-changed',
+          fingerprint: `gateway-mac-changed:${d.ip}:${c.before?.mac}>${c.after?.mac}`,
+          title: `Cambio de MAC en el gateway ${d.ip}`,
+          description: `Entre los dos últimos relevamientos, el gateway ${d.ip} pasó de la MAC ${c.before?.mac} a ${c.after?.mac}.`,
+          evidence: [c.detail],
+          severity: 'high',
+          certainty: 'probable',
+          impact: 'Si no es un reemplazo del router, otro equipo puede estar respondiendo por el gateway (suplantación ARP) y ver o desviar el tráfico de la red.',
+          recommendation: 'Confirmar si se cambió el router o su interfaz. Si no, buscar el equipo con la MAC nueva y revisar la tabla ARP de los equipos de la red.',
+          limitations: 'Un reemplazo del router, un cambio de placa o una dirección virtual (VRRP/HSRP) también cambian la MAC. Se basa en las tablas de vecinos de este equipo en cada relevamiento.',
+          refs: { devices: [d.id] },
+        }),
+      );
+    }
+  }
+  return out;
 }
 
 /** Hallazgos de las lecturas SNMP (§5 de la especificación del bloque 11). */
