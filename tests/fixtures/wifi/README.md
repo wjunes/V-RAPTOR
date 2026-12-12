@@ -17,4 +17,4 @@
 
 Las muestras se generaron con un script que no se versiona; reemplaza en los textos de `netsh` las mismas cadenas de la tabla anterior.
 
-**Pendiente:** salida real de `nmcli … device wifi list` con todas las redes en Ubuntu 24.04. Hasta tenerla, `tests/unit/wifi-capture.test.js` usa una muestra **sintética**, rotulada así.
+**Pendiente:** salida real de `nmcli … device wifi list` con todas las redes en Ubuntu 24.04. Se captura al terminar la fase en Windows, desde el propio Ubuntu (pasos en `docs/fase-14-wifi-informe-especificacion.md` §11). Hasta tenerla, `tests/unit/wifi-capture.test.js` usa una muestra **sintética**, rotulada así.

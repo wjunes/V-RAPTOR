@@ -206,7 +206,7 @@ Cada bloque se valida y se autoriza su commit antes de seguir.
 
 | Bloque | Contenido |
 | --- | --- |
-| **14.1** | **Hecho.** Captura: `wifi-scan.ps1` y su intérprete, lectura de los IE (canal, ancho, seguridad, estándar, carga del BSS) y `nmcli` con todas las redes. Pruebas unitarias con salidas **reales** capturadas en este equipo y, para Linux, en Ubuntu 24.04. Si no se pueden capturar, quedan pendientes y se dice. Resultado: escaneo real verificado en Windows 11 26H2 (14 BSSID en 2,4 y 5 GHz con la API; `netsh` mostraba 1), en unos 7 s; respaldo con `netsh` verificado simulando la falla de `Add-Type`. En modo de lenguaje restringido de PowerShell no corre ningún script de V-RAPTOR (`New-Object` falla), tampoco este. **Pendiente:** salida real de `nmcli` en Ubuntu 24.04; hoy se prueba con una muestra sintética rotulada. |
+| **14.1** | **Hecho.** Captura: `wifi-scan.ps1` y su intérprete, lectura de los IE (canal, ancho, seguridad, estándar, carga del BSS) y `nmcli` con todas las redes. Pruebas unitarias con salidas **reales** capturadas en este equipo y, para Linux, en Ubuntu 24.04. Si no se pueden capturar, quedan pendientes y se dice. Resultado: escaneo real verificado en Windows 11 26H2 (14 BSSID en 2,4 y 5 GHz con la API; `netsh` mostraba 1), en unos 7 s; respaldo con `netsh` verificado simulando la falla de `Add-Type`. En modo de lenguaje restringido de PowerShell no corre ningún script de V-RAPTOR (`New-Object` falla), tampoco este. **Pendiente:** salida real de `nmcli` en Ubuntu 24.04, que se hará en Ubuntu al terminar Windows (§11); hoy se prueba con una muestra sintética rotulada. |
 | **14.2** | **Hecho.** Migración v7, persistencia, servicio de escaneo (con `jobs`, cancelable) y canales IPC. Pruebas de integración. Resultado: `src/persistence/wifi.js`, `src/main/wifi.js` y 14 canales `wifi:*` (99 en total); todo escaneo se guarda, también el fallido o cancelado. Prueba con la radio real opcional (`VRAPTOR_WIFI_REAL=1`), verificada en este equipo. La autoverificación todavía no escanea: se agrega con la vista en 14.4. |
 | **14.3** | **Hecho.** Análisis derivado: ocupación, superposición, cobertura por punto, sugerencia de canal y reglas de Seguridad Wi-Fi. Pruebas unitarias. Resultado: `services/wifi/analysis.js` (puro) y `wifiFindings` en `services/topology/security.js`; el canal IPC del análisis llega con la vista en 14.4. Criterios fijados al implementar: cada BSSID cuenta una vez aunque se vea desde varios puntos; la ponderación de la sugerencia usa la señal en % (la única que dan las tres fuentes), sumada en cada punto; el primer escaneo de la red hace de línea base para `wifi-unknown-bssid-own-ssid`; `wifi-legacy-wpa` incluye WPA2 con TKIP admitido (nmcli no informa el cifrado, así que en Linux TKIP no se detecta); `wifi-open` de invitados baja a Media solo si hay una verificación de aislamiento confirmada desde un origen no confiable y ningún destino alcanzado desde uno, y se aclara que no se sabe si se hizo desde ese SSID; dos BSSID propios en el mismo canal que difieren solo en el último byte se marcan como posible mismo equipo. La anonimización de los hallazgos ya cambia SSID propios y puntos de medición (§5). |
 | **14.4** | Vista Wi-Fi, SSID propios en la red, canal en Adaptadores y exportaciones del escaneo. Autoverificación. |
@@ -218,9 +218,42 @@ Cada bloque se valida y se autoriza su commit antes de seguir.
 1. Escanear en al menos 3 puntos de su red y confirmar canales y bandas contra la configuración de su punto de acceso, que se consulta a mano sin modificarla.
 2. Confirmar que el ancho de canal y la seguridad informados coinciden con esa configuración.
 3. Generar el informe de su red con todas las secciones y revisarlo impreso o en pantalla: datos correctos, nada inventado y anonimización completa en la versión anonimizada.
-4. Linux: escaneo con `nmcli` en Ubuntu 24.04.
+4. Linux: escaneo con `nmcli` en Ubuntu 24.04 (§11).
 
-## 11. Fuera de alcance
+## 11. Trabajo en Linux (Ubuntu 24.04), después de cerrar Windows
+
+**Decisión del usuario (2026-12-12):** la fase se termina primero en Windows (bloques 14.4 a 14.6). Después se trabaja directamente en el equipo Ubuntu 24.04, con Claude Code ahí, como en la fase 11 (`docs/validacion.md` §6). Hasta entonces, en Windows no se intenta capturar ni simular salidas de Linux.
+
+Qué hay que hacer en Ubuntu, en este orden:
+
+1. **Preparar:** `git pull`, `npm ci` y `npm test`. Las pruebas exclusivas de Windows se omiten.
+2. **Capturar la salida real de nmcli** con todas las redes, con la radio encendida y conectada a la red propia. Son los mismos comandos que ejecuta `src/services/wifi/index.js`:
+
+   ```sh
+   nmcli -t -f IN-USE,BSSID,SSID,CHAN,FREQ,BANDWIDTH,SIGNAL,SECURITY,DEVICE device wifi list --rescan yes
+   nmcli -t -f IN-USE,BSSID,SSID,CHAN,FREQ,BANDWIDTH,SIGNAL,SECURITY,DEVICE device wifi list --rescan no
+   nmcli --version
+   ```
+
+   - Verificar si la versión de nmcli de Ubuntu 24.04 ofrece la columna `BANDWIDTH`. Si no la ofrece, repetir sin ella (`NMCLI_FIELDS_NO_BANDWIDTH`) y anotarlo en §3.1.
+   - Anotar si `--rescan yes` funciona sin privilegios o si lo rechaza la política de NetworkManager, con el mensaje exacto.
+3. **Guardar la muestra anonimizada** en `tests/fixtures/wifi/nmcli-ubuntu-24.04.txt`, con las mismas reglas de `tests/fixtures/wifi/README.md`:
+   - SSID propios → «RedEjemplo»; vecinos → «Vecina-N»;
+   - BSSID → `02:00:00:00:00:NN`, con los `:` escapados como `\:`, igual que nmcli;
+   - lo demás, real.
+
+   Registrar el origen en ese README.
+4. **Reemplazar la muestra sintética.** En `tests/unit/wifi-capture.test.js`, la constante `NMCLI_SAMPLE` está rotulada «SINTÉTICO». Agregar una prueba con la muestra real. Si la salida real difiere de lo supuesto, corregir `parseNmcliScan` o `nmcliSecurity` en `src/services/wifi/capture.js`. Se puede conservar la sintética solo para los casos que la real no tenga (por ejemplo, Enterprise o un SSID con `:`), y debe seguir rotulada.
+5. **Escaneo real desde la app:** `VRAPTOR_WIFI_REAL=1 npm test` (la prueba opcional de `tests/integration/wifi-service.test.js`) y un escaneo desde la vista Wi-Fi. Verificar lo siguiente:
+   - que la fuente sea `nmcli`;
+   - que el escaneo sea nuevo o, si no lo es, que se informe;
+   - que la señal esté solo en % y la cobertura no se clasifique;
+   - que el canal y la banda coincidan con la configuración del punto de acceso propio, consultada a mano sin modificarla.
+6. **Reglas y análisis:** confirmar que las reglas Wi-Fi funcionan con la seguridad que informa nmcli (sin cifrado: TKIP no se detecta, §9, bloque 14.3).
+7. **Informe y empaquetado:** informe para el cliente en Linux, `npm run test:package` y `.deb` (`npm run dist:linux`).
+8. **Registrar** los resultados en `docs/validacion.md` (sección de la fase 14, Linux), quitar los «pendiente» de esta especificación, de `tests/fixtures/wifi/README.md` y de `CLAUDE.md`, y pedir al usuario la validación y la autorización del commit.
+
+## 12. Fuera de alcance
 
 - Cambiar la configuración de puntos de acceso o routers.
 - Mapas de calor sobre un plano.
