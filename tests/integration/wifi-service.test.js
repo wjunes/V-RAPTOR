@@ -21,7 +21,7 @@ import { createTopologyService } from '../../src/main/topology.js';
 
 const REAL = JSON.parse(readFileSync(new URL('../fixtures/wifi/win-wlanapi-es.json', import.meta.url), 'utf8'));
 
-function setup({ capture } = {}) {
+function setup({ capture, exports = null } = {}) {
   let t = Date.parse('2026-12-11T10:00:00.000Z');
   const now = () => new Date((t += 60000));
   const db = openDatabase(':memory:');
@@ -36,6 +36,7 @@ function setup({ capture } = {}) {
     repo,
     broadcast: (channel, payload) => events.push({ channel, ...payload }),
     now,
+    ...(exports ?? {}),
   });
   const finished = async (jobId) => {
     for (let i = 0; i < 6000; i++) {
@@ -185,7 +186,7 @@ test('canales IPC: esquema cerrado, normalización y errores de validación', as
   const router = createIpcRouter({ ipcMain: { handle: (ch, fn) => handlers.set(ch, fn), removeHandler() {} }, isTrustedOrigin: () => true });
   const { service, net, finished } = setup();
   registerWifiHandlers(router, service);
-  assert.equal(router.channels().length, 14);
+  assert.equal(router.channels().length, 17);
   const call = (ch, arg) => handlers.get(ch)({ senderFrame: { url: 'app://v-raptor/index.html' } }, ...(arg === undefined ? [] : [arg]));
 
   const started = await call('wifi:scan', { networkId: net.id, location: '  Sala de reuniones  ' });
@@ -268,4 +269,38 @@ test('análisis de una red y de un escaneo (14.3), y reglas Wi-Fi en la Segurida
   assert.match(text, /«Red propia 1» usa WPA2-Personal sin WPA3/);
   assert.match(text, /BSSID \[MAC\] en «Punto 1»/);
   db.close();
+});
+
+test('exportaciones (14.4): escaneo anonimizado y cobertura; la ruta la elige el proceso principal y se anota sin SSID', async () => {
+  const saved = new Map();
+  const exports = { chooseSavePath: async ({ defaultName }) => defaultName, writeFile: async (file, data) => void saved.set(file, String(data)), renderPdf: async (html) => `PDF:${html.length}`, appVersion: 'test' };
+  const { service, net, finished, activity } = setup({ exports });
+  service.addSsid({ networkId: net.id, ssid: 'RedEjemplo', guest: false, note: null });
+  const f = await finished(service.scan({ networkId: net.id, location: 'Recepción' }).jobId);
+
+  const r = await service.exportScan({ scanId: f.scanId, format: 'json', anonymize: true });
+  assert.equal(r.saved, true);
+  assert.match(r.fileName, /^v-raptor-wifi-escaneo-wifi-\d{4}-\d{2}-\d{2}\.json$/, 'sin el nombre de la red al anonimizar');
+  const text = saved.get(r.fileName);
+  const json = JSON.parse(text);
+  assert.deepEqual([json.anonymized, json.network, json.scan.location, json.count], [true, 'Red (anonimizada)', 'Punto 1', 14]);
+  assert.ok(!/RedEjemplo|Vecina|02:00:00|Recepción|Oficina/.test(text));
+  assert.equal(json.rows.filter((x) => x.Propia === 'Sí').length, 1);
+
+  const c = await service.exportCoverage({ networkId: net.id, format: 'csv', anonymize: false });
+  assert.match(c.fileName, /^v-raptor-wifi-cobertura-Oficina-/);
+  assert.match(saved.get(c.fileName), /RedEjemplo,No,Recepción,/);
+  const pdf = await service.exportScan({ scanId: f.scanId, format: 'pdf', anonymize: false });
+  assert.match(saved.get(pdf.fileName), /^PDF:\d+$/);
+
+  const logged = activity().filter((a) => a.action === 'export');
+  assert.deepEqual(logged.map((a) => [a.detail.what, a.detail.format, a.detail.anonymized]), [['wifi-escaneo', 'json', true], ['wifi-cobertura', 'csv', false], ['wifi-escaneo', 'pdf', false]]);
+  assert.ok(!JSON.stringify(logged).includes('RedEjemplo'));
+
+  // Sin dependencias de exportación (por ejemplo, en pruebas), se informa y no se escribe nada.
+  const bare = setup();
+  await assert.rejects(bare.service.exportCoverage({ networkId: bare.net.id, format: 'csv', anonymize: false }), (e) => e.code === ErrorCode.INVALID_ARG);
+  // El diálogo cancelado no escribe ni anota.
+  const cancel = setup({ exports: { ...exports, chooseSavePath: async () => null } });
+  assert.deepEqual(await cancel.service.exportCoverage({ networkId: cancel.net.id, format: 'csv', anonymize: false }), { saved: false });
 });

@@ -141,6 +141,9 @@ const api = Object.freeze({
     listApprovals: invoke('wifi:listApprovals'),
     approveBssid: invoke('wifi:approveBssid'),
     removeApproval: invoke('wifi:removeApproval'),
+    analysis: invoke('wifi:analysis'),
+    exportScan: invoke('wifi:exportScan'),
+    exportCoverage: invoke('wifi:exportCoverage'),
     onEvent: subscribe('wifi:event'),
   }),
   snmp: Object.freeze({

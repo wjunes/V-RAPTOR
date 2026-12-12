@@ -63,6 +63,7 @@ test('netsh en español (salida real anonimizada)', () => {
     rssiDbm: -34,
     radioType: '802.11ac',
     bandGHz: 5,
+    channel: 153,
     connected: true,
   });
 });
@@ -136,6 +137,7 @@ test('elige la interfaz activa por métrica efectiva (ruta + interfaz)', () => {
   const wifi = s.adapters.find((a) => a.type === 'wifi');
   assert.deepEqual(wifi.linkSpeed, { receiveBps: 1200900000, transmitBps: 864800000 });
   assert.equal(wifi.wifi.bandGHz, 2.4);
+  assert.equal(wifi.wifi.channel, 6, 'canal por la etiqueta en inglés');
   assert.equal(wifi.wifi.signalPercent, 78);
   assert.equal(wifi.wifi.radioType, '802.11ax');
 

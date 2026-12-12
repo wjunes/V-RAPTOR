@@ -129,6 +129,28 @@ export const api = Object.freeze({
     deleteSchedule: (scheduleId) => unwrap(bridge.topo.deleteSchedule({ scheduleId })),
     onEvent: (callback) => bridge.topo.onEvent(callback),
   }),
+  /** Wi-Fi (fase 14): escaneos de solo lectura, SSID propios, BSSID aprobados, análisis y exportaciones. */
+  wifi: Object.freeze({
+    getState: () => unwrap(bridge.wifi.getState()),
+    scan: (networkId, location) => unwrap(bridge.wifi.scan({ networkId, location })),
+    cancel: (jobId) => unwrap(bridge.wifi.cancel({ jobId })),
+    /** networkId: undefined = todos; null = los sin red */
+    listScans: (networkId, limit = 50) => unwrap(bridge.wifi.listScans(networkId === undefined ? { limit } : { networkId, limit })),
+    getScan: (scanId) => unwrap(bridge.wifi.getScan({ scanId })),
+    deleteScan: (scanId) => unwrap(bridge.wifi.deleteScan({ scanId })),
+    listLocations: (networkId) => unwrap(bridge.wifi.listLocations({ networkId })),
+    listSsids: (networkId) => unwrap(bridge.wifi.listSsids({ networkId })),
+    addSsid: (input) => unwrap(bridge.wifi.addSsid(input)),
+    updateSsid: (ssidId, patch) => unwrap(bridge.wifi.updateSsid({ ssidId, ...patch })),
+    removeSsid: (ssidId) => unwrap(bridge.wifi.removeSsid({ ssidId })),
+    listApprovals: (networkId) => unwrap(bridge.wifi.listApprovals({ networkId })),
+    approveBssid: (input) => unwrap(bridge.wifi.approveBssid(input)),
+    removeApproval: (approvalId) => unwrap(bridge.wifi.removeApproval({ approvalId })),
+    analysis: ({ networkId = null, scanId = null }) => unwrap(bridge.wifi.analysis({ networkId, scanId })),
+    exportScan: (scanId, format, anonymize) => unwrap(bridge.wifi.exportScan({ scanId, format, anonymize })),
+    exportCoverage: (networkId, format, anonymize) => unwrap(bridge.wifi.exportCoverage({ networkId, format, anonymize })),
+    onEvent: (callback) => bridge.wifi.onEvent(callback),
+  }),
   /** Credenciales SNMP (bloque 11): el secreto se envía al crear o cambiar y nunca vuelve. */
   snmp: Object.freeze({
     getStorage: () => unwrap(bridge.snmp.getStorage()),

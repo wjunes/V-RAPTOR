@@ -13,6 +13,7 @@ import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { MIGRATIONS, openDatabase, currentSchemaVersion } from '../persistence/db.js';
 import { isTrustedOrigin } from './app-protocol.js';
+import { parseWlanApiScan } from '../services/wifi/capture.js';
 
 /**
  * Destinos locales para la autoverificación: conectividad (TCP) y medición (servidor ndt7 de pruebas).
@@ -38,6 +39,8 @@ export async function createSelfTestTargets() {
     // Credencial del agente: SNMPv3 con MD5 y DES, para usar el cifrado de Electron (BoringSSL) en la app real.
     snmp: { credential: { version: '3', ...USERS.md5des } },
     // iperf3 simulado, ejecutado con el propio binario de Electron en modo Node.
+    // Wi-Fi (fase 14): captura de prueba con la muestra real anonimizada de Windows (sin usar la radio).
+    wifiCapture: { capture: async () => parseWlanApiScan(JSON.parse(readFileSync(fileURLToPath(new URL('../../tests/fixtures/wifi/win-wlanapi-es.json', import.meta.url)), 'utf8'))) },
     iperf3: {
       path: process.execPath,
       prefixArgs: [fileURLToPath(new URL('../../tests/helpers/fake-iperf3.js', import.meta.url))],
@@ -495,6 +498,30 @@ async function rendererProbe(args = {}) {
   r.histAfter = await window.vraptor.history.list({ kind: 'internet', filter: {}, limit: 10, offset: 0 });
   r.histBadKind = await window.vraptor.history.list({ kind: 'sqlite_master', filter: {}, limit: 10, offset: 0 });
 
+  // Wi-Fi (fase 14, 14.4): vista, escaneo con la captura de prueba, SSID propio desde la tabla, análisis y exportaciones.
+  location.hash = '#/wifi';
+  await waitFor(() => main.dataset.route === 'wifi' && main.querySelector('#wifi-scan'), 10000);
+  const wifiNet = main.querySelector('#wifi-network');
+  wifiNet.value = String(topoNetId);
+  wifiNet.dispatchEvent(new Event('change'));
+  await waitFor(() => main.querySelector('#wifi-ssid-new'), 10000);
+  main.querySelector('#wifi-location').value = 'Recepción';
+  main.querySelector('#wifi-scan').click();
+  r.wifiScanRows = await waitFor(() => /Escaneo terminado/.test(main.querySelector('#wifi-status')?.textContent ?? '') && main.querySelectorAll('#wifi-bss-table tbody tr').length, 30000);
+  main.querySelector('button[aria-label="Marcar RedEjemplo como SSID propio"]')?.click();
+  r.wifiCoverage = await waitFor(() => main.querySelector('#wifi-coverage tbody tr')?.textContent ?? null, 10000);
+  r.wifiSuggest = await waitFor(() => main.querySelector('#wifi-suggestions')?.textContent ?? null, 5000);
+  r.wifiChart = await waitFor(() => Boolean(main.querySelector('#wifi-chart')), 5000);
+  r.wifiSsids = await window.vraptor.wifi.listSsids({ networkId: topoNetId });
+  main.querySelector('#wifi-scan-format').value = 'json';
+  main.querySelector('#wifi-scan-export')?.click();
+  r.wifiExportMsg = await waitFor(() => (/Archivo guardado|No se pudo/.test(main.querySelector('#wifi-scan-export')?.parentElement?.nextElementSibling?.textContent ?? '') ? main.querySelector('#wifi-scan-export').parentElement.nextElementSibling.textContent : null), 10000);
+  r.wifiCovExport = await window.vraptor.wifi.exportCoverage({ networkId: topoNetId, format: 'pdf', anonymize: true });
+  r.wifiSecurity = await window.vraptor.topo.getSecurity({ networkId: topoNetId });
+  r.wifiBadAnalysis = await window.vraptor.wifi.analysis({ networkId: topoNetId, scanId: 1 });
+  r.wifiBadFormat = await window.vraptor.wifi.exportScan({ scanId: 1, format: 'html', anonymize: false });
+  r.wifiBadSsid = await window.vraptor.wifi.addSsid({ networkId: topoNetId, ssid: 'x'.repeat(33), guest: false, note: null });
+
   // Información de red real (del sistema) y comprobación de conectividad (destino local).
   r.snapshot = await window.vraptor.network.getSnapshot();
   location.hash = '#/adaptadores';
@@ -596,7 +623,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('fetch externo bloqueado', r.fetchBlocked);
     check('window.open bloqueado', r.windowOpenBlocked);
 
-    check('navegación: 9 secciones', r.routes.length === 9, r.routes);
+    check('navegación: 10 secciones', r.routes.length === 10, r.routes);
     for (const route of r.routes) {
       check(`sección ${route.path} se muestra sin errores`, route.rendered && route.h1 && route.current && !route.error, route);
     }
@@ -745,7 +772,6 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
         const lParsed = lJson ? JSON.parse(readFileSync(path.join(exportDir, lJson), 'utf8')) : null;
         check('SNMP: exporta las VLAN observadas (CSV) y los enlaces físicos (JSON anonimizado)', /camaras/.test(vText) && lParsed?.kind === 'snmp-links' && lParsed.anonymized === true && lParsed.rows.length > 0 && !JSON.stringify(lParsed).includes('router-prueba') && !JSON.stringify(lParsed).includes('agente-prueba'), { vCsv, rows: lParsed?.rows });
       }
-      rmSync(exportDir, { recursive: true, force: true });
     }
     check('LAN: iperf3 verificado y formulario disponible', r.lanReady);
     check('LAN: prueba de cliente de punta a punta (loopback: sin comparar con un enlace ajeno)', r.lanResult?.status === 'Completa' && r.lanResult.throughput === 'ready' && r.lanResult.link === 'unavailable', r.lanResult);
@@ -769,6 +795,25 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('app:openExternal rechaza URL fuera de la lista', r.badExternal?.error?.code === 'E_INVALID_ARG', r.badExternal);
     check('panel muestra la última medición', r.dashNetwork?.lastDownload === 'ready', r.dashNetwork);
     check('IPC network:getSnapshot devuelve adaptadores reales', r.snapshot?.ok === true && r.snapshot.data.adapters.length > 0, r.snapshot?.error);
+    check('Wi-Fi: escaneo desde la vista con la captura de prueba (muestra real anonimizada) y SSID propio marcado desde la tabla', r.wifiScanRows === 14 && r.wifiSsids?.data?.some((x) => x.ssid === 'RedEjemplo') && /RedEjemplo/.test(r.wifiCoverage ?? '') && /Buena/.test(r.wifiCoverage ?? ''), { rows: r.wifiScanRows, ssids: r.wifiSsids, coverage: r.wifiCoverage });
+    check('Wi-Fi: sugerencia de canal y gráfico de ocupación', /2,4 GHz: canal 1/.test(r.wifiSuggest ?? '') && r.wifiChart, { suggest: r.wifiSuggest, chart: r.wifiChart });
+    check('Wi-Fi: la regla de Seguridad usa el SSID propio (WPA2-Personal sin WPA3)', r.wifiSecurity?.data?.findings?.some((f) => f.fingerprint === 'wifi-no-wpa3:RedEjemplo'), r.wifiSecurity?.data?.findings?.map((f) => f.fingerprint));
+    check('Wi-Fi: IPC rechaza análisis ambiguo, formato y SSID fuera de esquema', [r.wifiBadAnalysis, r.wifiBadFormat, r.wifiBadSsid].every((x) => x?.error?.code === 'E_INVALID_ARG'), [r.wifiBadAnalysis, r.wifiBadFormat, r.wifiBadSsid]);
+    if (exportDir) {
+      const files = readdirSync(exportDir);
+      const scanFile = files.find((f) => /^v-raptor-wifi-escaneo-.*\.json$/.test(f));
+      const covFile = files.find((f) => /^v-raptor-wifi-cobertura-.*\.pdf$/.test(f));
+      const scanText = scanFile ? readFileSync(path.join(exportDir, scanFile), 'utf8') : '';
+      let scanJson = null;
+      try {
+        scanJson = JSON.parse(scanText);
+      } catch {
+        scanJson = null;
+      }
+      check('Wi-Fi: escaneo exportado desde la vista, anonimizado (sin SSID, BSSID ni punto reales)', /Archivo guardado/.test(r.wifiExportMsg ?? '') && scanJson?.kind === 'wifi-scan' && scanJson.anonymized === true && scanJson.rows.length === 14 && /Red propia 1/.test(scanText) && /Punto 1/.test(scanText) && !/RedEjemplo|Vecina|02:00:00|Recepción/.test(scanText), { msg: r.wifiExportMsg, files });
+      check('Wi-Fi: cobertura exportada en PDF válido', r.wifiCovExport?.data?.saved && covFile && readFileSync(path.join(exportDir, covFile)).subarray(0, 5).toString('latin1') === '%PDF-', { res: r.wifiCovExport, files });
+      rmSync(exportDir, { recursive: true, force: true });
+    }
     check('Adaptadores muestra un panel por adaptador', r.adapterPanels === r.snapshot?.data?.adapters?.length && !r.adapterError, r.adapterPanels);
     const primary = r.snapshot?.data?.adapters?.find((a) => a.index === r.snapshot.data.primaryIndex);
     check('panel muestra la interfaz activa del sistema', primary ? r.dashNetwork?.iface === primary.name : r.dashNetwork?.iface === 'Sin interfaz activa', r.dashNetwork);

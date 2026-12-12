@@ -26,7 +26,7 @@ test('cada ruta tiene etiqueta, ícono y vista', () => {
 });
 
 test('los archivos de las vistas existen', () => {
-  for (const name of ['dashboard', 'internet', 'lan', 'diagnostics', 'adapters', 'history', 'settings', 'about']) {
+  for (const name of ['dashboard', 'internet', 'lan', 'diagnostics', 'adapters', 'wifi', 'topology', 'history', 'settings', 'about']) {
     assert.ok(existsSync(new URL(`../../src/renderer/js/views/${name}.js`, import.meta.url)), name);
   }
 });

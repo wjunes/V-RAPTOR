@@ -167,6 +167,16 @@ export function createWifiRepository(db, { now = () => new Date() } = {}) {
       return db.prepare('SELECT DISTINCT location FROM wifi_scans WHERE network_id = ? AND location IS NOT NULL ORDER BY location COLLATE NOCASE').all(networkId).map((r) => r.location);
     },
 
+    /** Nombre de la red (para las exportaciones); null si no existe. */
+    networkName(id) {
+      return db.prepare('SELECT name FROM networks WHERE id = ?').get(id)?.name ?? null;
+    },
+
+    /** Exportación de un escaneo o de la cobertura, sin SSID ni BSSID en el detalle. */
+    logExport(networkId, detail) {
+      logActivity('export', networkId, detail);
+    },
+
     deleteScan(id) {
       const r = requireScan(id);
       return tx(() => {

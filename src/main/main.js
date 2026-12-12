@@ -217,8 +217,6 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     );
 
     registerDiagnosticsHandlers(router, createDiagnosticsService({ exec, jobs, repo: diagRepo, networkInfo, connectivity, broadcast }));
-    // Wi-Fi (fase 14): en la autoverificación el escaneo usa una captura de prueba (sin la radio).
-    registerWifiHandlers(router, createWifiService({ capture: selfTestTargets?.wifiCapture ?? createWifiCapture({ exec }), jobs, repo: wifiRepo, broadcast }));
     let logoDataUri = null;
     try {
       logoDataUri = `data:image/png;base64,${readFileSync(path.join(SRC_DIR, 'img', 'V-RAPTOR.png')).toString('base64')}`;
@@ -236,6 +234,27 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     };
     // Credenciales SNMP (bloque 11): secretos cifrados con safeStorage, que ya está listo (app ready).
     const snmpCredentials = createSnmpCredentialService({ repo: snmpRepo, vault: createSecretVault({ safeStorage }) });
+    // Wi-Fi (fase 14): en la autoverificación el escaneo usa una captura de prueba (sin la radio) y
+    // las exportaciones van a la carpeta temporal de la prueba, sin diálogo.
+    registerWifiHandlers(
+      router,
+      createWifiService({
+        capture: selfTestTargets?.wifiCapture ?? createWifiCapture({ exec }),
+        jobs,
+        repo: wifiRepo,
+        broadcast,
+        renderPdf,
+        writeFile,
+        appVersion: APP_VERSION,
+        logoDataUri,
+        chooseSavePath: selfTestTargets
+          ? async ({ defaultName }) => path.join(selfTestTargets.exportDir, defaultName)
+          : async ({ defaultName, format }) => {
+              const r = await dialog.showSaveDialog(mainWindow, { title: 'Exportar Wi-Fi', defaultPath: path.join(app.getPath('documents'), defaultName), filters: EXPORT_FILTERS[format] });
+              return r.canceled || !r.filePath ? null : r.filePath;
+            },
+      }),
+    );
     const topology = createTopologyService({
       snmpCredentials,
       wifiRepo,

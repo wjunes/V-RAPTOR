@@ -9,14 +9,18 @@
  *  wifi:listLocations  { networkId } → puntos de medición usados
  *  wifi:listSsids · wifi:addSsid { networkId, ssid, guest, note } · wifi:updateSsid { ssidId, guest?, note? } · wifi:removeSsid { ssidId }
  *  wifi:listApprovals · wifi:approveBssid { networkId, bssid, ssid, note } · wifi:removeApproval { approvalId }
+ *  wifi:analysis       { networkId|null, scanId|null } → análisis derivado (14.3; uno de los dos)
+ *  wifi:exportScan     { scanId, format, anonymize } · wifi:exportCoverage { networkId, format, anonymize }
+ *                      (14.4; la ruta la elige el proceso principal con el diálogo)
  * Eventos: 'wifi:event' (ver preload).
  */
 import { ErrorCode, VRaptorError } from '../../../core/errors.js';
-import { boolean, integer, none, nullable, object, optional, string } from '../../../core/validation.js';
+import { boolean, integer, none, nullable, object, oneOf, optional, string } from '../../../core/validation.js';
 
 const id = integer({ min: 1 });
 const jobId = string({ minLength: 36, maxLength: 36, pattern: /^[0-9a-f-]{36}$/ });
 const note = nullable(string({ maxLength: 500 }));
+export const EXPORT_FORMATS = Object.freeze(['csv', 'csv-es', 'json', 'pdf', 'markdown']);
 
 /** Punto de medición: texto libre de 1 a 80 caracteres, sin espacios a los lados. */
 function location(value, path) {
@@ -47,6 +51,13 @@ export const VALIDATORS = Object.freeze({
   addSsid: object({ networkId: id, ssid, guest: boolean(), note }),
   updateSsid: object({ ssidId: id, guest: optional(boolean()), note: optional(note) }),
   approveBssid: object({ networkId: id, bssid, ssid: nullable(ssid), note }),
+  analysis: (v, p) => {
+    const r = object({ networkId: nullable(id), scanId: nullable(id) })(v, p);
+    if ((r.networkId === null) === (r.scanId === null)) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Indique una red o un escaneo, no los dos.', detail: p });
+    return r;
+  },
+  exportScan: object({ scanId: id, format: oneOf(EXPORT_FORMATS), anonymize: boolean() }),
+  exportCoverage: object({ networkId: id, format: oneOf(EXPORT_FORMATS), anonymize: boolean() }),
 });
 
 export function registerWifiHandlers(router, service) {
@@ -64,4 +75,7 @@ export function registerWifiHandlers(router, service) {
   router.register('wifi:listApprovals', { validate: object({ networkId: id }), handler: (input) => service.listApprovals(input) });
   router.register('wifi:approveBssid', { validate: VALIDATORS.approveBssid, handler: (input) => service.approveBssid(input) });
   router.register('wifi:removeApproval', { validate: object({ approvalId: id }), handler: (input) => service.removeApproval(input) });
+  router.register('wifi:analysis', { validate: VALIDATORS.analysis, handler: (input) => service.analysis(input) });
+  router.register('wifi:exportScan', { validate: VALIDATORS.exportScan, handler: (input) => service.exportScan(input) });
+  router.register('wifi:exportCoverage', { validate: VALIDATORS.exportCoverage, handler: (input) => service.exportCoverage(input) });
 }

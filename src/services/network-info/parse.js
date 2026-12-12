@@ -94,8 +94,15 @@ export function parseNetshWlan(text) {
     }
     if (!fields.some((f) => /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(f.value))) continue;
 
-    const iface = { mac: null, ssid: null, bssid: null, signalPercent: null, rssiDbm: null, radioType: null, bandGHz: null };
-    for (const { label, value } of fields) {
+    const iface = { mac: null, ssid: null, bssid: null, signalPercent: null, rssiDbm: null, radioType: null, bandGHz: null, channel: null };
+    for (const [i, { label, value }] of fields.entries()) {
+      // Canal (fase 14): por la etiqueta en español o inglés; si no, el número que sigue a la banda
+      // (el orden de netsh no depende del idioma).
+      const isChannel = /^\d{1,3}$/.test(value) && Number(value) >= 1 && Number(value) <= 233 && (/^(canal|channel)$/i.test(label) || (i > 0 && /GHz$/i.test(fields[i - 1].value)));
+      if (isChannel) {
+        iface.channel = Number(value);
+        continue;
+      }
       const isMac = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(value);
       if (isMac && /bssid/i.test(label)) iface.bssid = value.toUpperCase();
       else if (isMac && !iface.mac) iface.mac = normalizeMac(value);
