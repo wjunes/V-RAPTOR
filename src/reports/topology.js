@@ -28,6 +28,9 @@ const AREA_ORIGIN = { observed: 'Observado', user: 'Declarado por el usuario' };
 const RUN_STATUS = { completed: 'Completo', partial: 'Parcial', cancelled: 'Cancelado', failed: 'Con error', timeout: 'Tiempo agotado' };
 const METHOD = { passive: 'pasivo', icmp: 'ping', tcp: 'TCP', dns: 'DNS' };
 /** Tipos de cambio (fase 13): los mismos textos que la interfaz. */
+/** Etiquetas compartidas con el informe para el cliente (fase 14). */
+export const LABELS = Object.freeze({ SEVERITY, CERTAINTY, STATUS, TYPE });
+
 export const CHANGE_KIND_LABEL = Object.freeze({
   new: 'Equipo nuevo',
   returned: 'Volvió a aparecer',

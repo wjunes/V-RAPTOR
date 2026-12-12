@@ -70,7 +70,7 @@ const tableRows = (cols, rows, df) => rows.map((r) => cols.map(([, get, type]) =
 const render = (blocks, format, meta) => (format === 'markdown' ? blocksToMarkdown(blocks) : blocksToHtml(blocks, { logoDataUri: meta.logoDataUri, landscape: true }));
 
 /** Bloques de la ocupación y la sugerencia de un análisis. */
-function analysisBlocks(a) {
+export function analysisBlocks(a) {
   const b = [];
   const b24 = a.bands['2.4'];
   if (b24.networks) {

@@ -9,6 +9,7 @@
  *    unos 2 MB: un informe grande o con el logo no entraba). La sesión solo permite ese archivo
  *    exacto mientras se genera; después se borra.
  */
+import { escapeHtml } from '../reports/export.js';
 import { BrowserWindow, session } from 'electron';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -53,18 +54,19 @@ async function withDocument(win, html, use) {
 }
 
 /** @returns {Promise<Buffer>} */
-export async function renderPdf(html) {
+export async function renderPdf(html, { landscape = true, headerText = null } = {}) {
   const win = new BrowserWindow({
     show: false,
     webPreferences: { javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false, session: getSession() },
   });
   try {
     return await withDocument(win, html, () => win.webContents.printToPDF({
-      landscape: true,
+      landscape,
       pageSize: 'A4',
       printBackground: true,
       displayHeaderFooter: true,
-      headerTemplate: '<span></span>',
+      // Encabezado opcional (informe para el cliente: el nombre de la red), con el texto escapado.
+      headerTemplate: headerText ? `<div style="font-size:7pt;width:100%;text-align:right;color:#555;font-family:Segoe UI,Arial;padding-right:12mm">${escapeHtml(headerText)}</div>` : '<span></span>',
       footerTemplate: '<div style="font-size:7pt;width:100%;text-align:center;color:#555;font-family:Segoe UI,Arial">V-RAPTOR · página <span class="pageNumber"></span> de <span class="totalPages"></span></div>',
     }));
   } finally {

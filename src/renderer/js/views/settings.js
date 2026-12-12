@@ -1,5 +1,5 @@
 /**
- * Configuración: tema, velocidad contratada y notificaciones del monitoreo (fase 13.4).
+ * Configuración: tema, velocidad contratada, notificaciones del monitoreo (fase 13.4) y «Elaborado por» del informe (fase 14).
  * El tema se aplica en el proceso principal (nativeTheme) y el CSS lo refleja al instante.
  */
 import { api } from '../api.js';
@@ -153,6 +153,29 @@ function notificationsPanel(settings) {
   );
 }
 
+function reportPanel(settings) {
+  const status = el('span', { class: 'form-status', role: 'status' });
+  const input = el('input', { id: 'report-author', class: 'input', type: 'text', maxlength: 120, autocomplete: 'off', value: settings.reportAuthor ?? '', 'aria-describedby': 'report-author-hint' });
+  const save = el('button', { type: 'button', id: 'report-author-save', class: 'btn', text: 'Guardar' });
+  save.addEventListener('click', async () => {
+    setStatus(status, 'Guardando…');
+    try {
+      const next = await api.settings.update({ reportAuthor: input.value.trim() || null });
+      input.value = next.reportAuthor ?? '';
+      setStatus(status, next.reportAuthor ? 'Guardado.' : 'Sin «Elaborado por»: la portada no lo muestra.', 'ok');
+    } catch (err) {
+      setStatus(status, `No se pudo guardar: ${err.message}`, 'danger');
+    }
+  });
+  return el(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'report-title' },
+    el('div', { class: 'panel-header' }, el('h2', { id: 'report-title', text: 'Informe para el cliente' }), el('p', { text: 'Texto de la portada del informe (pestaña Informe de cada red en Topología).' })),
+    el('div', { class: 'field' }, el('label', { for: 'report-author', text: 'Elaborado por' }), input, el('span', { id: 'report-author-hint', class: 'field-hint', text: 'Por ejemplo, su nombre o el de su empresa. En el informe anonimizado no aparece.' })),
+    el('div', { class: 'form-actions' }, save, status),
+  );
+}
+
 export async function render() {
   const settings = await api.settings.get();
   return el(
@@ -162,5 +185,6 @@ export async function render() {
     themePanel(settings),
     contractedPanel(settings),
     notificationsPanel(settings),
+    reportPanel(settings),
   );
 }

@@ -146,6 +146,14 @@ const api = Object.freeze({
     exportCoverage: invoke('wifi:exportCoverage'),
     onEvent: subscribe('wifi:event'),
   }),
+  report: Object.freeze({
+    getContext: invoke('report:getContext'),
+    listCandidates: invoke('report:listCandidates'),
+    saveDraft: invoke('report:saveDraft'),
+    preview: invoke('report:preview'),
+    generate: invoke('report:generate'),
+    listGenerated: invoke('report:listGenerated'),
+  }),
   snmp: Object.freeze({
     getStorage: invoke('snmp:getStorage'),
     listCredentials: invoke('snmp:listCredentials'),

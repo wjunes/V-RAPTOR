@@ -47,7 +47,7 @@ test('claves inválidas o desconocidas en disco se descartan individualmente', (
   createSettingsStore({ filePath: file }).update({ theme: 'light' });
   writeFileSync(file, JSON.stringify({ theme: 'dark', contractedDownloadMbps: -3, contractedUploadMbps: 50, admin: true, mlabConsentAt: 'ayer' }));
   const s = createSettingsStore({ filePath: file }).get();
-  assert.deepEqual(s, { theme: 'dark', contractedDownloadMbps: null, contractedUploadMbps: 50, mlabConsentAt: null, iperf3Path: null, monitorNotifications: true });
+  assert.deepEqual(s, { theme: 'dark', contractedDownloadMbps: null, contractedUploadMbps: 50, mlabConsentAt: null, iperf3Path: null, monitorNotifications: true, reportAuthor: null });
 });
 
 test('el consentimiento se conserva en disco pero no se puede cambiar con settings:update', (t) => {
@@ -73,4 +73,12 @@ test('validateSettingsPatch acepta parciales y null, rechaza lo demás', () => {
   for (const bad of [{ theme: 'rosa' }, { contractedDownloadMbps: 0 }, { contractedDownloadMbps: '300' }, { contractedDownloadMbps: Infinity }, { otra: 1 }, null, []]) {
     assert.throws(() => validateSettingsPatch(bad), (e) => e.code === 'E_INVALID_ARG', JSON.stringify(bad));
   }
+});
+
+test('«Elaborado por» del informe (fase 14): una línea de hasta 120 caracteres; vacío = sin texto', () => {
+  assert.deepEqual(validateSettingsPatch({ reportAuthor: '  Algoritmos-uy  ' }), { reportAuthor: 'Algoritmos-uy' });
+  assert.deepEqual(validateSettingsPatch({ reportAuthor: '   ' }), { reportAuthor: null });
+  assert.deepEqual(validateSettingsPatch({ reportAuthor: null }), { reportAuthor: null });
+  assert.throws(() => validateSettingsPatch({ reportAuthor: 'a\nb' }));
+  assert.throws(() => validateSettingsPatch({ reportAuthor: 'x'.repeat(121) }));
 });

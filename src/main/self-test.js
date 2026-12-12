@@ -6,6 +6,7 @@
  * Usa un perfil temporal (ver main.js). No genera tráfico externo: las URL de prueba
  * se bloquean antes de salir (CSP + webRequest).
  */
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -522,6 +523,32 @@ async function rendererProbe(args = {}) {
   r.wifiBadFormat = await window.vraptor.wifi.exportScan({ scanId: 1, format: 'html', anonymize: false });
   r.wifiBadSsid = await window.vraptor.wifi.addSsid({ networkId: topoNetId, ssid: 'x'.repeat(33), guest: false, note: null });
 
+  // Informe para el cliente (fase 14, 14.5): pestaña Informe, vista previa con el Wi-Fi de la muestra, generación en PDF y registro del SHA-256.
+  r.repAuthor = await window.vraptor.settings.update({ reportAuthor: 'Autoverificación técnica' });
+  location.hash = '#/topologia';
+  await waitFor(() => main.dataset.route === 'topologia' && main.querySelector('#topo-tab-informe'), 10000);
+  const repNet = main.querySelector('#topo-network');
+  if (repNet.value !== String(topoNetId)) {
+    repNet.value = String(topoNetId);
+    repNet.dispatchEvent(new Event('change'));
+  }
+  main.querySelector('#topo-tab-informe').click();
+  r.repAuthorShown = await waitFor(() => (/Autoverificación técnica/.test(main.querySelector('#topo-rep-author')?.textContent ?? '') ? main.querySelector('#topo-rep-author').textContent : null), 10000);
+  main.querySelector('#topo-rep-conclusions').value = 'Conclusión de la autoverificación.';
+  main.querySelector('#topo-rep-preview').click();
+  r.repPreview = await waitFor(() => {
+    const t = main.querySelector('#topo-rep-preview-view')?.textContent ?? '';
+    return /Índice/.test(t) ? t : null;
+  }, 15000);
+  main.querySelector('#topo-rep-format').value = 'pdf';
+  main.querySelector('#topo-rep-generate').click();
+  r.repGenerated = await waitFor(() => (/Informe guardado|No se pudo/.test(main.querySelector('#topo-rep-msg')?.textContent ?? '') ? main.querySelector('#topo-rep-msg').textContent : null), 20000);
+  r.repGeneratedRows = await waitFor(() => main.querySelectorAll('#topo-rep-generated tbody tr').length || null, 5000);
+  r.repList = await window.vraptor.report.listGenerated({ networkId: topoNetId });
+  r.repDraft = await window.vraptor.report.getContext({ networkId: topoNetId });
+  r.repBadPeriod = await window.vraptor.report.preview({ networkId: topoNetId, options: { ...r.repDraft.data.options, period: { from: '2026-12-10', to: '2026-12-01' } }, conclusions: null });
+  r.repBadFormat = await window.vraptor.report.generate({ networkId: topoNetId, options: r.repDraft.data.options, conclusions: null, format: 'html' });
+
   // Información de red real (del sistema) y comprobación de conectividad (destino local).
   r.snapshot = await window.vraptor.network.getSnapshot();
   location.hash = '#/adaptadores';
@@ -593,6 +620,19 @@ async function rendererProbe(args = {}) {
   await sleep(300);
   r.notifOn = (await window.vraptor.settings.get()).data.monitorNotifications === true;
 
+  // «Elaborado por» del informe (14.5): se muestra lo guardado y se cambia desde Configuración.
+  const author = main.querySelector('#report-author');
+  r.authorShown = author?.value ?? null;
+  if (author) author.value = '  Técnico de la autoverificación  ';
+  main.querySelector('#report-author-save')?.click();
+  r.authorSaved = null;
+  for (let i = 0; i < 60 && !r.authorSaved; i++) {
+    await sleep(50);
+    const v = (await window.vraptor.settings.get()).data.reportAuthor;
+    if (v === 'Técnico de la autoverificación') r.authorSaved = v;
+  }
+  r.authorTooLong = await window.vraptor.settings.update({ reportAuthor: 'x'.repeat(121) });
+
   r.globalAlertHidden = document.getElementById('global-alert').hidden;
   return r;
 }
@@ -615,7 +655,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('renderer sin module', r.typeofModule === 'undefined');
     check('renderer sin Buffer', r.typeofBuffer === 'undefined');
     check('renderer sin ipcRenderer', r.typeofIpcRenderer === 'undefined');
-    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","diag","history","internet","lan","network","settings","topo","wifi","snmp"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
+    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","diag","history","internet","lan","network","settings","topo","wifi","report","snmp"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
     check('API congelada', r.vraptorFrozen);
     check('origen app://vraptor', isTrustedOrigin(r.origin + '/'), r.origin);
     check('IPC app:getInfo responde datos reales', r.info?.ok === true && r.info.data.electron === process.versions.electron, r.info);
@@ -812,8 +852,14 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
       }
       check('Wi-Fi: escaneo exportado desde la vista, anonimizado (sin SSID, BSSID ni punto reales)', /Archivo guardado/.test(r.wifiExportMsg ?? '') && scanJson?.kind === 'wifi-scan' && scanJson.anonymized === true && scanJson.rows.length === 14 && /Red propia 1/.test(scanText) && /Punto 1/.test(scanText) && !/RedEjemplo|Vecina|02:00:00|Recepción/.test(scanText), { msg: r.wifiExportMsg, files });
       check('Wi-Fi: cobertura exportada en PDF válido', r.wifiCovExport?.data?.saved && covFile && readFileSync(path.join(exportDir, covFile)).subarray(0, 5).toString('latin1') === '%PDF-', { res: r.wifiCovExport, files });
+      const repFile = files.find((f) => /^v-raptor-informe-.*\.pdf$/.test(f));
+      const repBytes = repFile ? readFileSync(path.join(exportDir, repFile)) : Buffer.alloc(0);
+      check('Informe: PDF válido y su SHA-256 registrado coincide con el archivo', repFile && repBytes.subarray(0, 5).toString('latin1') === '%PDF-' && r.repList?.data?.[0]?.sha256 === createHash('sha256').update(repBytes).digest('hex'), { file: repFile, list: r.repList });
       rmSync(exportDir, { recursive: true, force: true });
     }
+    check('Informe: pestaña con «Elaborado por» de Configuración y vista previa con índice, Wi-Fi y conclusiones rotuladas', /Autoverificación técnica/.test(r.repAuthorShown ?? '') && /Wi-Fi/.test(r.repPreview ?? '') && /RedEjemplo/.test(r.repPreview ?? '') && /Texto escrito por el técnico/.test(r.repPreview ?? '') && /Metodología y limitaciones/.test(r.repPreview ?? ''), { author: r.repAuthorShown, preview: r.repPreview?.slice(0, 400) });
+    check('Informe: generado desde la interfaz, listado en la tabla y borrador guardado', /Informe guardado/.test(r.repGenerated ?? '') && r.repGeneratedRows === 1 && r.repList?.data?.length === 1 && r.repDraft?.data?.conclusions === 'Conclusión de la autoverificación.', { msg: r.repGenerated, rows: r.repGeneratedRows, draft: r.repDraft?.data?.conclusions });
+    check('Informe: IPC rechaza período invertido y formato fuera de esquema', [r.repBadPeriod, r.repBadFormat].every((x) => x?.error?.code === 'E_INVALID_ARG'), [r.repBadPeriod, r.repBadFormat]);
     check('Adaptadores muestra un panel por adaptador', r.adapterPanels === r.snapshot?.data?.adapters?.length && !r.adapterError, r.adapterPanels);
     const primary = r.snapshot?.data?.adapters?.find((a) => a.index === r.snapshot.data.primaryIndex);
     check('panel muestra la interfaz activa del sistema', primary ? r.dashNetwork?.iface === primary.name : r.dashNetwork?.iface === 'Sin interfaz activa', r.dashNetwork);
@@ -828,6 +874,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('panel muestra la velocidad contratada', /^300\s*Mbps$/.test(r.dashboardContracted ?? ''), r.dashboardContracted);
     check('formulario marca valores inválidos', r.formInvalidMarked);
     check('formulario no guarda valores inválidos', r.formNotSaved);
+    check('Configuración: «Elaborado por» se muestra, se guarda sin espacios sobrantes y se valida el largo', r.authorShown === 'Autoverificación técnica' && r.authorSaved === 'Técnico de la autoverificación' && r.authorTooLong?.error?.code === 'E_INVALID_ARG', { shown: r.authorShown, saved: r.authorSaved, long: r.authorTooLong });
     check('sin errores globales en la interfaz', r.globalAlertHidden);
 
     const before = win.webContents.getURL();

@@ -151,6 +151,16 @@ export const api = Object.freeze({
     exportCoverage: (networkId, format, anonymize) => unwrap(bridge.wifi.exportCoverage({ networkId, format, anonymize })),
     onEvent: (callback) => bridge.wifi.onEvent(callback),
   }),
+  /** Informe para el cliente (fase 14, 14.5): borrador por red, vista previa y generación. */
+  report: Object.freeze({
+    getContext: (networkId) => unwrap(bridge.report.getContext({ networkId })),
+    listCandidates: (period) => unwrap(bridge.report.listCandidates({ period })),
+    saveDraft: (networkId, options, conclusions) => unwrap(bridge.report.saveDraft({ networkId, options, conclusions })),
+    preview: (networkId, options, conclusions) => unwrap(bridge.report.preview({ networkId, options, conclusions })),
+    /** @param {'pdf'|'markdown'|'json'} format */
+    generate: (networkId, options, conclusions, format) => unwrap(bridge.report.generate({ networkId, options, conclusions, format })),
+    listGenerated: (networkId) => unwrap(bridge.report.listGenerated({ networkId })),
+  }),
   /** Credenciales SNMP (bloque 11): el secreto se envía al crear o cambiar y nunca vuelve. */
   snmp: Object.freeze({
     getStorage: () => unwrap(bridge.snmp.getStorage()),

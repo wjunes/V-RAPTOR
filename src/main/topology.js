@@ -1204,7 +1204,47 @@ export function createTopologyService({
     return saveExport({ networkId, what: 'cambios', format, anonymized: anon, data: build, detail: { beforeRunId: result.before.id, afterRunId: result.after.id, changes: result.changes.length } });
   }
 
+  /**
+   * Datos de la red para el informe para el cliente (fase 14, §4.1): inventario (estado actual del
+   * documento de arquitectura), hallazgos con su estado, eventos del monitoreo y la propuesta
+   * aceptada con su último plan. También los nombres que quita la anonimización.
+   */
+  function reportData({ networkId }) {
+    const network = requireNetwork(networkId);
+    const ctx = currentContext(networkId);
+    const lastRun = ctx.runs.find((r) => r.status === 'completed') ?? null;
+    const typeCounts = {};
+    for (const d of ctx.devices) {
+      const t = d.userType ?? d.inferredType ?? 'unknown';
+      typeCounts[t] = (typeCounts[t] ?? 0) + 1;
+    }
+    const architecture = buildArchitecture({ network, snmp: ctx.snmp, segmentation: ctx.segmentation, devices: ctx.devices, currentFindings: null, proposal: null, profiles: ctx.profiles, generatedAt: now().toISOString(), appVersion });
+    let proposal = null;
+    const acceptedProposal = repo.listProposals(networkId).find((x) => x.acceptedVersion);
+    if (acceptedProposal) {
+      const doc = repo.getVersion(acceptedProposal.id, acceptedProposal.acceptedVersion)?.document;
+      const planRef = repo.listPlans(networkId).find((pl) => pl.proposalId === acceptedProposal.id && pl.version === acceptedProposal.acceptedVersion);
+      const plan = planRef ? repo.getPlan(planRef.id) : null;
+      proposal = {
+        name: acceptedProposal.name,
+        version: acceptedProposal.acceptedVersion,
+        segments: doc?.segments?.length ?? 0,
+        vlans: (doc?.segments ?? []).filter((x) => x.vlanId).length,
+        plan: plan ? { createdAt: plan.createdAt, steps: plan.document.steps?.length ?? 0, affected: plan.document.affected?.length ?? 0 } : null,
+      };
+    }
+    return {
+      network,
+      inventory: { architecture, lastRun: lastRun && { startedAt: lastRun.startedAt }, deviceCount: ctx.devices.length, segmentCount: ctx.segmentation.segments.length, typeCounts },
+      findings: getSecurity({ networkId }).findings,
+      events: repo.listEvents(networkId, { limit: 5000 }),
+      proposal,
+      anonymizeOptions: anonymizeOptions(networkId),
+    };
+  }
+
   return {
+    reportData,
     exportComparison,
     listProfiles,
     updateProfile: ({ key, name, description, defaults }) => {

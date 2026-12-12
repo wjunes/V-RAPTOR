@@ -499,3 +499,10 @@ select.input { padding-right: 28px; }
 .cell-stack .input { width: 100%; min-width: 140px; padding: 4px 8px; font-size: 0.85rem; }
 /* Resultados de la verificación de aislamiento (bloque 7). */
 .iso-port { display: inline-block; margin: 2px 0; }
+
+/* Informe para el cliente (fase 14, bloque 14.5) */
+.report-block { margin: 16px 0; }
+.report-block h3 { margin: 0 0 6px; font-size: 1rem; }
+.report-block h4 { margin: 10px 0 6px; font-size: 0.95rem; }
+.report-checks { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.report-checks .choice { width: 100%; }

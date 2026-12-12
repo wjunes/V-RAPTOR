@@ -46,6 +46,9 @@ import { createWifiRepository } from '../persistence/wifi.js';
 import { createWifiCapture } from '../services/wifi/index.js';
 import { createWifiService } from './wifi.js';
 import { registerWifiHandlers } from './ipc/handlers/wifi.js';
+import { registerReportHandlers } from './ipc/handlers/report.js';
+import { createClientReportService } from './client-report.js';
+import { createClientReportRepository } from '../persistence/client-reports.js';
 import { renderPdf, renderPng } from './report-window.js';
 import { writeFile } from 'node:fs/promises';
 import { createLogger } from './logger.js';
@@ -148,6 +151,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     let topoRepo;
     let snmpRepo;
     let wifiRepo;
+    let reportsRepo;
     try {
       const db = openDatabase(path.join(app.getPath('userData'), 'v-raptor.db'));
       app.on('will-quit', () => db.close());
@@ -158,6 +162,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       topoRepo = createTopologyRepository(db);
       snmpRepo = createSnmpCredentialRepository(db);
       wifiRepo = createWifiRepository(db);
+      reportsRepo = createClientReportRepository(db);
     } catch (err) {
       log.error('db', 'no se pudo abrir la base de datos', err);
       repo = unavailableRepository(err);
@@ -167,6 +172,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       topoRepo = unavailableRepository(err);
       snmpRepo = unavailableRepository(err);
       wifiRepo = unavailableRepository(err);
+      reportsRepo = unavailableRepository(err);
     }
     const broadcast = (channel, payload) => {
       for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, payload);
@@ -278,6 +284,28 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
           },
     });
     registerTopologyHandlers(router, topology);
+
+    // Informe para el cliente (fase 14, 14.5): en la autoverificación se guarda en la carpeta temporal, sin diálogo.
+    registerReportHandlers(
+      router,
+      createClientReportService({
+        topology,
+        wifiRepo,
+        historyRepo,
+        reportsRepo,
+        settings,
+        renderPdf,
+        writeFile,
+        appVersion: APP_VERSION,
+        logoDataUri,
+        chooseSavePath: selfTestTargets
+          ? async ({ defaultName }) => path.join(selfTestTargets.exportDir, defaultName)
+          : async ({ defaultName, format }) => {
+              const r = await dialog.showSaveDialog(mainWindow, { title: 'Generar el informe', defaultPath: path.join(app.getPath('documents'), defaultName), filters: EXPORT_FILTERS[format] });
+              return r.canceled || !r.filePath ? null : r.filePath;
+            },
+      }),
+    );
 
     // Relevamientos programados (fase 13.4): solo con la app abierta. En la autoverificación las
     // notificaciones no se muestran (se registran) y el temporizador no arranca: la prueba llama a tick().

@@ -29,6 +29,7 @@ import { createSecurityPanel } from './topology-security.js';
 import { createImplementationPanel } from './topology-plan.js';
 import { createSnmpPanel } from './topology-snmp.js';
 import { createMonitorPanel } from './topology-monitor.js';
+import { createReportPanel } from './topology-report.js';
 import { check, field, selectField, setError } from './topology-forms.js';
 
 const TABS = [
@@ -39,6 +40,7 @@ const TABS = [
   ['seguridad', 'Seguridad'],
   ['planificador', 'Planificador'],
   ['plan', 'Plan de implementación'],
+  ['informe', 'Informe'],
 ];
 
 /** Pestañas accesibles (patrón WAI-ARIA: flechas para moverse, activación al enfocar). */
@@ -253,6 +255,7 @@ export async function render({ signal }) {
     },
   });
   const implementationPanel = createImplementationPanel({ signal });
+  const reportPanel = createReportPanel({ signal });
   // «Repetir» completa el formulario con el alcance y los métodos de ese relevamiento; al terminar, se ofrece la comparación.
   let repeatOf = null;
   let selectTab = () => {};
@@ -288,6 +291,7 @@ export async function render({ signal }) {
     else if (activeTab === 'planificador') plannerPanel.load(networkId);
     else if (activeTab === 'seguridad') securityPanel.load(networkId);
     else if (activeTab === 'plan') implementationPanel.load(networkId);
+    else if (activeTab === 'informe') reportPanel.load(networkId);
   };
 
   /* Red registrada */
@@ -721,7 +725,7 @@ export async function render({ signal }) {
     activeTab = key;
     refreshMap();
   });
-  const [discoveryPanel, changesTabPanel, mapTabPanel, segTabPanel, secTabPanel, planTabPanel, implTabPanel] = tabSet.panels;
+  const [discoveryPanel, changesTabPanel, mapTabPanel, segTabPanel, secTabPanel, planTabPanel, implTabPanel, reportTabPanel] = tabSet.panels;
   changesTabPanel.append(monitorPanel.node);
   selectTab = (key) => tabSet.activate(TABS.findIndex(([k]) => k === key), false);
   // Contador de avisos nuevos de la red elegida en la pestaña «Cambios».
@@ -739,6 +743,7 @@ export async function render({ signal }) {
   };
   refreshBadge();
   implTabPanel.append(implementationPanel.node);
+  reportTabPanel.append(reportPanel.node);
   secTabPanel.append(securityPanel.node);
   planTabPanel.append(plannerPanel.node);
   mapTabPanel.append(mapPanel.node);
@@ -760,7 +765,7 @@ export async function render({ signal }) {
   return el(
     'div',
     { class: 'page' },
-    el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Topología y segmentación' }), el('p', { text: 'Relevamiento de redes autorizadas, inventario, mapa lógico, segmentación, análisis de seguridad, planificación y plan de implementación, con el origen y la certeza de cada dato. No se modifica ningún equipo.' })),
+    el('header', { class: 'page-header' }, el('h1', { tabindex: '-1', text: 'Topología y segmentación' }), el('p', { text: 'Relevamiento de redes autorizadas, inventario, mapa lógico, segmentación, análisis de seguridad, planificación, plan de implementación e informe para el cliente, con el origen y la certeza de cada dato. No se modifica ningún equipo.' })),
     el('section', { class: 'panel', 'aria-labelledby': 'topo-net-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-net-title', text: 'Red' })), el('div', { class: 'form-actions' }, el('label', { for: 'topo-network', class: 'visually-hidden', text: 'Red registrada' }), networkSelect, newBtn, deleteBtn), networkInfo, newForm, networkMsg),
     tabSet.list,
     ...tabSet.panels,

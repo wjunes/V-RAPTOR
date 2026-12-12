@@ -24,9 +24,17 @@ export const DEFAULT_SETTINGS = Object.freeze({
   iperf3Path: null,
   /** Notificación del sistema cuando un relevamiento programado detecta cambios (fase 13, M-D5). */
   monitorNotifications: true,
+  /** «Elaborado por» de la portada del informe para el cliente (fase 14). null = no se muestra. */
+  reportAuthor: null,
 });
 
 const speed = () => nullable(number({ min: 0.01, max: 100000 }));
+/** Texto de una línea, sin caracteres de control; vacío = null. */
+const author = () => (v, p) => {
+  if (v === null) return null;
+  const s = string({ maxLength: 120, pattern: /^[^\u0000-\u001f\u007f]*$/ })(v, p).trim();
+  return s === '' ? null : s;
+};
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
 /**
@@ -43,6 +51,7 @@ export const validateSettingsPatch = object({
   contractedDownloadMbps: optional(speed()),
   contractedUploadMbps: optional(speed()),
   monitorNotifications: optional(boolean()),
+  reportAuthor: optional(author()),
 });
 
 /** Validador de todas las claves, incluidas las internas (para leer el archivo). */
@@ -53,6 +62,7 @@ const validateStored = object({
   mlabConsentAt: optional(nullable(string({ maxLength: 30, pattern: ISO_DATE }))),
   iperf3Path: optional(nullable(string({ maxLength: 1024, pattern: iperfPathPattern() }))),
   monitorNotifications: optional(boolean()),
+  reportAuthor: optional(author()),
 });
 
 /** Valida un archivo leído de disco: descarta claves inválidas en lugar de fallar entero. */
