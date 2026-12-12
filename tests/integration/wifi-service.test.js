@@ -17,6 +17,7 @@ import { createTopologyRepository } from '../../src/persistence/topology.js';
 import { parseWlanApiScan } from '../../src/services/wifi/capture.js';
 import { createWifiCapture } from '../../src/services/wifi/index.js';
 import { createSafeExec, systemTools } from '../../src/platform/safe-exec.js';
+import { createTopologyService } from '../../src/main/topology.js';
 
 const REAL = JSON.parse(readFileSync(new URL('../fixtures/wifi/win-wlanapi-es.json', import.meta.url), 'utf8'));
 
@@ -222,4 +223,49 @@ test('escaneo real con la radio de este equipo', { skip: process.env.VRAPTOR_WIF
   assert.equal(scan.status, 'completed', scan.message ?? '');
   assert.ok(scan.bss.length > 0);
   assert.ok(scan.bss.every((b) => Number.isInteger(b.channel) && ['2.4', '5', '6'].includes(b.band)));
+});
+
+test('análisis de una red y de un escaneo (14.3), y reglas Wi-Fi en la Seguridad de la red con la anonimización de los SSID', async () => {
+  const { service, net, finished, repo, topo, db, jobs } = setup();
+  service.addSsid({ networkId: net.id, ssid: 'RedEjemplo', guest: false, note: null });
+  const f1 = await finished(service.scan({ networkId: net.id, location: 'Recepción' }).jobId);
+  const f2 = await finished(service.scan({ networkId: net.id, location: 'Recepción' }).jobId);
+  assert.deepEqual([f1.status, f2.status], ['completed', 'completed']);
+
+  // De la red: el último escaneo de cada punto (el segundo); la muestra real con un SSID propio.
+  const a = service.analysis({ networkId: net.id });
+  assert.deepEqual(a.scans.map((s) => s.id), [f2.scanId]);
+  assert.deepEqual(a.totals, { networks: 14, own: 1, neighbors: 13 });
+  assert.deepEqual(a.coverage.map((c) => [c.ssid, c.points[0].location, c.points[0].level]), [['RedEjemplo', 'Recepción', 'good']]);
+  assert.equal(a.suggestions['2.4'].channel, 1);
+  // De un escaneo: solo ese, con los SSID de su red.
+  assert.equal(service.analysis({ scanId: f1.scanId }).scans[0].id, f1.scanId);
+  assert.throws(() => service.analysis({}), (e) => e.code === ErrorCode.INVALID_ARG);
+
+  // Seguridad: RedEjemplo usa WPA2-Personal con AES, sin WPA3 (baja, informativa).
+  const saved = new Map();
+  const topoService = createTopologyService({
+    exec: createSafeExec({ tools: {} }),
+    jobs,
+    repo: topo,
+    wifiRepo: repo,
+    networkInfo: { getSnapshot: async () => ({ primaryIndex: null, adapters: [] }) },
+    broadcast: () => {},
+    chooseSavePath: async ({ defaultName }) => defaultName,
+    writeFile: async (file, data) => void saved.set(file, String(data)),
+    renderPdf: async (html) => html,
+    testOverrides: { readNeighbors: async () => ({ entries: [], errors: [] }) },
+  });
+  const sec = topoService.getSecurity({ networkId: net.id });
+  const wifi = sec.findings.filter((x) => x.rule.startsWith('wifi-'));
+  assert.deepEqual(wifi.map((x) => [x.rule, x.fingerprint, x.severity, x.status]), [['wifi-no-wpa3', 'wifi-no-wpa3:RedEjemplo', 'low', 'open']]);
+  assert.equal(sec.rules['wifi-open'], 'Red Wi-Fi propia sin cifrado');
+
+  // Exportación anonimizada de los hallazgos: el SSID propio pasa a «Red propia 1» y el BSSID a [MAC].
+  const out = await topoService.exportTable({ networkId: net.id, kind: 'findings', proposalId: null, version: null, format: 'json', anonymize: true });
+  const text = saved.get(out.fileName);
+  assert.ok(!text.includes('RedEjemplo') && !text.includes('02:00:00:00:00:0D') && !text.includes('Recepción'), 'sin el SSID, el BSSID ni el punto de medición');
+  assert.match(text, /«Red propia 1» usa WPA2-Personal sin WPA3/);
+  assert.match(text, /BSSID \[MAC\] en «Punto 1»/);
+  db.close();
 });

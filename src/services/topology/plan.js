@@ -399,15 +399,25 @@ const MAC_RE = /\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b/g;
  * (justificaciones, notas) se conservan, salvo esos reemplazos.
  *
  * @param {unknown} value
- * @param {{ names: string[], networkName?: string|null, extra?: string[] }} known  nombres a quitar
+ * @param {{ names: string[], networkName?: string|null, extra?: string[], aliases?: Array<[string, string]> }} known  nombres a quitar;
+ *   aliases: reemplazos con nombre propio (por ejemplo, un SSID → «Red propia 1»), que se aplican antes que los demás
  */
-export function anonymize(value, { names = [], networkName = null, extra = [] } = {}) {
+export function anonymize(value, { names = [], networkName = null, extra = [], aliases = [] } = {}) {
   const list = [...new Set([...names, ...extra].filter((n) => n && n.trim().length >= 2))].sort((a, b) => b.length - a.length);
   const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Una sola pasada, los más largos primero, para que un reemplazo no se vuelva a reemplazar (un punto
+  // «Red» dentro de «Red propia 1»). Con un solo carácter, solo entre comillas angulares: suelto
+  // reemplazaría letras de cualquier texto.
+  const aliasMap = new Map();
+  for (const [from, to] of aliases) if (from && !aliasMap.has(from)) aliasMap.set(from, to);
+  const aliasKeys = [...aliasMap.keys()].sort((a, b) => b.length - a.length);
+  const aliasRe = aliasKeys.length ? new RegExp(aliasKeys.map((k) => (k.length >= 2 ? escape(k) : `«${escape(k)}»`)).join('|'), 'g') : null;
+  const aliasOf = (m) => (aliasMap.has(m) ? aliasMap.get(m) : `«${aliasMap.get(m.slice(1, -1))}»`);
   const patterns = list.map((n) => ({ paren: new RegExp(` \\(${escape(n)}\\)`, 'g'), bare: new RegExp(escape(n), 'g') }));
   const netRe = networkName && networkName.trim().length >= 2 ? new RegExp(escape(networkName), 'g') : null;
   const text = (t) => {
     let s = t.replace(MAC_RE, '[MAC]');
+    if (aliasRe) s = s.replace(aliasRe, aliasOf);
     for (const p of patterns) s = s.replace(p.paren, '').replace(p.bare, '[nombre]');
     if (netRe) s = s.replace(netRe, 'la red');
     return s;

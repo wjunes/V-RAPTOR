@@ -238,6 +238,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     const snmpCredentials = createSnmpCredentialService({ repo: snmpRepo, vault: createSecretVault({ safeStorage }) });
     const topology = createTopologyService({
       snmpCredentials,
+      wifiRepo,
       exec,
       jobs,
       repo: topoRepo,

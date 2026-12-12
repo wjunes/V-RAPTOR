@@ -42,6 +42,11 @@ export const SECURITY_RULES = Object.freeze({
   'vlan1-endpoints': 'Equipos finales en la VLAN 1',
   'unknown-in-critical-segment': 'Equipos desconocidos en un segmento crítico o de gestión',
   'gateway-mac-changed': 'Cambio de MAC en un gateway',
+  'wifi-open': 'Red Wi-Fi propia sin cifrado',
+  'wifi-wep': 'Red Wi-Fi propia con WEP',
+  'wifi-legacy-wpa': 'Red Wi-Fi propia con WPA o TKIP',
+  'wifi-no-wpa3': 'Red Wi-Fi propia sin WPA3',
+  'wifi-unknown-bssid-own-ssid': 'Punto de acceso desconocido con un SSID propio',
 });
 
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
@@ -191,10 +196,11 @@ function isolationFindings(isoRuns) {
 
 /**
  * Hallazgos de la red actual.
- * @param {{ devices: object[], segmentation: object, isolationRuns?: object[], runs?: object[] }} input
+ * @param {{ devices: object[], segmentation: object, isolationRuns?: object[], runs?: object[], snmp?: object|null, wifi?: object|null }} input
  *   segmentation: resultado de analyzeSegmentation · isolationRuns: corridas kind = 'isolation'
+ *   wifi (fase 14): { ssids, scans, approvals, history } (ver wifiFindings)
  */
-export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRuns = [], runs = [], snmp = null }) {
+export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRuns = [], runs = [], snmp = null, wifi = null }) {
   const out = [];
   const byId = new Map(devices.map((d) => [d.id, d]));
   const lastRunDate = new Map(runs.map((r) => [r.id, r.startedAt]));
@@ -279,7 +285,9 @@ export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRu
     }
   }
 
-  out.push(...isolationFindings(isolationRuns));
+  const isolation = isolationFindings(isolationRuns);
+  out.push(...isolation);
+  if (wifi) out.push(...wifiFindings(wifi, { guestIsolated: guestIsolationVerified(isolation) }));
   if (snmp?.available) out.push(...snmpFindings({ devices, segmentation, snmp }));
   out.push(...monitorFindings({ devices, segmentation }));
   return sortFindings(out);
@@ -434,6 +442,172 @@ function snmpFindings({ devices, segmentation, snmp }) {
           recommendation: 'Usar VLAN propias para los equipos finales y dejar la VLAN 1 sin uso.',
           limitations: 'En redes pequeñas sin VLAN es lo habitual; es informativo.',
           refs: { devices: finals.map((d) => d.id) },
+        }),
+      );
+    }
+  }
+  return out;
+}
+
+/* ---------- Wi-Fi (fase 14, §3.4) ---------- */
+
+/**
+ * ¿Hay una verificación de aislamiento confirmada desde un origen no confiable, sin ningún destino
+ * alcanzado desde un origen no confiable? Es lo que permite bajar la severidad de un SSID de
+ * invitados abierto. No se sabe si la verificación se hizo conectado a ese SSID: se dice.
+ */
+function guestIsolationVerified(isolation) {
+  const verified = isolation.some((f) => f.rule === 'isolation-verified' && f.certainty === 'confirmed' && f.fingerprint.startsWith('isolation-verified:untrusted:'));
+  const breached = isolation.some((f) => f.fingerprint.startsWith('isolation-breach:untrusted:'));
+  return verified && !breached;
+}
+
+const WIFI_PROTOCOL = { open: 'abierta, sin cifrado', owe: 'OWE (cifrada sin contraseña)', wep: 'WEP', wpa: 'WPA', wpa2: 'WPA2', wpa3: 'WPA3', 'wpa2/wpa3': 'WPA2/WPA3 (transición)' };
+const WIFI_SOURCE = { wlanapi: 'API de Wi-Fi de Windows', netsh: 'netsh', nmcli: 'nmcli' };
+
+/** Texto de la seguridad de un BSS. */
+const wifiSecurityText = (sec) => {
+  if (!sec?.protocol) return 'seguridad no reconocida';
+  const auth = sec.auth === 'enterprise' ? ' Enterprise' : sec.auth === 'personal' ? ' Personal' : '';
+  const ciphers = sec.ciphers?.length && sec.protocol !== 'wep' ? `, cifrado ${sec.ciphers.join(', ')}` : '';
+  return `${WIFI_PROTOCOL[sec.protocol] ?? sec.protocol}${auth}${ciphers}`;
+};
+
+/** Evidencias: cada BSSID, dónde y cuándo se vio, y con qué seguridad (máximo 10). */
+function wifiEvidence(list) {
+  const lines = list.slice(0, 10).map((b) => `BSSID ${b.bssid ?? 'sin BSSID'}${b.scan.location ? ` en «${b.scan.location}»` : ''} (${b.band ?? '¿?'} GHz, canal ${b.channel ?? '¿?'}): ${wifiSecurityText(b.security)}. Escaneo del ${dateOf(b.scan.startedAt)} (${WIFI_SOURCE[b.scan.source] ?? b.scan.source}).`);
+  return list.length > 10 ? [...lines, `… y ${list.length - 10} más.`] : lines;
+}
+
+/**
+ * Reglas Wi-Fi, sobre los SSID propios de la red y el último escaneo completo de cada punto de
+ * medición. Las redes vecinas no generan hallazgos.
+ * @param {{ ssids: Array<{ ssid, guest }>, scans: Array<{ id, location, startedAt, source, bss: object[] }>,
+ *           approvals: Array<{ bssid }>, history: Array<{ bssid, ssid, firstSeenAt }> }} wifi
+ * @param {{ guestIsolated: boolean }} ctx
+ */
+export function wifiFindings({ ssids = [], scans = [], approvals = [], history = [] }, { guestIsolated = false } = {}) {
+  const out = [];
+  if (!ssids.length || !scans.length) return out;
+  const approved = new Set(approvals.map((a) => a.bssid));
+  const firstSeen = new Map();
+  for (const h of history) if (!firstSeen.has(h.bssid) || h.firstSeenAt < firstSeen.get(h.bssid)) firstSeen.set(h.bssid, h.firstSeenAt);
+  const firstScanAt = history.reduce((m, h) => (m === null || h.firstSeenAt < m ? h.firstSeenAt : m), null);
+  const scope = 'Se basa en el último escaneo de cada punto de medición, hecho desde este equipo.';
+
+  for (const own of ssids) {
+    // Un BSSID por registro (si se vio desde varios puntos, el escaneo más reciente).
+    const byBssid = new Map();
+    for (const scan of scans) {
+      for (const b of scan.bss) {
+        if (b.hidden || b.ssid !== own.ssid) continue;
+        const k = b.bssid ?? `${scan.id}|${b.channel}`;
+        const prev = byBssid.get(k);
+        if (!prev || prev.scan.startedAt < scan.startedAt) byBssid.set(k, { ...b, scan });
+      }
+    }
+    const seen = [...byBssid.values()];
+    if (!seen.length) continue;
+    const name = `«${own.ssid}»`;
+    const p = (b) => b.security?.protocol ?? null;
+    const tkip = (b) => (b.security?.ciphers ?? []).includes('TKIP');
+
+    const open = seen.filter((b) => p(b) === 'open');
+    if (open.length) {
+      const lowered = own.guest && guestIsolated;
+      out.push(
+        finding({
+          rule: 'wifi-open',
+          fingerprint: `wifi-open:${own.ssid}`,
+          title: `La red Wi-Fi ${name} no tiene cifrado`,
+          description: `${open.length} punto(s) de acceso emiten ${name} abierta: el tráfico entre los equipos y el punto de acceso viaja sin cifrar y cualquiera en el alcance puede conectarse.`,
+          evidence: [...wifiEvidence(open), ...(own.guest ? [`El SSID está marcado como de invitados.${lowered ? ' Hay una verificación de aislamiento confirmada desde un origen no confiable, sin destinos alcanzados.' : ' No hay una verificación de aislamiento confirmada desde un origen no confiable.'}`] : [])],
+          severity: lowered ? 'medium' : 'high',
+          certainty: 'confirmed',
+          impact: lowered ? 'Los invitados conectados pueden ver el tráfico sin cifrar de los demás, aunque el segmento esté aislado del resto de la red.' : 'Cualquiera en el alcance de la señal entra a la red y puede ver el tráfico sin cifrar.',
+          recommendation: own.guest ? 'Usar WPA3 o WPA2 con una contraseña de invitados, u OWE (Enhanced Open) si los equipos lo admiten; mantener el segmento de invitados aislado.' : 'Configurar WPA3-Personal (o WPA2/WPA3 de transición si hay equipos antiguos) con una contraseña larga, o WPA2/WPA3-Enterprise.',
+          limitations: `${scope}${lowered ? ' No se sabe si la verificación de aislamiento se hizo conectado a este SSID.' : ''} Un portal cautivo no cifra el tráfico inalámbrico.`,
+          refs: {},
+        }),
+      );
+    }
+
+    const wep = seen.filter((b) => p(b) === 'wep');
+    if (wep.length) {
+      out.push(
+        finding({
+          rule: 'wifi-wep',
+          fingerprint: `wifi-wep:${own.ssid}`,
+          title: `La red Wi-Fi ${name} usa WEP`,
+          description: `${wep.length} punto(s) de acceso emiten ${name} con WEP, un cifrado que se rompe en minutos con herramientas públicas.`,
+          evidence: wifiEvidence(wep),
+          severity: 'critical',
+          certainty: 'confirmed',
+          impact: 'Cualquiera en el alcance obtiene la clave, entra a la red y descifra el tráfico.',
+          recommendation: 'Pasar a WPA3-Personal o WPA2/WPA3 con una contraseña nueva. Los equipos que solo admiten WEP deben reemplazarse o llevarse a una red aislada.',
+          limitations: `${scope} Se reconoce por el bit de privacidad sin RSN ni WPA (o por el texto del sistema).`,
+          refs: {},
+        }),
+      );
+    }
+
+    const legacy = seen.filter((b) => p(b) === 'wpa' || (p(b) !== 'wep' && tkip(b)));
+    if (legacy.length) {
+      out.push(
+        finding({
+          rule: 'wifi-legacy-wpa',
+          fingerprint: `wifi-legacy-wpa:${own.ssid}`,
+          title: `La red Wi-Fi ${name} admite WPA o TKIP`,
+          description: `${legacy.length} punto(s) de acceso emiten ${name} con WPA (la primera versión) o con el cifrado TKIP, ambos obsoletos.`,
+          evidence: wifiEvidence(legacy),
+          severity: 'high',
+          certainty: 'confirmed',
+          impact: 'TKIP tiene ataques conocidos; además, admitirlo obliga a los equipos a velocidades de 802.11g.',
+          recommendation: 'Configurar WPA2 con AES (CCMP) solamente, o WPA3. Reemplazar los equipos que solo admiten WPA o TKIP.',
+          limitations: `${scope} nmcli no informa el cifrado: en Linux, TKIP no se detecta.`,
+          refs: {},
+        }),
+      );
+    }
+
+    const noWpa3 = seen.filter((b) => p(b) === 'wpa2' && b.security?.auth === 'personal' && !tkip(b));
+    if (noWpa3.length) {
+      out.push(
+        finding({
+          rule: 'wifi-no-wpa3',
+          fingerprint: `wifi-no-wpa3:${own.ssid}`,
+          title: `La red Wi-Fi ${name} usa WPA2-Personal sin WPA3`,
+          description: `${noWpa3.length} punto(s) de acceso emiten ${name} solo con WPA2-Personal.`,
+          evidence: wifiEvidence(noWpa3),
+          severity: 'low',
+          certainty: 'confirmed',
+          impact: 'Con WPA2-Personal, quien capture la conexión de un equipo puede probar contraseñas sin límite fuera de línea; WPA3 (SAE) lo impide.',
+          recommendation: 'Activar WPA2/WPA3 de transición si los puntos de acceso lo admiten, y usar una contraseña larga mientras tanto.',
+          limitations: `${scope} Es informativo: WPA2 con AES y una contraseña larga sigue siendo razonable.`,
+          refs: {},
+        }),
+      );
+    }
+
+    // BSSID que no estaba en los escaneos anteriores de la red y que el usuario no aprobó. El
+    // primer escaneo de la red hace de línea base: lo que se vio ahí no se marca.
+    for (const b of seen) {
+      if (!b.bssid || approved.has(b.bssid)) continue;
+      const first = firstSeen.get(b.bssid);
+      if (!first || firstScanAt === null || first <= firstScanAt) continue;
+      out.push(
+        finding({
+          rule: 'wifi-unknown-bssid-own-ssid',
+          fingerprint: `wifi-unknown-bssid-own-ssid:${b.bssid}`,
+          title: `Punto de acceso nuevo con el SSID ${name} (${b.bssid})`,
+          description: `El BSSID ${b.bssid} emite ${name}, pero no estaba en los escaneos anteriores de la red (el primero es del ${dateOf(firstScanAt)}).`,
+          evidence: [...wifiEvidence([b]), `Visto por primera vez en el escaneo del ${dateOf(first)}.`],
+          severity: 'medium',
+          certainty: 'possible',
+          impact: 'Un punto de acceso falso con el mismo nombre puede atraer a los equipos de la red y capturar su tráfico o sus credenciales.',
+          recommendation: 'Confirmar si se instaló un punto de acceso nuevo. Si es legítimo, aprobarlo en la vista Wi-Fi; si no, ubicarlo (por la señal en cada punto) y retirarlo.',
+          limitations: 'Puede ser un punto de acceso nuevo legítimo, otra radio del mismo equipo o uno que antes no llegaba a los puntos medidos (por ejemplo, desde un punto de medición nuevo).',
+          refs: {},
         }),
       );
     }

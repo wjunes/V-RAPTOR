@@ -119,6 +119,7 @@ export function createTopologyService({
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
   snmpCredentials = null,
   createSnmpClient = defaultSnmpClient,
+  wifiRepo = null,
 }) {
   const readNeighbors = testOverrides?.readNeighbors ?? createNeighborReader({ exec, platform });
   const pingOnce = createPingOnce({ exec, platform });
@@ -309,6 +310,10 @@ export function createTopologyService({
     };
   };
 
+  /** Datos Wi-Fi de la red para las reglas de Seguridad (fase 14): SSID propios y último escaneo de cada punto. */
+  const wifiInput = (networkId) =>
+    wifiRepo ? { ssids: wifiRepo.listSsids(networkId), scans: wifiRepo.latestScansByLocation(networkId), approvals: wifiRepo.listApprovals(networkId), history: wifiRepo.bssidHistory(networkId) } : null;
+
   function getSecurity({ networkId }) {
     requireNetwork(networkId);
     const { devices: base, model: snmp } = currentDevices(networkId);
@@ -316,7 +321,7 @@ export function createTopologyService({
     const runs = repo.listRuns(networkId);
     const isolationRuns = repo.listRuns(networkId, { kind: 'isolation', limit: 100 });
     const segmentation = analyzeSegmentation({ devices, runs, stored: repo.listSegments(networkId), ipMacs: repo.listIpMacs(networkId), snmp });
-    const findings = repo.syncFindings({ networkId, scope: 'current', runId: runs[0]?.id ?? null }, analyzeCurrentSecurity({ devices, segmentation, isolationRuns, runs, snmp }));
+    const findings = repo.syncFindings({ networkId, scope: 'current', runId: runs[0]?.id ?? null }, analyzeCurrentSecurity({ devices, segmentation, isolationRuns, runs, snmp, wifi: wifiInput(networkId) }));
     const active = findings.filter((f) => f.status === 'open' || f.status === 'accepted');
     // Destinos sugeridos para la verificación: gateways, equipos críticos y de infraestructura del inventario.
     const suggestions = devices
@@ -1078,7 +1083,10 @@ export function createTopologyService({
     // Con SNMP, también los nombres de sistema de los equipos leídos y de sus vecinos LLDP/CDP.
     const { model: snmp } = currentDevices(networkId);
     const names = [...repo.listDevices(networkId).flatMap((d) => [d.userName, d.hostname]), ...snmp.queried.map((q) => q.system.name), ...snmp.unsurveyed.map((n) => n.name), ...snmp.links.flatMap((l) => [l.from.name, l.to.name])].filter(Boolean);
-    return { names, networkName: network?.name ?? null, extra: [network?.client, network?.location].filter(Boolean) };
+    // Fase 14 (§5): los SSID propios y los puntos de medición aparecen en los hallazgos Wi-Fi;
+    // pasan a «Red propia N» y «Punto N».
+    const aliases = wifiRepo ? [...wifiRepo.listSsids(networkId).map((x, i) => [x.ssid, `Red propia ${i + 1}`]), ...wifiRepo.listLocations(networkId).map((x, i) => [x, `Punto ${i + 1}`])] : [];
+    return { names, networkName: network?.name ?? null, extra: [network?.client, network?.location].filter(Boolean), aliases };
   }
 
   /** Diálogo, escritura y registro de una exportación. */

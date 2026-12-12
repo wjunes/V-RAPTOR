@@ -8,6 +8,7 @@
  * - Eventos a la interfaz por 'wifi:event' (started / finished).
  */
 import { ErrorCode, VRaptorError, serializeError } from '../core/errors.js';
+import { analyzeWifi } from '../services/wifi/analysis.js';
 
 const SCAN_TIMEOUT_MS = 90000;
 
@@ -63,11 +64,26 @@ export function createWifiService({ capture, jobs, repo, broadcast, now = () => 
     return { jobId: id };
   }
 
+  /**
+   * Análisis derivado (§3.3): de una red, con el último escaneo completo de cada punto de medición;
+   * de un escaneo, solo ese (con los SSID propios de su red, si tiene).
+   */
+  function analysis({ networkId = null, scanId = null }) {
+    if (scanId !== null) {
+      const scan = repo.getScan(scanId);
+      const ssids = scan.networkId === null ? [] : repo.listSsids(scan.networkId);
+      return { networkId: scan.networkId, scanId, ...analyzeWifi({ scans: [scan], ssids }) };
+    }
+    if (networkId === null) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Indique una red o un escaneo.', detail: 'sin red ni escaneo' });
+    return { networkId, scanId: null, ...analyzeWifi({ scans: repo.latestScansByLocation(networkId), ssids: repo.listSsids(networkId) }) };
+  }
+
   return {
     getState: () => ({ running, recent: repo.listScans({ limit: 20 }) }),
     scan,
     cancel: (jobId) => ({ cancelled: running?.jobId === jobId ? jobs.cancel(jobId) : false }),
     listScans: ({ networkId, limit }) => repo.listScans({ networkId, limit }),
+    analysis,
     getScan: ({ scanId }) => repo.getScan(scanId),
     deleteScan: ({ scanId }) => repo.deleteScan(scanId),
     listLocations: ({ networkId }) => repo.listLocations(networkId),
