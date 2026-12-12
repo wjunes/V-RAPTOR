@@ -1,6 +1,6 @@
 # Manual de usuario de V-RAPTOR
 
-Versión 1.4.0 · Windows 10 y 11 y Linux (desde 1.1.0): las diferencias se indican con **En Linux**. La sección Topología (1.2.0) se validó en Windows; en Linux, todavía no. La lectura por SNMP (1.3.0) se probó con un agente de prueba local, todavía no con un switch o router real. El monitoreo de la red (1.4.0, pestaña Cambios) se probó con relevamientos de prueba; la aceptación en una red real está pendiente.
+Versión 1.5.0 · Windows 10 y 11 y Linux (desde 1.1.0): las diferencias se indican con **En Linux**. La sección Topología (1.2.0) se validó en Windows; en Linux, todavía no. La lectura por SNMP (1.3.0) se probó con un agente de prueba local, todavía no con un switch o router real. El monitoreo de la red (1.4.0, pestaña Cambios) se probó con relevamientos de prueba; la aceptación en una red real está pendiente. El análisis Wi-Fi y el informe para el cliente (1.5.0) se probaron en Windows con un escaneo real del equipo de desarrollo y con pruebas automáticas; la aceptación en la red del usuario y Linux están pendientes.
 
 V-RAPTOR mide y diagnostica redes e Internet. Cada dato indica su origen, para no confundir lo que informa el sistema operativo con lo que se midió:
 
@@ -88,11 +88,35 @@ Muestra todos los adaptadores de red que informa el sistema: IPv4 e IPv6, MAC, g
 
 **En Linux:** los datos vienen de `ip`, `/sys`, `resolvectl` y NetworkManager (`nmcli`). Se agrega el canal Wi-Fi; no se muestran la señal en dBm, el estándar 802.11 ni la categoría de red, que Linux no informa sin herramientas adicionales. Sin NetworkManager no hay datos Wi-Fi, nombre de red ni conectividad según el sistema, y la vista lo indica.
 
-## 7. Topología
+## 7. Wi-Fi
 
-> Fases 12 y 13 (versiones 1.2.0, 1.3.0 y 1.4.0). Tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), la **lectura de switches y routers por SNMP** (VLAN, puertos y vecinos), el **mapa** de la red, el análisis de la **segmentación**, el análisis de **seguridad** con verificación de aislamiento y el **planificador** de propuestas con su **simulación** y el **plan de implementación** con las exportaciones. Desde 1.4.0, el **monitoreo**: qué cambió entre relevamientos, línea base, avisos y relevamientos programados (pestaña Cambios).
+> Fase 14 (versión 1.5.0). Muestra las redes Wi-Fi que ve la placa de este equipo, propias y vecinas: canal, banda, señal y seguridad. Con escaneos en varios puntos del lugar calcula la cobertura, la ocupación de los canales y una sugerencia de canal. **Solo lectura:** V-RAPTOR no cambia la configuración de ningún punto de acceso.
 
-La red elegida arriba (cliente o sitio) es común a las siete pestañas: **Relevamiento**, **Cambios**, **Topología**, **Segmentación**, **Seguridad**, **Planificador** y **Plan de implementación**.
+1. **Escanear:** elija la red de la Topología a la que corresponde el escaneo (o *Sin red*, para un escaneo suelto) y escriba el punto de medición, por ejemplo «Recepción» u «Oficina 2, junto a la ventana». Pulse **Escanear**; tarda unos segundos y se puede cancelar. Repita en cada punto del lugar.
+   - **En Windows** se pide un escaneo nuevo a la placa, con la señal en dBm, el ancho de canal y la seguridad. Si eso no es posible (por ejemplo, una política bloquea el compilador que usa PowerShell), se usan los últimos resultados que guardó Windows: sin dBm ni ancho, y la pantalla lo indica.
+   - Si el equipo no tiene Wi-Fi, la placa está apagada o falta el permiso de ubicación (Windows 11), el escaneo queda como **fallido** con el mensaje del sistema. Nunca se muestra una lista vacía como si no hubiera redes.
+2. **SSID propios de la red:** escriba los nombres de las redes Wi-Fi que pertenecen a la red (y marque las de invitados), o use **Es propia** en la tabla de redes vistas. Con eso se separan los puntos de acceso propios de los vecinos y Seguridad revisa su cifrado.
+3. **Análisis:** con una red elegida, usa el último escaneo de cada punto; sin red, el escaneo elegido en el historial.
+   - **Ocupación por canal:** gráfico y tabla por banda. En 2,4 GHz se separan las redes en el mismo canal (comparten el tiempo de aire) de las que se superponen. Sin el ancho de canal se supone 20 MHz y se dice. En 5 GHz se marcan los canales **DFS** (52 a 144).
+   - **Cobertura por punto:** la mejor señal de cada SSID propio en cada punto. Con dBm se clasifica según la referencia habitual de diseño (no es una norma): buena desde −67 dBm, aceptable hasta −70, débil hasta −80 y muy débil por debajo. Con solo % no se clasifica.
+   - **Sugerencia de canal:** en 2,4 GHz, el canal entre 1, 6 y 11 con menos ocupación de las redes vecinas (ponderada por su señal); en 5 GHz, el canal no DFS con menos redes. Se muestra el cálculo y su límite: es lo que vio este equipo en esos puntos y en ese momento. **Nunca se aplica**: el cambio lo hace usted en el punto de acceso, si le parece.
+   - **Puntos de acceso propios en el mismo canal:** dos propios en el mismo canal con buena señal en un mismo punto, como *probable* competencia por el canal.
+4. **Puntos de acceso aprobados:** un BSSID nuevo con un SSID propio aparece en Seguridad como hallazgo (puede ser un punto de acceso nuevo legítimo o uno falso) hasta que usted lo **aprueba**. El primer escaneo de la red sirve de base. Apruebe solo los que reconoce.
+5. **Redes vistas:** tabla con filtros por banda y por propias o vecinas.
+6. **Historial de escaneos:** ver o **borrar** un escaneo (se borra lo visto en él; no se puede deshacer).
+7. **Exportar** un escaneo o la cobertura: CSV, CSV para Excel en español, JSON, PDF o Markdown. **Anonimizar** está marcado por defecto: los SSID pasan a «Red propia 1» o «Red vecina 3», los BSSID se quitan y los puntos de medición pasan a «Punto 1».
+
+**Seguridad Wi-Fi** (en la pestaña Seguridad de la red): SSID propio sin cifrado (alta; media si es de invitados y hay una verificación de aislamiento confirmada), WEP (crítica), solo WPA o TKIP (alta), WPA2-Personal sin WPA3 (baja, informativa) y el BSSID desconocido con un SSID propio (media, *posible*). Las redes vecinas solo se informan.
+
+La vista **Adaptadores** muestra además el canal de la conexión Wi-Fi actual.
+
+**En Linux:** se usa NetworkManager (`nmcli`), con la señal solo en %; no se informan el estándar ni la carga del punto de acceso. Todavía no se validó en Ubuntu (pendiente).
+
+## 8. Topología
+
+> Fases 12, 13 y 14 (versiones 1.2.0 a 1.5.0). Tiene el **relevamiento** (qué equipos hay en una red, qué servicios ofrecen y qué tipo de equipo parece cada uno), la **lectura de switches y routers por SNMP** (VLAN, puertos y vecinos), el **mapa** de la red, el análisis de la **segmentación**, el análisis de **seguridad** con verificación de aislamiento y el **planificador** de propuestas con su **simulación** y el **plan de implementación** con las exportaciones. Desde 1.4.0, el **monitoreo**: qué cambió entre relevamientos, línea base, avisos y relevamientos programados (pestaña Cambios). Desde 1.5.0, el **informe para el cliente** (pestaña Informe).
+
+La red elegida arriba (cliente o sitio) es común a las ocho pestañas: **Relevamiento**, **Cambios**, **Topología**, **Segmentación**, **Seguridad**, **Planificador**, **Plan de implementación** e **Informe**.
 
 ### Relevamiento
 
@@ -245,7 +269,25 @@ Con SNMP, el plan también muestra lo leído de cada switch, el **switch y puert
 
 Usted elige dónde guardar cada archivo. Cada exportación queda en el registro de actividad.
 
-## 8. Historial
+### Informe
+
+Un documento de la red para entregar al cliente, con lo medido en V-RAPTOR. **No cambia nada en la red.**
+
+1. **Secciones:** resumen, inventario, seguridad, cambios, Wi-Fi, rendimiento, propuesta, conclusiones del técnico y metodología y limitaciones. Todas vienen marcadas. Una sección elegida que no tiene datos no aparece vacía: se omite, y el índice dice por qué.
+2. **Período:** limita los cambios y las pruebas a esos días. Vacío, sin límite.
+3. **Pruebas de rendimiento:** las pruebas de Internet, LAN y diagnósticos no quedan asociadas a una red, así que usted marca las que se hicieron en esta (se ofrecen las del período). Las marcadas que quedan fuera del período no entran. El informe aclara que las eligió el técnico. Se resumen con la mediana, el mínimo y el máximo de las pruebas completas o parciales.
+4. **Conclusiones y recomendaciones:** texto libre. Es lo **único** del informe que no sale de los datos, y se rotula así.
+5. **Anonimizar:** quita el nombre de la red, el cliente, la ubicación, «Elaborado por», las MAC y los nombres de los equipos; los SSID pasan a «Red propia 1» o «Red vecina 3», los BSSID se quitan y los puntos de medición pasan a «Punto 1». Los mismos reemplazos se aplican a sus conclusiones, pero revíselas: un dato que no es un nombre conocido por V-RAPTOR no se reemplaza.
+6. **Vista previa:** muestra el informe tal como va a quedar, con las opciones elegidas.
+7. **Generar informe:** en PDF (A4 vertical, con el nombre de la red arriba y la página abajo), Markdown (para editarlo) o JSON. Usted elige dónde guardarlo.
+
+El resumen son frases calculadas a partir de los datos, por ejemplo «7 hallazgos activos: 1 alto, 4 medios, 2 bajos» o «Señal propia buena en 3 de 4 puntos medidos». De la propuesta aceptada se resume la versión y su plan; el plan completo es un documento aparte (pestaña Plan de implementación).
+
+**Borrador:** **Guardar borrador** guarda las opciones y las conclusiones de la red; generar también lo guarda. **Informes generados:** de cada uno queda la fecha, el formato, las opciones y la huella SHA-256 del archivo (sirve para comprobar que el archivo entregado no cambió), no una copia.
+
+«Elaborado por» (su nombre o el de su empresa) se escribe en Configuración.
+
+## 9. Historial
 
 1. Elija el tipo (**Internet**, **Red local** o **Diagnóstico**) y, si quiere, filtre por fechas y estado.
 2. **Comparar:** marque entre 2 y 5 pruebas de Internet o LAN. Se muestran lado a lado, con la diferencia respecto de la primera (verde mejor, rojo peor).
@@ -256,20 +298,22 @@ Usted elige dónde guardar cada archivo. Cada exportación queda en el registro 
    - **JSON:** datos completos, para integraciones.
    - **PDF:** informe con tabla, observaciones, método y limitaciones.
 
-## 9. Configuración
+## 10. Configuración
 
 | Opción | Efecto |
 | --- | --- |
 | Tema | Según el sistema, claro u oscuro |
 | Velocidad contratada | Referencia para comparar las mediciones. Vacío = no declarada. |
 | Notificaciones | Notificación del sistema cuando un relevamiento programado detecta cambios para revisar o vence una programación. Activada por defecto. |
+| Informe para el cliente | «Elaborado por» de la portada del informe (hasta 120 caracteres). No aparece en el informe anonimizado. |
 
-## 10. Problemas frecuentes
+## 11. Problemas frecuentes
 
 | Situación | Qué hacer |
 | --- | --- |
 | Windows muestra "Windows protegió su PC" al instalar | La versión no está firmada digitalmente. Elija *Más información → Ejecutar de todas formas*, solo si descargó el instalador de una fuente oficial. |
 | La prueba de Internet dice que M-Lab no está disponible | Reintente en unos minutos. Si persiste, ejecute el **diagnóstico guiado**. |
+| El escaneo Wi-Fi falla o dice que usó los resultados guardados por Windows | Verifique que la placa Wi-Fi esté encendida y que los servicios de ubicación estén activos. Si una política de la organización bloquea el compilador que usa PowerShell (o PowerShell está en modo de lenguaje restringido), no se puede pedir un escaneo nuevo: en el segundo caso tampoco corre el resto de la información de red. |
 | No aparecen los datos Wi-Fi | Windows: active los servicios de ubicación (Configuración → Privacidad y seguridad → Ubicación). Linux: verifique que NetworkManager esté instalado y en ejecución (`nmcli general status`). |
 | La prueba LAN dice "No hay un servidor iperf3 escuchando" | Inicie el servidor en el otro equipo y verifique la IP y el puerto (5201 por defecto). |
 | El otro equipo no se conecta al servidor de V-RAPTOR | Permita iperf3 en el Firewall de Windows de este equipo. En Linux, permita el puerto en el firewall (por ejemplo `sudo ufw allow 5201`). |
@@ -277,6 +321,6 @@ Usted elige dónde guardar cada archivo. Cada exportación queda en el registro 
 | Linux: "ping/traceroute no está instalado" | Instale el paquete indicado en el mensaje (`sudo apt install iputils-ping traceroute`). |
 | Algo no funciona como se espera | Envíe a soporte el archivo `%APPDATA%\V-RAPTOR\logs\v-raptor.log` (en Linux, `~/.config/V-RAPTOR/logs/v-raptor.log`). Contiene solo información técnica. |
 
-## 11. Privacidad
+## 12. Privacidad
 
 Ver la sección **Acerca de** en la aplicación y la [política de privacidad](privacidad.md).

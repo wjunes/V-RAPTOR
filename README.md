@@ -5,7 +5,7 @@ Aplicación de escritorio para **medir y diagnosticar redes e Internet** en Wind
 
 Linux se agrega en la versión 1.1.0 (fase 11): verificado en Ubuntu 24.04; Ubuntu 22.04 y Debian 12 son objetivo pero todavía no se probaron.
 
-**Versión 1.4.0** (Windows): agrega el **monitoreo de la red** a Topología: comparación entre relevamientos, línea base, avisos de cambios, relevamientos programados (con la app abierta) y notificación del sistema. La 1.3.0 agregó la **lectura de switches y routers por SNMP** (solo lectura). En Linux, la versión validada es 1.1.0; la topología en Linux falta probarla en un equipo real. SNMP se validó con un agente de prueba local; la prueba con un equipo real está pendiente. Ver el [registro de cambios](CHANGELOG.md).
+**Versión 1.5.0** (Windows): agrega el **análisis Wi-Fi** (redes propias y vecinas, ocupación de canales, cobertura por punto, sugerencia de canal y reglas de seguridad Wi-Fi) y el **informe para el cliente** de cada red (PDF, Markdown o JSON). La 1.4.0 agregó el **monitoreo de la red** a Topología: comparación entre relevamientos, línea base, avisos de cambios, relevamientos programados (con la app abierta) y notificación del sistema. La 1.3.0 agregó la **lectura de switches y routers por SNMP** (solo lectura). En Linux, la versión validada es 1.1.0; la topología y el Wi-Fi en Linux faltan probarlos en un equipo real. SNMP se validó con un agente de prueba local; la prueba con un equipo real está pendiente. Ver el [registro de cambios](CHANGELOG.md).
 
 ## Qué hace
 
@@ -16,8 +16,9 @@ Linux se agrega en la versión 1.1.0 (fase 11): verificado en Ubuntu 24.04; Ubun
 | **Red local** | Throughput real entre dos equipos con iperf3 (cliente o servidor, TCP o UDP) |
 | **Diagnóstico** | Diagnóstico guiado, ping, traceroute, DNS, conexión TCP y HTTP(S) |
 | **Adaptadores** | Información completa de los adaptadores de red según el sistema |
+| **Wi-Fi** | Escaneo de las redes Wi-Fi propias y vecinas (canal, banda, señal en dBm, ancho y seguridad), cobertura por punto de medición, ocupación de canales, sugerencia de canal y exportaciones anonimizables. No cambia la configuración de ningún punto de acceso |
 | **Historial** | Filtros, comparación, eliminación y exportación a CSV, JSON y PDF |
-| **Topología** | Relevamiento de redes autorizadas, lectura de switches y routers por SNMP (solo lectura: VLAN, puertos, vecinos LLDP/CDP), monitoreo de cambios entre relevamientos (línea base, avisos y relevamientos programados), mapa, segmentación, hallazgos de seguridad y verificación de aislamiento, planificador de segmentación con simulación, y plan de implementación neutral respecto del fabricante. No modifica ningún equipo de la red |
+| **Topología** | Relevamiento de redes autorizadas, lectura de switches y routers por SNMP (solo lectura: VLAN, puertos, vecinos LLDP/CDP), monitoreo de cambios entre relevamientos (línea base, avisos y relevamientos programados), mapa, segmentación, hallazgos de seguridad y verificación de aislamiento, planificador de segmentación con simulación, plan de implementación neutral respecto del fabricante e informe para el cliente. No modifica ningún equipo de la red |
 
 Cada dato indica su origen: lo que **informa el sistema** (Windows o Linux), lo que **mide V-RAPTOR** y lo que **declara el usuario**. La velocidad de enlace, la contratada y la medida nunca se mezclan.
 

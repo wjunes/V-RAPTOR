@@ -1,6 +1,6 @@
 # Arquitectura implementada
 
-> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 10 (2026-11-26) · versión 1.0.0 (2026-11-27) · versión 1.1.0 (2026-11-27), fase 11 (Linux): ver [Linux (Fase 11)](#linux-fase-11) · versión 1.2.0 (2026-12-10), fase 12: ver [Topología y segmentación](#topología-y-segmentación-fase-12) · versión 1.3.0 (2026-12-11), bloque 11 (SNMP de solo lectura) · versión 1.4.0 (2026-12-11), fase 13 (monitoreo de la red).
+> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 10 (2026-11-26) · versión 1.0.0 (2026-11-27) · versión 1.1.0 (2026-11-27), fase 11 (Linux): ver [Linux (Fase 11)](#linux-fase-11) · versión 1.2.0 (2026-12-10), fase 12: ver [Topología y segmentación](#topología-y-segmentación-fase-12) · versión 1.3.0 (2026-12-11), bloque 11 (SNMP de solo lectura) · versión 1.4.0 (2026-12-11), fase 13 (monitoreo de la red) · versión 1.5.0 (2026-12-12), fase 14 (análisis Wi-Fi e informe para el cliente).
 > La metodología de cada dato está en [metodologia-medicion.md](metodologia-medicion.md).
 
 ## Runtime verificado
@@ -201,7 +201,7 @@ Especificación y plan por bloques: [fase-12-topologia-especificacion.md](fase-1
   - `persistence/snmp-credentials.js`: tabla `snmp_credentials` (migración v5), solo con el secreto cifrado; anota crear, cambiar y borrar en `activity_log`.
   - `main/snmp-credentials.js`: valida la credencial con el esquema del cliente, la cifra y la guarda; `resolve` la descifra solo para el proceso principal.
   - `ipc/handlers/snmp.js`: canales `snmp:*` y `window.vraptor.snmp` en el preload. La corrida usa `topo:startSnmp`, `topo:listSnmpRuns`, `topo:getSnmpRun` y `topo:cancel`; sus eventos llevan `kind = 'snmp'`.
-- **Wi-Fi (fase 14, versión 1.5.0 en curso):**
+- **Wi-Fi e informe para el cliente (fase 14, versión 1.5.0):**
   - `platform/win32/wifi-scan.ps1` y `services/wifi/` (14.1): captura de solo lectura. `ie.js` interpreta los elementos de información (canal, ancho, seguridad, estándar, carga del BSS); `capture.js`, las salidas de wlanapi, netsh y nmcli en un mismo resultado normalizado; `index.js` (`createWifiCapture`) ejecuta por `safe-exec`.
   - `persistence/wifi.js` y `main/wifi.js` (14.2): escaneos (migración v7), SSID propios, BSSID aprobados; el escaneo corre en el `JobManager` y se guarda siempre, también fallido o cancelado. Canales `wifi:*` en `ipc/handlers/wifi.js`.
   - `services/wifi/analysis.js` (14.3): análisis derivado al leer, puro (`analyzeWifi`): ocupación por banda y canal (cada BSSID una vez), superposición en 2,4 GHz y mismo canal aparte, canales cubiertos y DFS en 5 GHz, lista de 6 GHz, cobertura por punto (clasificada solo con dBm), sugerencia de canal con su cálculo y sus límites, y propios en el mismo canal. `main/wifi.js` (`analysis`) lo arma para una red (último escaneo de cada punto) o para un escaneo.

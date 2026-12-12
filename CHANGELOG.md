@@ -4,6 +4,18 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+## [1.5.0] - 2026-12-12
+
+Para Windows. El escaneo se validó con la radio real del equipo de desarrollo y la app completa, con la muestra real anonimizada; la aceptación en la red del usuario (varios puntos de medición y el informe revisado) está pendiente (ver [validacion.md §10](docs/validacion.md#10-análisis-wi-fi-e-informe-para-el-cliente-fase-14)). El Wi-Fi en Linux (salida real de `nmcli`) se valida en Ubuntu: ver la §11 de [la especificación](docs/fase-14-wifi-informe-especificacion.md).
+
+### Agregado
+
+- **Análisis Wi-Fi** (fase 14; ver [la especificación](docs/fase-14-wifi-informe-especificacion.md)):
+  - 14.1: **escaneo de solo lectura** de las redes que ve la placa, propias y vecinas. En Windows con la API nativa (`wlanapi.dll`): escaneo nuevo, señal en dBm, ancho de canal, seguridad, estándar y carga del punto de acceso, sin depender del idioma; si no se puede, respaldo con `netsh` (lo último que vio Windows, sin dBm ni ancho), informado. En Linux con `nmcli`. Los elementos de información no se guardan en crudo.
+  - 14.2: migración v7 de la base: escaneos (también los fallidos o cancelados, con el motivo; nunca una lista vacía como si no hubiera redes), SSID propios de cada red y BSSID aprobados. Canales `wifi:*`.
+  - 14.3: **análisis** derivado al leer: ocupación por canal y banda (superposición en 2,4 GHz y mismo canal aparte, canales cubiertos y DFS en 5 GHz), **cobertura por punto de medición** clasificada solo con dBm, **sugerencia de canal** con su cálculo y sus límites (nunca se aplica) y puntos de acceso propios en el mismo canal. Reglas de **Seguridad Wi-Fi** sobre los SSID propios: red abierta, WEP, solo WPA o TKIP, WPA2 sin WPA3 y BSSID desconocido con un SSID propio.
+  - 14.4: **vista Wi-Fi**: escaneo con red y punto de medición, SSID propios (también desde la tabla de redes vistas), BSSID aprobados, gráfico de ocupación, cobertura, sugerencia, redes vistas con filtros, historial y **exportación** del escaneo y de la cobertura (CSV, CSV en español, JSON, PDF y Markdown), anonimizada por defecto (SSID, BSSID y puntos de medición). La vista **Adaptadores** muestra el canal de la conexión Wi-Fi actual también en Windows.
+- **Informe para el cliente** (14.5): pestaña **Informe** en Topología. Un documento por red con resumen calculado de los datos, inventario, seguridad, cambios, Wi-Fi, rendimiento (las pruebas que elige el técnico en un período, con mediana, mínimo y máximo), propuesta aceptada, conclusiones del técnico (rotuladas como tales) y metodología y limitaciones; una sección sin datos se omite y el índice lo dice. Vista previa, PDF A4 vertical con el nombre de la red y la página, Markdown y JSON, anonimización, borrador por red y registro de cada informe generado con su SHA-256 (sin copia). «Elaborado por» en Configuración.
 ## [1.4.0] - 2026-12-11
 
 Para Windows. El monitoreo se validó con relevamientos de prueba y la autoverificación; la aceptación en una red real está pendiente (ver [validacion.md §9](docs/validacion.md#9-monitoreo-de-la-red-fase-13)). En Linux, el monitoreo, SNMP y el relevamiento de topología todavía no se validaron en un equipo real.

@@ -154,3 +154,27 @@ Versión 1.4.0, Windows 11 (equipo de desarrollo), 2026-12-11.
 5. Con la notebook en otra red (o sin conexión), confirmar que la corrida se omite con el motivo en *Últimas corridas omitidas*. Con el equipo a batería, que se omite por batería.
 6. Anotar el tamaño de `v-raptor.db` (en `%APPDATA%\V-RAPTOR`) antes y después del día de programación, para revisar la retención (M-D7).
 7. Anotar aquí lo que no coincida con lo que pasó en la red.
+
+## 10. Análisis Wi-Fi e informe para el cliente (fase 14)
+
+Versión 1.5.0, Windows 11 26H2 (equipo de desarrollo), 2026-12-12.
+
+| Verificación | Resultado |
+| --- | --- |
+| `npm test` (unitarias, integración y autoverificación de Electron) | 504 pruebas: 499 pasan, 0 fallan, 5 omitidas (las 4 de 1.4.0 y el escaneo con la radio real, que corre solo con `VRAPTOR_WIFI_REAL=1`); pruebas del cliente SNMP con Electron 2/2; autoverificación de Electron 157/157 |
+| Escaneo real con la radio de este equipo (`VRAPTOR_WIFI_REAL=1`) | Aprobado: escaneo nuevo con la API nativa en unos 7 s (en 14.1 se vieron 14 BSSID en 2,4 y 5 GHz; `netsh` mostraba 1). El respaldo con `netsh` se verificó simulando la falla de `Add-Type` |
+| Autoverificación con la app real | Escaneo desde la vista Wi-Fi con una captura de prueba hecha con la muestra real anonimizada (sin usar la radio), SSID propio marcado desde la tabla, cobertura, sugerencia, gráfico, regla de Seguridad, exportaciones anonimizadas; pestaña Informe con vista previa, PDF generado desde la interfaz con su SHA-256 registrado igual al del archivo, borrador y «Elaborado por» en Configuración |
+| Instalador de Windows 1.5.0 | `npm run test:package` (7 pasan, 1 omitida: el `.deb`) y `npm run test:installer` (6/6) aprobadas. `out/V-RAPTOR-Setup-1.5.0.exe`, SHA-256 `28494da8351bf847c66413f8a7ff636d2290563f8900716b39f7e7216bea3824` |
+| Pantallas (vista Wi-Fi con un escaneo real, pestaña Informe y PDF del informe) | **Pendiente** de revisión visual por el usuario |
+| Aceptación en la red del usuario | **Pendiente** |
+
+**Sin probar:** el escaneo en varios puntos de una red real y su contraste con la configuración del punto de acceso; un punto de acceso que anuncie la carga del BSS; redes de 6 GHz; WPA3 y Enterprise con equipos reales; el modo de lenguaje restringido de PowerShell (documentado: no corre ningún script de V-RAPTOR); el Wi-Fi en Linux con una salida real de `nmcli` (se hace en Ubuntu, §11 de la especificación de la fase 14).
+
+**Pasos de la aceptación pendiente** (§10 de la especificación, en la red propia y con la versión instalada):
+
+1. En Wi-Fi, elegir la red de la Topología, marcar sus SSID propios y escanear en al menos 3 puntos, con el nombre de cada punto.
+2. Contrastar con la configuración del punto de acceso (consultada a mano, sin modificarla): canal, banda, ancho y seguridad de cada SSID propio.
+3. Revisar la cobertura por punto, la ocupación de canales, la sugerencia y los hallazgos Wi-Fi en Seguridad.
+4. En Topología, pestaña Informe, escribir «Elaborado por» en Configuración, elegir el período y las pruebas, escribir las conclusiones, generar el PDF con todas las secciones y revisarlo impreso o en pantalla: datos correctos y nada inventado.
+5. Generar la versión anonimizada (PDF y Markdown) y buscar en el texto el nombre de la red, del cliente, los SSID, los puntos de medición y los nombres de los equipos: no tiene que aparecer ninguno.
+6. Anotar aquí lo que no coincida.

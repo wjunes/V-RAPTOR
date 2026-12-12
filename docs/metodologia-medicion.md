@@ -1,6 +1,6 @@
 # Metodología de medición y origen de los datos
 
-> Describe solo lo implementado. Actualizado al cierre de la Fase 7 (2026-11-26).
+> Describe solo lo implementado. Actualizado al cierre de la Fase 7 (2026-11-26); análisis Wi-Fi agregado en la fase 14 (versión 1.5.0, §7).
 
 V-RAPTOR distingue siempre entre lo que **informa el sistema operativo** (`SO`), lo que **mide V-RAPTOR** (`Medido`) y lo que **declara el usuario** (`Usuario`).
 
@@ -35,7 +35,7 @@ Un script fijo de solo lectura ([network-info.ps1](../src/platform/win32/network
 ### Limitaciones conocidas
 
 - **Wi-Fi en Windows 11:** desde 24H2, `netsh wlan` puede exigir que los servicios de ubicación estén activos. Si Windows no entrega los datos, la vista Adaptadores lo indica con el mensaje del sistema y no muestra SSID ni señal. El resto de la información no se ve afectada.
-- **Canal Wi-Fi:** no se informa, porque su etiqueta se traduce y su valor (un número) no se puede distinguir de forma confiable de otros campos.
+- **Canal Wi-Fi** (desde 1.5.0): se lee por su etiqueta («Canal» o «Channel») o, si no la reconoce, por la posición: el número entero que sigue a la banda (`N GHz`). Hasta 1.4.0 no se informaba.
 - **Plataformas:** Windows y Linux (abajo). En otras plataformas el servicio devuelve un error explícito.
 - **Momento de la lectura:** los datos reflejan el momento de la consulta (se indica la hora). No se actualizan solos; hay un botón "Actualizar".
 
@@ -270,3 +270,23 @@ Para detectar una regresión, la autoverificación (que corre con el runtime rea
 - **Información de red:** verificar en un equipo con Ethernet física y en uno con Windows en inglés. En Linux, con Ethernet física (L3).
 - **LAN en Windows:** probar con un `iperf3.exe` real entre dos equipos (cliente, servidor con el aviso del firewall, TCP, UDP y sentido inverso) y contrastar con la misma prueba hecha desde la línea de comandos.
 - **Prueba de Internet:** contrastar con el cliente oficial de M-Lab en <https://speed.measurementlab.net/>, alternando pruebas en las mismas condiciones (de preferencia por cable), y anotar la dispersión.
+
+## 7. Análisis Wi-Fi (origen: SO; fase 14)
+
+### Captura
+
+| Plataforma | Fuente | Qué da |
+| --- | --- | --- |
+| Windows | `wifi-scan.ps1` con la API nativa (`wlanapi.dll`, por `Add-Type`): `WlanScan`, espera de 4 s y `WlanGetNetworkBssList` | Escaneo nuevo. Por BSSID: SSID, RSSI en dBm, señal en %, frecuencia, y de los elementos de información (IE): canal y ancho (HT, VHT, HE), seguridad (RSN y WPA: protocolo, autenticación, cifrados), estándar y carga del BSS (estaciones y uso del canal). Sin textos traducidos |
+| Windows (respaldo) | `netsh wlan show networks mode=bssid`, si `Add-Type` falla | Lo último que escaneó Windows (no es un escaneo nuevo), con la señal solo en % y sin ancho de canal; se informa como tal |
+| Linux | `nmcli` con todas las redes de la lista | Señal en %, canal, frecuencia y seguridad. Pendiente de validar con una salida real de Ubuntu 24.04 |
+
+Los IE se interpretan y se descartan: no se guardan en crudo (pueden traer el nombre o el modelo del equipo). Un escaneo sin placa, con la placa apagada o sin permiso queda **fallido**, con el mensaje del sistema.
+
+### Análisis (se calcula al leer, no se guarda)
+
+- **Ocupación:** cada BSSID cuenta una vez aunque se vea desde varios puntos. En 2,4 GHz el rango de cada red se calcula en canales de 5 MHz (20 MHz = ±2 canales; con 40 MHz, el rango real); dos redes se **superponen** si sus rangos se cruzan sin tener el mismo canal principal, y las del **mismo canal** se informan aparte (comparten el tiempo de aire). Sin ancho conocido se supone 20 MHz y se dice. En 5 GHz se calculan los canales de 20 MHz que cubre cada red, y se marcan los DFS (52 a 144). En 6 GHz solo se listan.
+- **Cobertura:** para cada SSID propio, la mejor señal en cada punto (el último escaneo de cada punto). Se clasifica solo con dBm: ≥ −67 buena, ≥ −70 aceptable, ≥ −80 débil, menos, muy débil (referencia habitual de diseño, no una norma). Con solo % no se clasifica: la relación entre % y dBm de cada sistema no está documentada.
+- **Sugerencia de canal:** en 2,4 GHz, entre 1, 6 y 11, el de menor suma de la señal en % de las redes vecinas que lo ocupan o se le superponen, en todos los puntos; en 5 GHz, el canal no DFS (36 a 48 y 149 a 165) cubierto por menos redes vecinas y, a igual cantidad, el de menor suma de señal. Se muestra el cálculo, el canal actual de las redes propias y el límite: refleja lo que vio este equipo en esos puntos y en ese momento.
+- **Propios en el mismo canal:** dos BSSID propios en el mismo canal con señal buena en un mismo punto, como *probable* competencia; si difieren solo en el último byte, se aclara que pueden ser radios del mismo equipo.
+- **Seguridad:** reglas sobre los SSID propios y su último escaneo; las redes vecinas no generan hallazgos. El primer escaneo de la red es la base de la regla de BSSID desconocido.
