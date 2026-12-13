@@ -312,6 +312,8 @@ async function rendererProbe(args = {}) {
     main.querySelector('#topo-snmp-auth-ok').click();
     main.querySelector('#topo-snmp-start')?.click();
     r.snmpPanelRun = await waitFor(() => (main.querySelectorAll('#topo-snmp-runs details').length >= 2 && !main.querySelector('#topo-snmp-start').hidden ? main.querySelector('#topo-snmp-runs details summary')?.textContent : null), 20000);
+    // Fase 15 (15.1): cada consulta muestra el adaptador que interpretó la lectura.
+    r.snmpAdapterUi = main.querySelector('#topo-snmp-runs details [data-adapter]')?.textContent ?? null;
     [...main.querySelectorAll('#topo-inventory button')].find((b) => b.textContent === 'Ver lo leído')?.click();
     r.snmpReading = await waitFor(() => {
       const sec = main.querySelector('#topo-snmp-reading section');
@@ -714,6 +716,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
       check('SNMP: consulta de punta a punta al agente de prueba (SNMPv3 con DES, credencial guardada)', r.snmpStart?.ok && run?.status === 'completed' && run.kind === 'snmp' && run.authorizedBy === 'Autoverificación' && run.details.targets[0]?.credential?.name === 'Agente de prueba', run ?? r.snmpStart);
       check('SNMP: interpreta sistema, VLAN, tabla de reenvío y LLDP', dev?.system?.name === 'agente-prueba' && dev.vlans?.length === 2 && dev.fdb?.length === 5 && dev.lldp?.neighbors?.[0]?.sysName === 'router-prueba' && dev.lldp.neighbors[0].managementAddresses?.[0] === '10.0.0.1', dev && { system: dev.system, vlans: dev.vlans?.length, fdb: dev.fdb?.length, lldp: dev.lldp?.neighbors });
       check('SNMP: la corrida guardada no incluye secretos', r.snmpRunLeak === false, r.snmpRunLeak);
+      check('Intel (15.1): la lectura pasa por el adaptador genérico y queda registrado en la corrida y en la pantalla', run?.details?.targets?.[0]?.adapter?.id === 'generic-snmp' && !run.details.targets[0].adapter.fallback && /SNMP genérico \(MIB estándar\)/.test(r.snmpAdapterUi ?? ''), { adapter: run?.details?.targets?.[0]?.adapter, ui: r.snmpAdapterUi });
       check('SNMP: panel con credenciales y consultas, e inventario con el equipo consultado, sin secretos en pantalla', r.snmpPanel?.leak === false, r.snmpPanel);
       check('SNMP: consulta iniciada desde el panel', /Completa/.test(r.snmpPanelRun ?? '') && /Autoverificación \(panel\)/.test(r.snmpPanelRun), r.snmpPanelRun);
       check('SNMP: detalle de lo leído (VLAN y vecinos) desde el inventario', r.snmpReading?.neighbors === true && /agente-prueba/.test(r.snmpReading.title ?? ''), r.snmpReading);

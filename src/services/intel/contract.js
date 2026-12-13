@@ -1,0 +1,110 @@
+/**
+ * Contrato de los adaptadores de fabricante (fase 15, bloque 15.1; especificación §3.1).
+ * Documentado en docs/adaptadores.md.
+ *
+ * Un adaptador es un objeto plano. NO abre conexiones, NO escribe en la base y NO conoce el
+ * mapa: declara qué leer (escalares y tablas SNMP, rutas de API) y cómo interpretarlo. El
+ * núcleo ejecuta las lecturas con los clientes de solo lectura, sus límites y la cancelación.
+ *
+ * Campos:
+ * - `id` (minúsculas, dígitos y guiones), `vendor`, `name`, `version` (entero ≥ 1).
+ * - `match(identity)` → `{ score, reason }` o `null`: `score` entero de 1 a 100 (el genérico
+ *   usa 0 y aplica siempre). `identity` = `{ objectId, enterprise, descr }`.
+ * - `snmp.scalars`: `{ nombre: OID }` adicionales a los estándar (se leen con un GET aparte).
+ * - `snmp.tables`: tablas propias, con la forma de services/snmp/mibs.js (`key`, `columns`,
+ *   opcionales `fallbackFor`, `skipIfData`). Sus `key` no pueden repetir las estándar.
+ * - `normalize(raw)` → datos normalizados. Función pura: recibe `{ scalars, walks }`.
+ * - Opcionales: `snmp.contexts` (función), `capabilities` (función), `api` (rutas solo GET,
+ *   desde 15.8) y `limits` (solo más estrictos que los globales, §3.1).
+ */
+
+const ID = /^[a-z][a-z0-9-]{1,39}$/;
+const OID = /^\d+(\.\d+)+$/;
+const TABLE_KEY = /^[A-Za-z][A-Za-z0-9]{1,63}$/;
+const TABLE_FIELDS = new Set(['key', 'columns', 'fallbackFor', 'skipIfData']);
+const ADAPTER_FIELDS = new Set(['id', 'vendor', 'name', 'version', 'match', 'snmp', 'normalize', 'capabilities', 'api', 'limits']);
+const SNMP_FIELDS = new Set(['scalars', 'tables', 'contexts']);
+/** Límites que un adaptador puede ajustar, solo hacia valores más estrictos. */
+const LIMIT_FIELDS = new Set(['pauseMs', 'maxRepetitions', 'maxValues']);
+const HTTP_METHODS = new Set(['GET']);
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
+
+/**
+ * Verifica que un adaptador cumpla el contrato.
+ * @param {object} a
+ * @param {{ reservedTableKeys?: Iterable<string>, reservedScalarOids?: Iterable<string>, generic?: boolean }} [o]
+ *   claves de tabla y OID que ya usa el núcleo (las estándar); `generic` para el adaptador base.
+ * @returns {string[]} problemas encontrados (vacío si cumple)
+ */
+export function checkAdapter(a, { reservedTableKeys = [], reservedScalarOids = [], generic = false } = {}) {
+  const errors = [];
+  if (!isPlainObject(a)) return ['el adaptador no es un objeto'];
+  for (const k of Object.keys(a)) if (!ADAPTER_FIELDS.has(k)) errors.push(`campo desconocido «${k}»`);
+  if (typeof a.id !== 'string' || !ID.test(a.id)) errors.push('id inválido (minúsculas, dígitos y guiones)');
+  for (const k of ['vendor', 'name']) if (typeof a[k] !== 'string' || !a[k].trim() || a[k].length > 80) errors.push(`${k} inválido`);
+  if (!Number.isInteger(a.version) || a.version < 1) errors.push('version debe ser un entero ≥ 1');
+  if (typeof a.match !== 'function') errors.push('falta match()');
+  if (typeof a.normalize !== 'function') errors.push('falta normalize()');
+  if (a.capabilities !== undefined && typeof a.capabilities !== 'function') errors.push('capabilities debe ser una función');
+
+  // SNMP: escalares y tablas.
+  const reservedKeys = new Set(reservedTableKeys);
+  const reservedOids = new Set(reservedScalarOids);
+  if (!isPlainObject(a.snmp)) errors.push('falta snmp');
+  else {
+    for (const k of Object.keys(a.snmp)) if (!SNMP_FIELDS.has(k)) errors.push(`snmp: campo desconocido «${k}»`);
+    if (!isPlainObject(a.snmp.scalars)) errors.push('snmp.scalars debe ser un objeto');
+    else {
+      for (const [name, oid] of Object.entries(a.snmp.scalars)) {
+        if (typeof oid !== 'string' || !OID.test(oid)) errors.push(`snmp.scalars.${name}: OID inválido`);
+        else if (!generic && reservedOids.has(oid)) errors.push(`snmp.scalars.${name}: el OID ya lo lee el núcleo`);
+      }
+    }
+    if (!Array.isArray(a.snmp.tables)) errors.push('snmp.tables debe ser una lista');
+    else {
+      const keys = new Set();
+      for (const t of a.snmp.tables) {
+        if (!isPlainObject(t) || typeof t.key !== 'string' || !TABLE_KEY.test(t.key)) {
+          errors.push('snmp.tables: tabla sin key válida');
+          continue;
+        }
+        for (const k of Object.keys(t)) if (!TABLE_FIELDS.has(k)) errors.push(`tabla ${t.key}: campo desconocido «${k}»`);
+        if (keys.has(t.key)) errors.push(`tabla ${t.key}: repetida`);
+        if (!generic && reservedKeys.has(t.key)) errors.push(`tabla ${t.key}: la clave ya la usa el núcleo`);
+        keys.add(t.key);
+        if (!isPlainObject(t.columns) || Object.keys(t.columns).length === 0) errors.push(`tabla ${t.key}: sin columnas`);
+        else for (const [c, oid] of Object.entries(t.columns)) if (typeof oid !== 'string' || !OID.test(oid)) errors.push(`tabla ${t.key}.${c}: OID inválido`);
+        for (const ref of ['fallbackFor', 'skipIfData']) {
+          if (t[ref] !== undefined && !(keys.has(t[ref]) || reservedKeys.has(t[ref]))) errors.push(`tabla ${t.key}: ${ref} apunta a una tabla anterior inexistente`);
+        }
+      }
+    }
+    if (a.snmp.contexts !== undefined && typeof a.snmp.contexts !== 'function') errors.push('snmp.contexts debe ser una función');
+  }
+
+  // Límites: solo campos conocidos y números positivos (el núcleo toma el mínimo con los globales).
+  if (a.limits !== undefined) {
+    if (!isPlainObject(a.limits)) errors.push('limits debe ser un objeto');
+    else for (const [k, v] of Object.entries(a.limits)) {
+      if (!LIMIT_FIELDS.has(k)) errors.push(`limits.${k}: no se puede ajustar`);
+      else if (!Number.isInteger(v) || v < (k === 'pauseMs' ? 0 : 1)) errors.push(`limits.${k}: valor inválido`);
+    }
+  }
+
+  // API (desde 15.8): solo GET a rutas relativas fijas.
+  if (a.api !== undefined) {
+    if (!isPlainObject(a.api) || !Array.isArray(a.api.routes)) errors.push('api.routes debe ser una lista');
+    else for (const r of a.api.routes) {
+      if (!isPlainObject(r) || typeof r.path !== 'string' || !r.path.startsWith('/') || /\s|\.\./.test(r.path)) errors.push('api: ruta inválida');
+      else if (!HTTP_METHODS.has(r.method)) errors.push(`api ${r.path}: método ${String(r.method)} no permitido (solo GET)`);
+    }
+  }
+  return errors;
+}
+
+/** Normaliza el resultado de match(): `{ score, reason }` válido o null. */
+export function matchResult(m) {
+  if (!m || !Number.isInteger(m.score) || m.score < 1 || m.score > 100) return null;
+  return { score: m.score, reason: typeof m.reason === 'string' ? m.reason.slice(0, 200) : '' };
+}

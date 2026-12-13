@@ -9,10 +9,19 @@
  *   credencial, o que el equipo deje de responder (dos tiempos agotados seguidos);
  * - al alcanzar el límite de valores, la lectura de ese equipo termina como parcial.
  * La cancelación se propaga (E_CANCELLED).
+ *
+ * Desde la fase 15 (bloque 15.1) la lectura pasa por un adaptador (services/intel): con los
+ * escalares se identifica el equipo y el registro elige el adaptador; se leen las tablas
+ * estándar más las del adaptador, y el adaptador interpreta todo. Si el adaptador falla al
+ * interpretar, se usa el genérico (MIB estándar) y se informa en `adapter.fallback`.
  */
 import { ErrorCode } from '../../core/errors.js';
+import { adapterLabel, createRegistry } from '../intel/registry.js';
 import { Reason } from './client.js';
 import { SCALARS, TABLES, interpret } from './mibs.js';
+
+let defaultRegistry = null;
+const registryOrDefault = (r) => r ?? (defaultRegistry ??= createRegistry());
 
 /** Estado de cada tabla: ok, unavailable (vacía o inexistente), truncated, error, skipped. */
 export const TABLE_STATUS = Object.freeze(['ok', 'unavailable', 'truncated', 'error', 'skipped']);
@@ -21,20 +30,23 @@ const MAX_CONSECUTIVE_TIMEOUTS = 2;
 
 /**
  * @param {ReturnType<import('./client.js').createClient>} client
- * @param {{ progress?: (p: { step: string, values: number }) => void, now?: () => number }} [o]
+ * @param {{ progress?: (p: { step: string, values: number }) => void, now?: () => number,
+ *   registry?: ReturnType<typeof createRegistry> }} [o]
  * @returns {Promise<{ status: 'ok'|'partial'|'failed', reason: string|null, error: object|null,
  *   tables: Record<string, { status: string, values: number, reason?: string }>, data: object|null,
- *   requests: number, values: number, truncated: boolean, durationMs: number }>}
+ *   adapter: object|null, requests: number, values: number, truncated: boolean, durationMs: number }>}
  */
-export async function collectDevice(client, { progress = () => {}, now = () => performance.now() } = {}) {
+export async function collectDevice(client, { progress = () => {}, now = () => performance.now(), registry } = {}) {
   const t0 = now();
   const tables = {};
+  let adapter = null;
   const finish = (status, reason, error, data) => ({
     status,
     reason,
     error,
     tables,
     data,
+    adapter,
     ...client.stats(),
     truncated: Object.values(tables).some((t) => t.status === 'truncated'),
     durationMs: Math.round(now() - t0),
@@ -50,11 +62,29 @@ export async function collectDevice(client, { progress = () => {}, now = () => p
     return finish('failed', err.reason ?? 'protocol', { code: err.code, message: err.message, detail: err.detail ?? null }, null);
   }
 
-  // 2. Tablas, una columna a la vez.
+  // 2. Adaptador según la identidad del equipo; sus escalares propios, en un GET aparte.
+  const reg = registryOrDefault(registry);
+  const identity = interpret({ scalars, walks: {} }).system;
+  const chosen = reg.select({ objectId: identity.objectId, enterprise: identity.enterprise, descr: identity.descr });
+  let selected = chosen.adapter;
+  const extraOids = Object.values(selected.snmp.scalars);
+  if (extraOids.length) {
+    progress({ step: 'adapterScalars', values: client.stats().values });
+    try {
+      const extra = await client.get(extraOids);
+      scalars = [...scalars, ...extra];
+      tables.adapterScalars = { status: extra.some((v) => !/^(noSuchObject|noSuchInstance|endOfMibView)$/.test(v.type)) ? 'ok' : 'unavailable', values: extra.length };
+    } catch (err) {
+      if (err.code === ErrorCode.CANCELLED && err.reason === Reason.ABORTED) throw err;
+      tables.adapterScalars = { status: 'error', values: 0, reason: err.reason ?? 'protocol' };
+    }
+  }
+
+  // 3. Tablas, una columna a la vez: las estándar y las del adaptador.
   const walks = {};
   let timeouts = 0;
   let stop = null;
-  for (const table of TABLES) {
+  for (const table of [...TABLES, ...selected.snmp.tables]) {
     if (stop) {
       tables[table.key] = { status: 'skipped', values: 0, reason: stop };
       continue;
@@ -96,7 +126,18 @@ export async function collectDevice(client, { progress = () => {}, now = () => p
     tables[table.key] = { status, values: count, ...(reason ? { reason } : {}) };
   }
 
-  const data = interpret({ scalars, walks });
+  // 4. Interpretación por el adaptador; si falla, la genérica (los datos estándar se leyeron igual).
+  let data;
+  let fallback = null;
+  try {
+    data = selected === reg.generic ? interpret({ scalars, walks }) : selected.normalize({ scalars, walks });
+    if (!data || typeof data !== 'object' || !data.system) throw new Error('resultado sin la forma esperada');
+  } catch {
+    fallback = { from: selected.id, reason: 'normalize-failed' };
+    selected = reg.generic;
+    data = interpret({ scalars, walks });
+  }
+  adapter = adapterLabel(selected, fallback ? { fallback } : { score: chosen.score, reason: chosen.reason });
   const problems = Object.values(tables).some((t) => t.status === 'error' || t.status === 'truncated');
   return finish(problems ? 'partial' : 'ok', stop ?? (problems ? 'table-error' : null), null, data);
 }

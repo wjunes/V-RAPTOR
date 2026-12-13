@@ -384,6 +384,14 @@ export function createSnmpPanel({ signal, initialRunning = null, onBusyChange = 
     for (const t of Object.values(tables ?? {})) counts[t.status] = (counts[t.status] ?? 0) + 1;
     return Object.entries(counts).map(([k, n]) => `${n} ${labelOf(SNMP_STATUS, k).toLowerCase()}`).join(', ') || '—';
   }
+  /** Adaptador que interpretó la lectura (fase 15); las consultas anteriores a 1.6.0 no lo tienen. */
+  function adapterText(a) {
+    if (!a) return null;
+    const text = a.fallback
+      ? `Adaptador: ${a.name}. El adaptador «${a.fallback.from}» no pudo interpretar la lectura y se usó el genérico.`
+      : `Adaptador: ${a.name}`;
+    return el('div', { class: 'field-hint', dataset: { adapter: a.id }, text });
+  }
   function runTable(run) {
     return el(
       'div',
@@ -400,7 +408,7 @@ export function createSnmpPanel({ signal, initialRunning = null, onBusyChange = 
             el(
               'tr',
               {},
-              el('th', { scope: 'row', class: 'wrap' }, el('span', { class: 'mono', text: t.ip }), t.system?.name ? el('div', { text: t.system.name }) : null, t.system?.descr ? el('div', { class: 'field-hint', text: t.system.descr }) : null),
+              el('th', { scope: 'row', class: 'wrap' }, el('span', { class: 'mono', text: t.ip }), t.system?.name ? el('div', { text: t.system.name }) : null, t.system?.descr ? el('div', { class: 'field-hint', text: t.system.descr }) : null, adapterText(t.adapter)),
               el('td', { class: 'wrap' }, `${t.credential?.name ?? '—'} · ${labelOf(SNMP_VERSION, t.credential?.version)}`, t.credential?.stored === false ? el('div', { class: 'field-hint', text: 'Sin guardar' }) : null),
               el('td', { class: 'wrap' }, toneBadge(labelOf(SNMP_STATUS, t.status), toneOf(SNMP_STATUS, t.status)), t.reason ? el('div', { class: 'field-hint', text: labelOf(SNMP_REASON, t.reason) }) : null, t.truncated ? el('div', { class: 'field-hint', text: 'Se alcanzó el límite de valores.' }) : null),
               el('td', { class: 'wrap', text: tablesText(t.tables) }),

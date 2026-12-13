@@ -1,0 +1,588 @@
+# Fase 15: Network Intelligence Multi-Vendor (especificación)
+
+> Estado: **aprobada** por el usuario (2026-12-13), decisiones N-D1 a N-D9 de la §12 tal como están. · Versiones objetivo: **1.6.0** (núcleo multi fabricante por SNMP) y **1.7.0** (APIs de solo lectura de Juniper y Fortinet) · Base: 1.5.0 (`58d32a6`) · Amplía [el bloque 11 de la fase 12](fase-12-bloque-11-snmp-especificacion.md) (SNMP)
+
+## 1. Objetivo
+
+Que V-RAPTOR descubra la topología de redes empresariales con más precisión, leyendo los equipos administrables de distintos fabricantes y juntando todo en un único modelo con evidencias.
+
+1. **Identificar cada equipo:** fabricante, modelo, firmware y sistema operativo, con su perfil de capacidades verificado.
+2. **Leer más de cada equipo:**
+   - interfaces físicas y lógicas;
+   - VLAN de acceso y troncales;
+   - tablas de reenvío con su antigüedad;
+   - vecinos LLDP y CDP;
+   - rutas;
+   - en los firewalls, zonas y políticas.
+3. **Correlacionar con evidencias:** cada enlace y cada dato importante lleva:
+   - la fuente, el método, el equipo de origen y la fecha;
+   - la clase de la evidencia;
+   - las discrepancias entre fuentes, registradas a la vista y nunca resueltas por suposición.
+4. **Usarlo en lo que ya existe:**
+   - el mapa;
+   - la segmentación;
+   - el planificador y el plan;
+   - la seguridad;
+   - la comparación entre relevamientos;
+   - el informe para el cliente.
+   - Además, un análisis específico del **aislamiento de invitados**.
+5. **Arquitectura por adaptadores:** el núcleo no depende de ningún fabricante. Cada fabricante es un adaptador que cumple un contrato común. Agregar un fabricante no obliga a tocar el núcleo.
+
+Siguen vigentes las reglas de siempre:
+
+- **Solo lectura:** V-RAPTOR no modifica ningún equipo, ni por SNMP (sin SET) ni por API (solo consultas, con usuarios o tokens de solo lectura).
+- Solo redes y equipos autorizados, con la autorización registrada.
+- Nada inventado: lo que no se leyó se informa como no leído, y una capacidad que no se comprobó no se presenta como disponible.
+- Ninguna dependencia nueva sin aprobación. Esta especificación **no pide ninguna** (§10).
+
+## 2. Lo que ya existe (auditoría de 1.5.0)
+
+El bloque 11 (1.3.0) ya resolvió buena parte del pedido con MIB estándar. Esta fase **amplía** ese trabajo; no lo reemplaza.
+
+| Pedido | Estado en 1.5.0 | Dónde |
+| --- | --- | --- |
+| SNMPv3 con autenticación y cifrado; GET, GETNEXT, GETBULK, walk | **Hecho**, también v2c; sin v1 | `services/snmp/client.js` (el único que importa `net-snmp`) |
+| Credenciales protegidas | **Hecho:** `safeStorage`; sin almacén seguro no se guardan; el secreto no vuelve a la interfaz | `main/secret-vault.js`, `main/snmp-credentials.js`, tabla `snmp_credentials` (v5) |
+| Tiempos de espera, reintentos, ritmo, límites, cancelación | **Hecho:** 2 s, 1 reintento, 20 ms, 50 000 valores, 32 destinos, 10 min | `client.js`, `run.js` |
+| Identificación del equipo | **Parcial:** `sysDescr`, `sysName`, `sysObjectID` (empresa como número), tipo estimado (switch, router, capa 3) | `mibs.js`, `model.js` |
+| Interfaces | **Parcial:** nombre, descripción, alias, tipo, estados, velocidad, MAC. **Faltan:** MTU, dúplex, contadores, errores, descartes, física o lógica | `mibs.js` (IF-MIB) |
+| VLAN | **Parcial:** Q-BRIDGE (estáticas, puertos con y sin etiqueta, PVID, VLAN actual). **Faltan:** acceso o troncal, VLAN permitidas, nativa, VLAN de Cisco (no usa Q-BRIDGE) | `mibs.js`, `model.js` |
+| Tablas MAC | **Parcial:** BRIDGE y Q-BRIDGE con VLAN y puerto. **Faltan:** antigüedad de la lectura, estado de la entrada, tablas por VLAN de Cisco (contexto SNMPv3) | `mibs.js`, `model.js` |
+| LLDP y CDP | **Hecho:** vecinos, puertos, capacidades, dirección de administración; un enlace informado por los dos extremos queda uno solo | `mibs.js`, `model.js` |
+| ARP y si enruta | **Hecho:** `ipNetToPhysicalTable` y `ipForwarding` | `mibs.js` |
+| Tablas de rutas | **No** | — |
+| Correlación con certeza | **Hecho:** enlace físico *confirmado* (LLDP/CDP), *probable* (una MAC en el puerto) o *inferido* (varias MAC) | `model.js` (derivado al leer, de las observaciones inmutables) |
+| Discrepancias | **Parcial:** VLAN declarada distinta de la observada (`vlan-mismatch`); dos MAC distintas por ARP para la misma IP no se aplican | `model.js` |
+| Mapa, segmentación, planificador, plan, seguridad, exportaciones | **Hecho** con los datos SNMP, sin comandos de fabricante (T-D6) | `services/topology/*`, vistas `topology-*` |
+| Comparación entre relevamientos | **Hecho:** cambios de puerto, VLAN, nombre y enlaces LLDP/CDP | `topology/compare.js` (fase 13) |
+| Verificación de aislamiento | **Hecho:** prueba activa TCP desde el segmento donde está este equipo | fase 12 (T-D7) |
+| Fabricante, modelo, firmware, número de serie | **No:** ENTITY-MIB excluida (S-D5); sin tabla de empresas (T-D2) | — |
+| Perfil de capacidades | **No** | — |
+| Arquitectura por adaptadores | **No:** `mibs.js` es una sola interpretación genérica | — |
+| APIs de fabricantes, zonas y políticas de firewall | **No** | — |
+| Historial | **Hecho:** cada consulta es una corrida con sus observaciones inmutables; el modelo se deriva al leer, así que nada histórico se pierde | `discovery_runs`, `observations` |
+
+**Lo que no hay para validar:**
+
+- **Ningún equipo real con SNMP se probó todavía:** la aceptación del bloque 11 (S-D8) espera el **Juniper SRX345**.
+- Las aceptaciones de las fases 13 (§9) y 14 (§10) también están pendientes. El pedido original dice que esta etapa empieza después de validar la anterior; ver N-D1.
+
+## 3. Arquitectura
+
+```text
+                 ┌──────────────────── Network Intelligence Engine (núcleo, sin fabricante) ───────────────────┐
+ corrida ──────► │ Motor de descubrimiento ─► Identificador ─► elige adaptadores ─► Recolectores ─► Observaciones │
+ autorizada      │        (destinos, límites,    (sysObjectID,      (por capacidad)    (SNMP, API)      (inmutables) │
+                 │         cancelación)           ENTITY-MIB)                                                   │
+                 │                                                                                              │
+ al leer ──────► │ Normalizadores ─► Analizadores (interfaces, VLAN, MAC, rutas, firewall) ─► Correlación ─►    │
+                 │                    Evidencias y discrepancias ─► Modelo de topología unificado               │
+                 └──────────────────────────────────────────────────────────────────────────────────────────────┘
+                        ▲ contrato común                                     │
+          ┌─────────────┼──────────────┬───────────────┐                     ▼
+     SNMP genérico  Juniper (SNMP + REST)  Fortinet (SNMP + REST)  Cisco (SNMP)  …   Mapa, segmentación, planificador,
+     (MIB estándar)                                                                  seguridad, comparación, informe
+```
+
+Se mantienen dos principios de 1.3.0:
+
+1. **Se guarda lo leído y se deriva al leer.** Cada consulta guarda su lectura cruda normalizada como observación inmutable. Lo demás se calcula cada vez que se lee:
+   - capacidades;
+   - enlaces;
+   - VLAN;
+   - evidencias;
+   - discrepancias.
+
+   Así una lectura nueva o un adaptador mejorado no obliga a migrar datos, y el historial queda completo.
+2. **Un solo módulo por protocolo habla con la red:**
+   - `snmp/client.js` para SNMP;
+   - un cliente HTTPS nuevo, `api/client.js`, para las APIs. Solo hace GET hacia rutas de la lista del adaptador (§7).
+
+### 3.1 Contrato del adaptador
+
+Cada adaptador es un módulo de `src/services/intel/adapters/` que exporta un objeto con esta forma (se documenta en `docs/adaptadores.md`):
+
+| Campo | Qué es |
+| --- | --- |
+| `id`, `vendor`, `name` | Identificador estable (`generic-snmp`, `juniper`, `fortinet`, `cisco`, …), fabricante y nombre visible |
+| `match(identity)` | Decide si el adaptador sirve para el equipo, a partir de `sysObjectID`, `sysDescr` y ENTITY-MIB. Devuelve `{ score, reason }`; el genérico siempre aplica con el puntaje más bajo |
+| `snmp.tables` | Tablas propias del fabricante: OID, columnas y su interpretación (MIB propietarias). Se suman a las estándar |
+| `snmp.contexts(reading)` | Lecturas adicionales por contexto. Por ejemplo, Cisco: la tabla de reenvío de cada VLAN con el contexto SNMPv3 `vlan-<id>` |
+| `api` (opcional) | Esquema de credencial, puerto por defecto, lista cerrada de rutas GET, prueba de autenticación y de versión, y normalización de cada respuesta |
+| `normalize(raw)` | Convierte lo leído (estándar más propio) al **modelo unificado** (§4). Es una función pura |
+| `capabilities(raw)` | Estado de cada capacidad (§5) según lo que se pudo leer y por qué no se pudo |
+| `limits` | Ritmo y límites propios si el equipo los necesita (nunca más permisivos que los globales) |
+
+**Reglas:**
+
+- Un adaptador **no** abre conexiones: pide tablas o rutas, y el núcleo las ejecuta con los clientes de solo lectura, sus límites y la cancelación.
+- Un adaptador **no** escribe en la base ni conoce el mapa.
+- Si un adaptador falla al normalizar, el equipo queda con la lectura genérica y un aviso. Lo mismo si devuelve datos inválidos para el esquema. Los demás equipos y adaptadores siguen.
+- Al cargar la app, una prueba verifica que cada adaptador cumpla el contrato: forma, funciones puras y rutas solo GET.
+
+## 4. Modelo unificado
+
+Es el resultado normalizado de un equipo, con la misma forma para todos los fabricantes. Se guarda en la observación como `data.intel`, con su versión de esquema.
+
+- **Equipo:**
+  - fabricante;
+  - modelo, firmware, sistema operativo y número de serie;
+  - nombre y descripción;
+  - tiempo encendido;
+  - funciones: switch, router, firewall, AP o controlador;
+  - adaptador usado y su versión.
+- **Interfaces:**
+  - índice, nombre, descripción y alias;
+  - clase: física, lógica, agregado, VLAN, túnel o *loopback*;
+  - la interfaz física de la que depende (`ifStackTable` o API);
+  - estados administrativo y operativo;
+  - velocidad, dúplex, MTU y MAC;
+  - contadores, errores y descartes;
+  - modo: acceso, troncal, enrutada o desconocido;
+  - VLAN nativa y VLAN permitidas;
+  - zona de seguridad.
+- **VLAN:**
+  - id, nombre y estado;
+  - puertos sin etiqueta y con etiqueta;
+  - las cuatro clases de §6.2.
+- **Reenvío:** MAC, VLAN, puerto, estado (`learned`, `static`, `self`, `other`) y fecha de la lectura.
+- **Vecinos:**
+  - protocolo (LLDP o CDP);
+  - puerto local;
+  - chasis, nombre, puerto y descripción remotos;
+  - capacidades anunciadas;
+  - plataforma (CDP);
+  - dirección de administración.
+- **ARP:** IP, MAC e interfaz.
+- **Rutas:** destino, máscara, siguiente salto, interfaz, protocolo (`connected`, `static`, `ospf`, …) y métrica.
+- **Firewall** (solo con API, §7):
+  - zonas con sus interfaces;
+  - políticas, de solo lectura: orden, zona e interfaz de origen y de destino, direcciones, servicios, acción y si está habilitada.
+- **Procedencia:** cada bloque lleva su fuente (`snmp:<MIB>` o `api:<ruta>`), el adaptador, la fecha y el estado de la lectura (`ok`, `unavailable`, `truncated`, `error`, `skipped`), como las tablas de 1.3.0.
+
+Las lecturas SNMP de 1.3.0 ya guardadas se siguen leyendo. El adaptador genérico las normaliza al vuelo, sin migrarlas.
+
+## 5. Identificación y perfil de capacidades
+
+### 5.1 Identificación
+
+En orden:
+
+1. **`sysObjectID`:** el número de empresa de IANA da el fabricante. Se embebe en el código una tabla **solo de los fabricantes con adaptador**, copiada del registro de IANA con la fecha de la copia. No es un archivo completo de fabricantes (T-D2 sigue vigente para el resto). Los números se verifican contra el registro al implementar.
+2. **ENTITY-MIB** (`entPhysicalTable`): modelo, versión de software y de firmware, número de serie. Ver N-D3.
+3. **`sysDescr`:** como evidencia de texto. Solo el adaptador del fabricante lo interpreta (por ejemplo, la versión de Junos), y siempre como *probable* si no hay otra fuente.
+4. **API**, si hay credencial (§7): modelo, número de serie y versión del sistema operativo, *confirmados*.
+
+Si dos fuentes no coinciden en el modelo o en la versión, se registra como discrepancia (§8.3).
+
+### 5.2 Capacidades
+
+Cada equipo leído tiene un perfil con estas capacidades:
+
+- SNMP;
+- LLDP y CDP;
+- API;
+- interfaces;
+- VLAN;
+- tablas MAC;
+- ARP;
+- rutas;
+- zonas y políticas de firewall.
+
+Cada capacidad tiene uno de estos estados, siempre con su motivo:
+
+| Estado | Cuándo |
+| --- | --- |
+| Disponible y verificada | Se leyó con datos en esta corrida |
+| Disponible, no verificada | El fabricante y el modelo suelen tenerla, pero no se leyó (por ejemplo, la tabla estaba vacía o hacía falta otra credencial) |
+| No soportada | El equipo respondió que el objeto no existe (`noSuchObject`), o la API respondió que la ruta no existe |
+| No habilitada | El equipo indica que la función está apagada. Por ejemplo, la tabla local de LLDP existe pero sin puertos habilitados |
+| Sin credenciales | Hace falta una credencial de API que no se cargó |
+| No accesible | Sin respuesta, rechazo de la credencial, sin permiso (403) o tiempo agotado |
+| Desconocida | No hay datos para decidir |
+
+**«Disponible y verificada» sale solo de una lectura real.** Lo que «suele tener» un modelo sale de la documentación del adaptador, nunca se muestra como verificado y lleva la fuente de esa expectativa.
+
+## 6. Analizadores
+
+### 6.1 Interfaces
+
+- **IF-MIB**, además de lo de 1.3.0:
+  - `ifMtu`;
+  - contadores de 64 bits (`ifHCInOctets`, `ifHCOutOctets`, con respaldo de 32 bits);
+  - `ifInErrors`, `ifOutErrors`, `ifInDiscards`, `ifOutDiscards`;
+  - `ifStackTable`, para saber qué interfaz lógica cuelga de cuál.
+- **Dúplex:** EtherLike-MIB `dot3StatsDuplexStatus`. Si no está, queda «no disponible», nunca supuesto.
+- **Clase de la interfaz:** por `ifType`, por `ifStackTable` y, si aporta datos, por el adaptador. Por ejemplo, en Junos `ge-0/0/1` es física y `ge-0/0/1.0` es lógica.
+- **Contadores:** son acumulados desde el arranque del equipo. Se muestran así, junto con `sysUpTime`, sin convertirlos en tasas. Con dos lecturas del mismo equipo, la comparación puede dar la diferencia entre las dos fechas. Si el equipo se reinició en el medio (`sysUpTime` menor), no se calcula. Ver N-D7.
+- **Hallazgos nuevos:**
+  - errores o descartes por encima del 1 % de los paquetes en una interfaz activa;
+  - dúplex medio en un enlace de 100 Mb/s o más;
+  - velocidades distintas en los dos extremos de un enlace LLDP;
+  - puertos troncales sin vecino LLDP o CDP.
+
+### 6.2 VLAN
+
+Cuatro clases distintas, sin mezclarlas:
+
+| Clase | Fuente |
+| --- | --- |
+| **Configurada** | `dot1qVlanStaticTable`; en Cisco, `vtpVlanTable` (CISCO-VTP-MIB); o la API |
+| **Permitida en un troncal** | Puertos con etiqueta de Q-BRIDGE; en Cisco, `vlanTrunkPortVlansEnabled`; o la API |
+| **Activa** | `dot1qVlanCurrentTable`; en Cisco, `vtpVlanState` operacional; o la API |
+| **Con tráfico observado** | Hay MAC aprendidas en esa VLAN en la tabla de reenvío de la lectura |
+
+Modo del puerto:
+
+- **Acceso:** una sola VLAN, sin etiqueta.
+- **Troncal:** con VLAN etiquetadas. Su VLAN nativa es el PVID o la VLAN sin etiqueta.
+- **Desconocido:** cuando las fuentes no alcanzan para decidirlo.
+
+En Cisco el modo sale de `vlanTrunkPortDynamicStatus`.
+
+**Que una VLAN aparezca configurada no significa que esté operativa.** La relación subred–VLAN sigue siendo *inferida* salvo que el usuario la confirme (S-D7).
+
+### 6.3 Tablas MAC
+
+- Se leen BRIDGE y Q-BRIDGE, como en 1.3.0, más el **estado** de la entrada (`dot1qTpFdbStatus`). Las entradas `self` (del propio switch) no ubican equipos.
+- **Cisco:** la tabla de reenvío es por VLAN. Con SNMPv3 se lee con el contexto `vlan-<id>`, que `net-snmp` ya admite (opción `context`). Con v2c se usa la comunidad indexada `comunidad@<id>`.
+  - Una lectura por VLAN activa, con los mismos límites de valores de 1.3.0.
+  - Si la credencial no tiene permiso en esos contextos, la capacidad queda «No accesible» con el motivo.
+- **Antigüedad:** SNMP no informa la edad de una entrada. Lo único seguro es la fecha de la lectura. Por eso:
+  - la ubicación de un equipo lleva la fecha de la lectura que la dio;
+  - pasado un umbral (N-D7), la ubicación se muestra como **histórica**, no como actual, y no se usa para el plan;
+  - si dos lecturas del mismo switch lo ubican en puertos distintos, vale la más reciente y el cambio va a la comparación, como en la fase 13.
+
+### 6.4 Rutas
+
+- `inetCidrRouteTable` (IP-FORWARD-MIB), con `ipCidrRouteTable` como respaldo, o la API.
+- **Para qué se usan:**
+  - identificar gateways y las subredes que enruta cada equipo;
+  - analizar caminos entre segmentos (§9).
+- **Límite:** las tablas de rutas de Internet completas (BGP) no se leen. Si la tabla supera el límite de valores, se corta, queda `truncated` y se informa.
+
+### 6.5 Firewall
+
+- **Origen:** zonas y políticas salen **solo de la API** (§7). Por SNMP los fabricantes exponen contadores de políticas, no su definición completa.
+- **Qué se muestra:** las políticas se listan tal cual, en su orden, sin reescribirlas.
+- **Qué se evalúa automáticamente:** solo lo que se puede afirmar sin interpretar objetos:
+  - política habilitada que permite de una zona de invitados a una zona interna;
+  - política *any-any* que acepta;
+  - política sin registro.
+- **Qué no se evalúa:** grupos de direcciones, servicios personalizados, NAT y horarios. Se marcan como «revisar a mano», sin resultado supuesto.
+
+## 7. APIs de fabricantes (1.7.0)
+
+### 7.1 Reglas comunes
+
+- **Cliente propio `api/client.js`:**
+  - usa `node:https`, que ya se usa en los diagnósticos. No suma ninguna dependencia;
+  - solo GET, y solo a rutas que el adaptador declara;
+  - nunca POST, PUT, PATCH ni DELETE;
+  - una prueba estática lo verifica, como la de SNMP.
+- **Excepciones de método:** si un fabricante exige POST para una consulta, se documenta como excepción con la ruta exacta y se pide aprobación. Puede pasar con la API REST de Junos, que acepta GET para las RPC de consulta; se confirma con el equipo. Una RPC de consulta de Junos es de solo lectura por definición y se limita a la lista de §7.2.
+- **Destinos y límites:**
+  - los mismos de SNMP: privados, del inventario o indicados, hasta 32, con autorización registrada;
+  - una petición a la vez por equipo;
+  - 10 s de espera;
+  - 5 MB por respuesta como máximo.
+- **TLS:**
+  - siempre se valida el certificado;
+  - la mayoría de los equipos usa un certificado propio (autofirmado). Para esos casos, la primera conexión muestra la **huella SHA-256** y el usuario la compara con la del equipo antes de aceptarla. La huella aceptada queda fijada para ese equipo (N-D5);
+  - nunca se desactiva la validación;
+  - si la huella cambia, la consulta se detiene con un aviso;
+  - sin HTTP en claro.
+- **Credenciales de API:**
+  - token, o usuario y contraseña, con `safeStorage` como las de SNMP. Tabla nueva en la migración v8;
+  - nunca en exportaciones ni en registros;
+  - la guía de configuración explica cómo crear en cada equipo un usuario o token **de solo lectura**, con los hosts de confianza limitados al equipo del técnico.
+- **Cuando la API pide autenticación:** si devuelve un permiso que no es de solo lectura (por ejemplo, el perfil del token informa escritura), V-RAPTOR avisa y recomienda un perfil de solo lectura. No usa ese permiso para nada.
+- **Procedencia:** cada respuesta normalizada guarda la ruta, la versión del sistema informada y la fecha. El cuerpo crudo no se guarda, solo lo normalizado.
+
+### 7.2 Juniper (prioridad 1, equipo de referencia SRX345)
+
+| Aspecto | Propuesta (a verificar con el SRX345 real) |
+| --- | --- |
+| SNMP estándar | SNMPv3, IF-MIB, LLDP-MIB, IP-MIB, IP-FORWARD-MIB, ENTITY-MIB; Q-BRIDGE en el modo de switching Ethernet del SRX |
+| MIB de Juniper | JUNIPER-MIB (`jnxBoxDescr`, `jnxBoxSerialNo`, contenidos del chasis) para el modelo y el número de serie; productos por `sysObjectID` bajo la empresa 2636 |
+| API | **REST de Junos** (`system services rest https`), con un usuario de clase `read-only` y estas RPC de consulta: `get-software-information`, `get-chassis-inventory`, `get-interface-information`, `get-lldp-neighbors-information`, `get-ethernet-switching-table-information`, `get-route-information`, `get-zones-information`, `get-firewall-policies`. Respuesta en JSON |
+| NETCONF | **Fuera de esta fase:** va sobre SSH y Node no trae un cliente SSH, así que haría falta una dependencia nueva (N-D4). Las mismas RPC se piden por la API REST |
+| Particularidades | Interfaces físicas (`ge-0/0/N`) y lógicas (`.unidad`); zonas de seguridad con sus interfaces; VLAN de `ethernet-switching`; interfaces `irb` como gateways de VLAN; clúster de chasis si existe (`reth`, nodos) |
+
+### 7.3 Fortinet FortiGate (prioridad 2)
+
+| Aspecto | Propuesta (a verificar con un FortiGate real) |
+| --- | --- |
+| SNMP estándar | SNMPv3, IF-MIB, IP-MIB; LLDP según la versión de FortiOS y si está activo en la interfaz |
+| MIB de Fortinet | FORTINET-FORTIGATE-MIB para el modelo, la versión y el número de serie (empresa 12356) |
+| API | **REST de FortiOS** con un administrador de API y un perfil de solo lectura. Token en el encabezado `Authorization: Bearer`, con hosts de confianza. Rutas de consulta de estado del sistema, interfaces, zonas, políticas de firewall, rutas, vecinos LLDP y switches o AP administrados (FortiSwitch, FortiAP), según la versión |
+| Particularidades | Las rutas y los campos cambian entre versiones de FortiOS. El adaptador lee la versión primero y usa una tabla de rutas por rango de versión. Una ruta que no existe en esa versión deja la capacidad como «No soportada», no como error. VDOM: se lee solo el VDOM que indique el usuario (por defecto `root`) |
+
+### 7.4 Otros fabricantes
+
+| Fabricante | En esta fase | Más adelante (con un equipo real disponible) |
+| --- | --- | --- |
+| **Cisco** | Adaptador SNMP: CDP (ya existe), CISCO-VTP-MIB (VLAN y troncales), tablas por contexto de VLAN, ENTITY-MIB | RESTCONF (IOS XE) o NX-API |
+| **MikroTik** | Adaptador SNMP: identificación (empresa 14988) y LLDP o MNDP según lo publique | API REST de RouterOS 7 (HTTPS, GET, grupo `read`); la API binaria de RouterOS 6 queda afuera |
+| **TP-Link** | Solo SNMP genérico, con identificación por empresa | Omada (controlador), si hay un equipo |
+| **HPE / Aruba** | SNMP genérico más identificación | API REST de AOS-CX |
+| **Ubiquiti** | SNMP genérico más identificación | API de UniFi Network con clave de API |
+| **Cualquier otro** | Adaptador SNMP genérico (MIB estándar) | Un adaptador nuevo sin tocar el núcleo |
+
+**Regla:** un adaptador o una API se marcan como compatibles solo cuando se probaron con un equipo real. Hasta entonces, la matriz de compatibilidad (§11) los muestra como «solo datos de muestra» o «sin probar».
+
+## 8. Evidencias, correlación y discrepancias
+
+### 8.1 Clases de evidencia
+
+Se suman a la certeza que ya existe (`confirmed`, `probable`, `possible`), sin reemplazarla:
+
+| Clase | Cuándo | Certeza equivalente de 1.5.0 |
+| --- | --- | --- |
+| **Confirmada** | Una fuente directa lo informa. Por ejemplo, LLDP en el puerto, o la API | `confirmed` |
+| **Corroborada** | Confirmada por **dos o más fuentes independientes que coinciden**. Por ejemplo, LLDP desde los dos extremos, o LLDP más la tabla de reenvío | `confirmed`, con la lista de fuentes |
+| **Inferida** | Se deduce de datos indirectos. Por ejemplo, una sola MAC en un puerto, o la subred que corresponde a una VLAN | `probable` o `possible` (se conserva el nivel) |
+| **Desconocida** | Se sabe que hay algo, pero no qué. Por ejemplo, un puerto con MAC sin identificar, o un vecino sin datos | — |
+
+Cada evidencia lleva:
+
+- la fuente (`lldp`, `cdp`, `fdb`, `arp`, `api`, `route`, `user`, `discovery`);
+- el método;
+- el equipo de origen;
+- la corrida y la fecha;
+- el detalle.
+
+**Una conexión física nunca es confirmada si solo sale de datos indirectos.**
+
+### 8.2 Correlación
+
+Amplía `applySnmp` en un motor `intel/correlate.js`, puro y derivado al leer, que:
+
+- **Asocia equipos** leídos por SNMP o API con el inventario por IP de administración, MAC de chasis, MAC de puerto y número de serie.
+- **Deduplica enlaces** informados desde los dos extremos, ya sea por LLDP, por CDP o por los dos protocolos a la vez.
+- **Distingue tipos de enlace:**
+  - entre switches;
+  - de router;
+  - de firewall;
+  - de AP;
+  - hacia equipos finales;
+  - troncales, con sus VLAN permitidas.
+- **Agrega la capa lógica:**
+  - gateways por interfaz `irb`, `vlan` o subinterfaz;
+  - zonas;
+  - rutas entre subredes.
+
+### 8.3 Discrepancias
+
+Una discrepancia es una diferencia entre fuentes que **no se resuelve sola**. Se muestra con las dos versiones y su evidencia, y el usuario la marca como revisada, esperada o falsa. El estado se guarda como el de los hallazgos (huella por red; migración v8).
+
+**Ejemplos:**
+
+- LLDP dice que el equipo A está en el puerto 5 y la tabla de reenvío lo ubica en el puerto 7;
+- el modelo informado por ENTITY-MIB no coincide con el de la API;
+- las dos puntas de un enlace informan velocidades o VLAN nativas distintas;
+- un vecino LLDP anuncia un nombre distinto del que tiene el inventario;
+- una VLAN figura permitida en un extremo de un troncal y no en el otro;
+- la VLAN que declaró el usuario no es la observada (`vlan-mismatch`, que ya existe).
+
+## 9. Integración con lo que ya existe
+
+- **Inventario:**
+  - fabricante, modelo y firmware;
+  - perfil de capacidades con sus estados y motivos;
+  - interfaces con su clase, modo, VLAN, contadores y zona.
+- **Mapa:**
+  - enlaces con su clase de evidencia (confirmada, corroborada, inferida, desconocida), dibujados como hoy (línea, trazos, punteada) más una marca para «corroborada»;
+  - al elegir un enlace, sus evidencias y discrepancias;
+  - filtros por VLAN, por zona y por capa (física o lógica);
+  - firewalls y AP con su función.
+- **Comparación (fase 13):** se suman cambios de firmware o modelo, interfaces que cambian de estado o de modo, VLAN permitidas en troncales, rutas y políticas (agregadas, quitadas, cambiadas).
+- **Segmentación y planificador:**
+  - qué switches y troncales transportan cada VLAN;
+  - puertos de AP;
+  - gateways por segmento;
+  - caminos entre segmentos según las rutas y las políticas leídas;
+  - equipos críticos;
+  - exposición de redes internas.
+  - El plan sigue **sin comandos de fabricante** (T-D6, N-D6). Puede listar los cambios con los nombres de interfaz y zona del fabricante, y la verificación previa que pide cada uno.
+- **Aislamiento de invitados:** un análisis nuevo que separa cuatro cosas y no las mezcla:
+
+  | | Qué es |
+  | --- | --- |
+  | Configuración observada | VLAN, zonas, rutas y políticas leídas de los equipos |
+  | Configuración inferida | Por ejemplo: no hay ruta conocida entre los segmentos |
+  | Política recomendada | La del perfil de invitados del planificador (fase 12) |
+  | Resultado de la prueba activa | La verificación de aislamiento que ya existe (T-D7), hecha desde el segmento de invitados, o «sin prueba» |
+
+  Revisa:
+  - invitados hacia servidores, administración y redes críticas;
+  - DNS y DHCP permitidos;
+  - aislamiento entre clientes en el AP, si la API lo informa;
+  - dependencias: los invitados usan el DNS interno.
+
+  **Tener VLAN distintas no prueba que haya aislamiento:** sin prueba activa, el resultado como mucho dice «configuración compatible con aislamiento, sin prueba».
+- **Seguridad:** las reglas nuevas de §6.1, §6.5 y del aislamiento, con la estructura de 1.2.0, más estas:
+  - SNMP sin cifrado en un equipo que admite v3 con cifrado;
+  - API habilitada con un perfil de escritura (se avisa; V-RAPTOR no lo usa).
+- **Informe para el cliente y exportaciones:**
+  - la sección de inventario suma fabricante, modelo y firmware;
+  - tablas nuevas de capacidades, interfaces, discrepancias y aislamiento;
+  - la anonimización quita además los números de serie, los nombres de zona y de política, y las descripciones de interfaz.
+
+## 10. Persistencia, seguridad y dependencias
+
+### 10.1 Persistencia (migración v8)
+
+- **Observaciones:**
+  - `observations.method` admite `api`;
+  - las lecturas SNMP nuevas guardan `data.intel` (§4);
+  - las de antes se normalizan al vuelo.
+- **Credenciales de API:** tabla `api_credentials` (red, nombre, adaptador, tipo `token` o `basic`, usuario, `secret_blob` cifrado, puerto). No hay ninguna columna con un secreto en claro.
+- **Huellas TLS aceptadas:** tabla `tls_pins` (red, IP, puerto, huella SHA-256, fecha y nota). Al cambiar la huella, se pide aceptarla de nuevo y queda registrado en `activity_log`.
+- **Discrepancias:** tabla `intel_discrepancies` (red, huella, estado `open`, `reviewed`, `expected` o `false-positive`, nota). Solo guarda el estado que asignó el usuario; la discrepancia misma se recalcula al leer.
+- **Auditoría:** `activity_log.action` suma `api-credential-*`, `tls-pin-accepted` y `tls-pin-changed`. La corrida registra los adaptadores y los métodos usados.
+- **Historial:** se conserva, igual que hoy. Ninguna lectura borra otra, y lo observado, lo inferido (derivado al leer) y lo propuesto (`proposals`) siguen separados.
+
+### 10.2 Seguridad
+
+- **Procesos:**
+  - SNMP y HTTPS corren solo en el proceso principal;
+  - el renderer no importa los clientes;
+  - no se abre ningún puerto para escuchar.
+- **IPC:** canales nuevos `intel:*`, con esquemas cerrados y los errores sin repetir valores. Se actualiza `docs/auditoria-seguridad.md`.
+- **Pruebas estáticas:** ningún archivo de la app llama a SET de SNMP ni a métodos de escritura HTTP; los adaptadores solo declaran GET.
+- **Registros técnicos:** filtrados. No llevan secretos, tokens, encabezados `Authorization` ni cuerpos de respuesta.
+- **Carga en los equipos:** el ritmo y los límites de 1.3.0 también aplican a la API. Las lecturas por contexto de VLAN suman pedidos, así que respetan el mismo límite total de valores.
+
+### 10.3 Dependencias
+
+**Ninguna nueva.** Esta fase usa:
+
+- `net-snmp`, ya aprobada, con contexto SNMPv3 incluido;
+- `node:https` y `node:crypto` (huellas);
+- el JSON de las APIs.
+
+NETCONF y SSH quedan afuera (N-D4).
+
+## 11. Pruebas y validación multi fabricante
+
+- **Unitarias:**
+  - el contrato de cada adaptador;
+  - la normalización de cada tabla y de cada respuesta de API, con muestras;
+  - capacidades con cada estado;
+  - correlación, clases de evidencia y discrepancias;
+  - antigüedad de las tablas de reenvío;
+  - aislamiento con sus cuatro capas;
+  - la prueba estática de solo lectura (SNMP y HTTP).
+- **Muestras:** las de cada fabricante se arman desde la documentación pública de sus MIB y APIs. Cada una se marca en el archivo y en las pruebas como **«muestra sintética, no capturada de un equipo real»**.
+  - Cuando se pruebe un equipo real, su lectura puede convertirse en muestra, **anonimizada y con permiso del usuario**, indicando modelo y firmware.
+- **Integración:**
+  - el agente de `net-snmp` con perfiles sintéticos por fabricante: Juniper, Fortinet y Cisco con contextos de VLAN;
+  - un servidor HTTPS local de prueba con un certificado propio, para la API: huella, cambio de huella, 401, 403, ruta inexistente, versión distinta, respuesta demasiado grande y tiempo agotado.
+  - Nada sale de este equipo.
+- **Autoverificación de Electron:** SNMPv3 con contexto, la API contra el servidor local con huella fijada, y las pantallas nuevas.
+- **Aceptación con equipos reales** (N-D8):
+  1. Juniper SRX345, cuando esté disponible. Esta prueba también cierra la aceptación SNMP pendiente del bloque 11 (§8 de validacion.md).
+  2. FortiGate.
+  3. TP-Link administrable.
+  4. Luego otros fabricantes.
+- **Matriz de compatibilidad** (`docs/compatibilidad.md`): por fabricante, modelo y firmware, qué se probó de verdad, con la fecha y el resultado, y qué solo con muestras. Nada figura como compatible sin una prueba real.
+- **Linux:** al final, en Ubuntu 24.04, como en las fases anteriores.
+
+## 12. Decisiones para aprobar
+
+| # | Decisión propuesta | Recomendación |
+| --- | --- | --- |
+| N-D1 | **Empezar ahora**, aunque las aceptaciones de las fases 13 y 14 y la del SNMP real sigan pendientes. Son independientes, salvo la de SNMP, que se hace con el mismo SRX345 | Sí, por decisión del usuario del 2026-12-12 |
+| N-D2 | **Dos versiones:** 1.6.0 con el núcleo, el modelo y los adaptadores SNMP (bloques 15.1 a 15.7); 1.7.0 con las APIs de Juniper y Fortinet, firewall y aislamiento de invitados (15.8 a 15.11). El resto de las APIs, cuando haya equipos reales | Sí: cada versión se puede validar por sí sola |
+| N-D3 | **Leer ENTITY-MIB y el número de serie**, que S-D5 excluía. El número de serie se muestra y se exporta, y se quita al anonimizar. `sysContact` sigue excluido | Sí: sin modelo y firmware no hay perfil de capacidades confiable |
+| N-D4 | **Sin NETCONF ni SSH en esta fase:** haría falta una dependencia nueva (por ejemplo `ssh2`). Junos se lee por su API REST | Sí; se revisa si el SRX345 real no alcanza con REST |
+| N-D5 | **TLS:** validación siempre; los certificados propios del equipo se aceptan solo fijando la huella SHA-256 que confirma el usuario | Sí |
+| N-D6 | **Sin comandos de fabricante** en el plan (se mantiene T-D6). La generación de configuración, si algún día se hace, es una etapa aparte, con aprobación y vuelta atrás | Sí |
+| N-D7 | **Antigüedad y contadores:** una ubicación por tabla de reenvío se muestra como histórica pasados **7 días** (configurable de 1 a 90); los contadores se muestran acumulados, sin tasas en esta fase | Sí |
+| N-D8 | **Equipos para la aceptación:** no hay ninguno disponible hoy (respuesta del usuario, 2026-12-13). El SRX345, el FortiGate y el TP-Link se prueban cuando se consigan. Mientras tanto, cada adaptador se cierra validado solo con muestras sintéticas y figura como **«sin probar con equipo real»** en la matriz de compatibilidad; los criterios que dependen de un equipo real quedan pendientes (§14) | Definida por el usuario |
+| N-D9 | **Tabla de empresas embebida** solo con los fabricantes con adaptador, copiada del registro de IANA con la fecha (T-D2 sigue para el resto) | Sí |
+
+## 13. Bloques
+
+No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido original corresponde cada uno.
+
+| Bloque | Contenido | Pedido original | Versión |
+| --- | --- | --- | --- |
+| 15.1 ✔ | **Hecho** (2026-12-13), ver §17. Núcleo y contrato de adaptadores; el SNMP de 1.3.0 pasa a ser el adaptador genérico **sin cambiar resultados** (las pruebas actuales siguen pasando igual); documento `adaptadores.md` | 1 | 1.6.0 |
+| 15.2 | Modelo unificado (§4), normalización de las lecturas viejas, migración v8 (las tablas de §10.1, aunque las de API se usen desde 15.8) | 2 | 1.6.0 |
+| 15.3 | Identificación (empresas, ENTITY-MIB) y perfil de capacidades; contexto SNMPv3 en el cliente | 3 | 1.6.0 |
+| 15.4 | Analizadores de interfaces, VLAN (cuatro clases, modo de puerto), tabla MAC con antigüedad y rutas | 7, 8, 9 | 1.6.0 |
+| 15.5 | Adaptadores SNMP de Juniper, Fortinet y Cisco (VTP, contextos), e identificación de MikroTik, TP-Link, HPE/Aruba y Ubiquiti | 4, 5, 6 (SNMP) | 1.6.0 |
+| 15.6 | Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
+| 15.7 | Validación final, documentación y matriz de compatibilidad; versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
+| 15.8 | Cliente HTTPS de solo lectura, credenciales de API, huellas TLS, servidor de prueba | 4, 5 (API) | 1.7.0 |
+| 15.9 | API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
+| 15.10 | Análisis de firewall, aislamiento de invitados con sus cuatro capas, integración con el planificador y el informe | 12, §16 | 1.7.0 |
+| 15.11 | Validación final; versión 1.7.0 | 13, 14 | 1.7.0 |
+
+Las APIs de los demás fabricantes (bloque 6 del pedido original) se especifican aparte cuando haya un equipo real de cada uno.
+
+## 14. Criterios de aceptación
+
+Los 18 criterios del pedido original, con estas precisiones:
+
+- **«Se pueden consultar equipos Juniper y Fortinet»:** se cumple con un equipo real. Si no hay equipo, el criterio queda **pendiente**, no aprobado con muestras.
+- **«No se modifican configuraciones reales»:** lo demuestran las pruebas estáticas de solo lectura (SNMP y HTTP) y la lista cerrada de rutas de cada adaptador.
+- **«La documentación coincide»:** se cumple con la matriz de compatibilidad que separa lo probado con equipo real de lo probado con muestras.
+
+## 15. Riesgos
+
+1. **Sin equipos reales:** los adaptadores de fabricante solo se pueden probar con muestras armadas desde la documentación. Pueden fallar con firmwares reales; por eso la matriz de compatibilidad no los da por compatibles.
+2. **Diferencias entre versiones** de Junos y FortiOS en rutas y campos: tabla por rango de versión y capacidad «No soportada» en lugar de error.
+3. **Carga en los equipos:** las lecturas por contexto de VLAN en Cisco multiplican los pedidos. Se mantienen los límites de 1.3.0 y la lectura queda parcial si se alcanzan.
+4. **Políticas de firewall complejas:** solo se evalúa lo evidente; el resto queda marcado para revisar a mano.
+5. **Certificados autofirmados:** la fijación de la huella depende de que el usuario la compare con la del equipo. La guía explica dónde verla en cada fabricante.
+6. **Alcance grande:** por eso se divide en dos versiones (N-D2), cada una con su validación.
+
+## 16. Fuera de alcance
+
+- Cualquier escritura o cambio de configuración: SET, POST de cambios, comandos o scripts.
+- NETCONF y SSH (N-D4).
+- La API binaria de RouterOS 6.
+- Recibir traps o syslog.
+- Las tablas de rutas de Internet completas.
+- Monitoreo continuo de contadores o tasas (N-D7).
+- Las APIs de Cisco, MikroTik, TP-Link (Omada), HPE/Aruba y Ubiquiti hasta que haya un equipo real.
+
+## 17. Estado de los bloques
+
+### 15.1 (2026-12-13)
+
+- **Contrato** (`services/intel/contract.js`): `checkAdapter` verifica:
+  - campos e identificador;
+  - OID y tablas, sin repetir las estándar;
+  - límites, solo más estrictos;
+  - API, solo GET a rutas fijas.
+
+  Detalle en [adaptadores.md](adaptadores.md).
+- **Registro** (`services/intel/registry.js`):
+  - verifica cada adaptador al crearse;
+  - elige uno por equipo según `sysObjectID` y `sysDescr`: gana el mayor puntaje; si empatan, el primero registrado; si ninguno aplica, el genérico;
+  - un `match()` que lanza un error se ignora para ese equipo;
+  - no hay dos tablas con la misma clave entre adaptadores.
+  - `VENDOR_ADAPTERS` está vacío hasta 15.5.
+- **Adaptador genérico** (`adapters/generic-snmp.js`): la interpretación de 1.3.0 (`mibs.js`), sin cambios.
+- **Lectura** (`snmp/collect.js`):
+  1. escalares estándar;
+  2. elección del adaptador;
+  3. escalares propios del adaptador, en un GET aparte;
+  4. tablas estándar más las del adaptador;
+  5. interpretación por el adaptador. Si falla o devuelve algo sin `system`, se usa el genérico y queda en `adapter.fallback`.
+- **Registro del adaptador:** el usado (`id`, `name`, `version`, `score`, `reason`) queda en la corrida (`details.targets[].adapter`) y en la observación (`data.adapter`). El panel SNMP lo muestra en «Consultas anteriores». Las consultas anteriores a 1.6.0 no lo tienen y se leen igual.
+- **Sin cambios en los resultados:** las pruebas de 1.3.0 pasan igual, y una prueba de integración confirma que, sin adaptadores de fabricante, se leen las mismas 16 tablas estándar.
+- **Pruebas:**
+  - unitarias, en `tests/unit/intel-contract.test.js`:
+    - el contrato con cada tipo de error;
+    - la API solo GET;
+    - el registro: puntaje, error en `match()`, ids y tablas repetidos;
+    - una prueba estática de que `services/intel/` no importa módulos de red, de la base, de la plataforma ni de Electron;
+  - de integración, en `tests/integration/snmp-run.test.js`, contra el agente local con un adaptador ficticio: escalar propio no disponible, tabla propia, e interpretación fallida que cae al genérico;
+  - autoverificación de Electron: el adaptador genérico queda en la corrida y en la pantalla.
+- **Resultado:** `npm test` con 518 pruebas: 513 pasan, 0 fallan y 5 se omiten (las mismas de 1.5.0); la autoverificación de Electron pasa.
+  - En la primera corrida, la prueba que compara la información de red con el sistema en vivo falló una vez, mientras PowerShell preparaba sus módulos por primera vez. Al repetirla pasó, y la corrida completa siguiente también. No tiene relación con este bloque.

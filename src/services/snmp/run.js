@@ -62,17 +62,18 @@ export function validateSnmpTargets(targets, { allowLoopback = false, maxTargets
  * @param {object} [o.limits]
  * @param {number} [o.port]  161; otro solo en pruebas
  * @param {(p: object) => void} [o.progress]
+ * @param {object} [o.registry]  registro de adaptadores (services/intel/registry.js); por defecto, el de la app
  * @returns {Promise<{ results: Array<object>, cancelled: boolean }>}  un resultado por destino;
  *   los que no se llegaron a leer por cancelación quedan con status 'cancelled'.
  */
-export async function runSnmp({ targets, createClient, signal, limits = SNMP_LIMITS, port = 161, progress = () => {} }) {
+export async function runSnmp({ targets, createClient, signal, limits = SNMP_LIMITS, port = 161, progress = () => {}, registry }) {
   const results = [];
   let cancelled = false;
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i];
     if (cancelled || signal.aborted) {
       cancelled = true;
-      results.push({ ip: t.ip, status: 'cancelled', reason: 'aborted', error: null, tables: {}, data: null, requests: 0, values: 0, truncated: false, durationMs: 0 });
+      results.push({ ip: t.ip, status: 'cancelled', reason: 'aborted', error: null, tables: {}, data: null, adapter: null, requests: 0, values: 0, truncated: false, durationMs: 0 });
       continue;
     }
     progress({ index: i, total: targets.length, ip: t.ip, step: 'start', values: 0 });
@@ -89,15 +90,15 @@ export async function runSnmp({ targets, createClient, signal, limits = SNMP_LIM
         maxRepetitions: limits.maxRepetitions,
         maxValues: limits.maxValues,
       });
-      const r = await collectDevice(client, { progress: (p) => progress({ index: i, total: targets.length, ip: t.ip, ...p }) });
+      const r = await collectDevice(client, { registry, progress: (p) => progress({ index: i, total: targets.length, ip: t.ip, ...p }) });
       results.push({ ip: t.ip, ...r });
     } catch (err) {
       if (err instanceof VRaptorError && err.code === ErrorCode.CANCELLED) {
         cancelled = true;
-        results.push({ ip: t.ip, status: 'cancelled', reason: 'aborted', error: null, tables: {}, data: null, ...(client ? client.stats() : { requests: 0, values: 0 }), truncated: false, durationMs: 0 });
+        results.push({ ip: t.ip, status: 'cancelled', reason: 'aborted', error: null, tables: {}, data: null, adapter: null, ...(client ? client.stats() : { requests: 0, values: 0 }), truncated: false, durationMs: 0 });
       } else {
         const e = err instanceof VRaptorError ? { code: err.code, message: err.message, detail: err.detail ?? null } : { code: ErrorCode.INTERNAL, message: 'Error interno al consultar el equipo.', detail: null };
-        results.push({ ip: t.ip, status: 'failed', reason: err?.reason ?? 'internal', error: e, tables: {}, data: null, requests: 0, values: 0, truncated: false, durationMs: 0 });
+        results.push({ ip: t.ip, status: 'failed', reason: err?.reason ?? 'internal', error: e, tables: {}, data: null, adapter: null, requests: 0, values: 0, truncated: false, durationMs: 0 });
       }
     } finally {
       client?.close();

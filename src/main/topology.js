@@ -519,6 +519,7 @@ export function createTopologyService({
           values: r.values,
           truncated: r.truncated,
           durationMs: r.durationMs,
+          adapter: r.adapter ?? null,
           system: r.data ? { name: r.data.system.name, descr: r.data.system.descr?.slice(0, 200) ?? null, enterprise: r.data.system.enterprise } : null,
         }));
         let saved = null;
@@ -543,7 +544,7 @@ export function createTopologyService({
             {
               observations: outcome.results
                 .filter((r) => r.data)
-                .map((r) => ({ observedAt: startedAt, method: 'snmp', ip: r.ip, mac: null, hostname: r.data.system.name, data: { status: r.status, tables: r.tables, truncated: r.truncated, ...r.data } })),
+                .map((r) => ({ observedAt: startedAt, method: 'snmp', ip: r.ip, mac: null, hostname: r.data.system.name, data: { status: r.status, tables: r.tables, truncated: r.truncated, adapter: r.adapter ?? null, ...r.data } })),
             },
           );
         } catch (err) {

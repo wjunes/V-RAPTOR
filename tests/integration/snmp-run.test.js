@@ -241,3 +241,59 @@ test('modelo (11.4): lo leído entra en inventario, segmentación, seguridad y m
   const mgmt = service.getSecurity({ networkId }).findings.find((f) => f.rule === 'untrusted-in-management-vlan');
   assert.ok(mgmt?.refs.devices.includes(host.id));
 });
+
+/* ---------- Adaptadores (fase 15, bloque 15.1) ---------- */
+
+import { createRegistry } from '../../src/services/intel/registry.js';
+import { interpret } from '../../src/services/snmp/mibs.js';
+
+/** Adaptador ficticio para la empresa del agente de prueba (99999): suma un escalar y una tabla. */
+const testAdapter = (over = {}) => ({
+  id: 'agente-prueba',
+  vendor: 'Agente de prueba',
+  name: 'Adaptador del agente de prueba',
+  version: 1,
+  match: ({ enterprise }) => (enterprise === 99999 ? { score: 50, reason: 'empresa 99999 (agente de prueba)' } : null),
+  snmp: {
+    scalars: { propio: '1.3.6.1.4.1.99999.9.0' }, // el agente no lo tiene
+    tables: [{ key: 'pruebaIfDescr', columns: { descr: '1.3.6.1.2.1.2.2.1.2' } }],
+  },
+  normalize: (raw) => ({ ...interpret(raw), extra: { filas: raw.walks['1.3.6.1.2.1.2.2.1.2']?.values.length ?? 0 } }),
+  ...over,
+});
+
+async function collectWith(registry) {
+  const c = createClient({ target: '127.0.0.1', port: agent.port, credential: V2C, pauseMs: 0 });
+  try { return await collectDevice(c, { registry }); } finally { c.close(); }
+}
+
+test('15.1: sin adaptadores de fabricante, el genérico da la misma lectura de 1.3.0', async () => {
+  const r = await collectWith(undefined);
+  assert.equal(r.status, 'ok');
+  assert.deepEqual(r.adapter, { id: 'generic-snmp', name: 'SNMP genérico (MIB estándar)', version: 1, score: 0, reason: 'MIB estándar: aplica a cualquier equipo con SNMP.' });
+  assert.equal(r.tables.adapterScalars, undefined, 'el genérico no hace pedidos extra');
+  const keys = Object.keys(r.tables);
+  assert.equal(keys.length, 16, 'las mismas 16 tablas estándar');
+});
+
+test('15.1: un adaptador elegido por sysObjectID suma su escalar y su tabla', async () => {
+  const r = await collectWith(createRegistry([testAdapter()]));
+  assert.equal(r.status, 'ok');
+  assert.equal(r.adapter.id, 'agente-prueba');
+  assert.equal(r.adapter.score, 50);
+  assert.equal(r.tables.pruebaIfDescr.status, 'ok');
+  assert.equal(r.data.extra.filas, IF_ROWS);
+  assert.equal(r.tables.adapterScalars.status, 'unavailable', 'un escalar propio que el equipo no tiene: no es error');
+  assert.equal(r.data.system.name, 'agente-prueba', 'los datos estándar siguen igual');
+});
+
+test('15.1: si el adaptador falla al interpretar, se usa el genérico y se informa', async () => {
+  const generic = await collectWith(undefined);
+  const r = await collectWith(createRegistry([testAdapter({ normalize: () => { throw new Error('falla'); } })]));
+  assert.equal(r.status, 'ok');
+  assert.equal(r.adapter.id, 'generic-snmp');
+  assert.deepEqual(r.adapter.fallback, { from: 'agente-prueba', reason: 'normalize-failed' });
+  assert.deepEqual(r.data, generic.data, 'misma interpretación que el genérico');
+  const bad = await collectWith(createRegistry([testAdapter({ normalize: () => ({ sinSystem: true }) })]));
+  assert.equal(bad.adapter.fallback.from, 'agente-prueba', 'un resultado sin la forma esperada también cae al genérico');
+});
