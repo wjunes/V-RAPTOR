@@ -14,10 +14,14 @@
  * escalares se identifica el equipo y el registro elige el adaptador; se leen las tablas
  * estándar más las del adaptador, y el adaptador interpreta todo. Si el adaptador falla al
  * interpretar, se usa el genérico (MIB estándar) y se informa en `adapter.fallback`.
+ *
+ * Desde 15.3 la lectura guarda además `scalarExceptions`: los escalares que el equipo respondió
+ * como inexistentes (`noSuchObject`, `noSuchInstance`), por nombre. El perfil de capacidades los
+ * usa para distinguir «no soportada» de «desconocida».
  */
 import { ErrorCode } from '../../core/errors.js';
 import { adapterLabel, createRegistry } from '../intel/registry.js';
-import { Reason } from './client.js';
+import { Reason, isException } from './client.js';
 import { SCALARS, TABLES, interpret } from './mibs.js';
 
 let defaultRegistry = null;
@@ -137,6 +141,8 @@ export async function collectDevice(client, { progress = () => {}, now = () => p
     selected = reg.generic;
     data = interpret({ scalars, walks });
   }
+  const names = new Map([...Object.entries(SCALARS), ...Object.entries(chosen.adapter.snmp.scalars)].map(([n, oid]) => [oid, n]));
+  data = { ...data, scalarExceptions: Object.fromEntries(scalars.filter(isException).map((v) => [names.get(v.oid) ?? v.oid, v.type])) };
   adapter = adapterLabel(selected, fallback ? { fallback } : { score: chosen.score, reason: chosen.reason });
   const problems = Object.values(tables).some((t) => t.status === 'error' || t.status === 'truncated');
   return finish(problems ? 'partial' : 'ok', stop ?? (problems ? 'table-error' : null), null, data);

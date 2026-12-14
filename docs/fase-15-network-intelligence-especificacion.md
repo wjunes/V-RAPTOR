@@ -511,7 +511,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | --- | --- | --- | --- |
 | 15.1 ✔ | **Hecho** (2026-12-13), ver §17. Núcleo y contrato de adaptadores; el SNMP de 1.3.0 pasa a ser el adaptador genérico **sin cambiar resultados** (las pruebas actuales siguen pasando igual); documento `adaptadores.md` | 1 | 1.6.0 |
 | 15.2 ✔ | **Hecho** (2026-12-13), ver §17. Modelo unificado (§4), normalización de las lecturas viejas, migración v8 (las tablas de §10.1, aunque las de API se usen desde 15.8) | 2 | 1.6.0 |
-| 15.3 | Identificación (empresas, ENTITY-MIB) y perfil de capacidades; contexto SNMPv3 en el cliente | 3 | 1.6.0 |
+| 15.3 ✔ | **Hecho** (2026-12-13), ver §17. Identificación (empresas, ENTITY-MIB) y perfil de capacidades; contexto SNMPv3 en el cliente | 3 | 1.6.0 |
 | 15.4 | Analizadores de interfaces, VLAN (cuatro clases, modo de puerto), tabla MAC con antigüedad y rutas | 7, 8, 9 | 1.6.0 |
 | 15.5 | Adaptadores SNMP de Juniper, Fortinet y Cisco (VTP, contextos), e identificación de MikroTik, TP-Link, HPE/Aruba y Ubiquiti | 4, 5, 6 (SNMP) | 1.6.0 |
 | 15.6 | Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
@@ -633,3 +633,45 @@ Los 18 criterios del pedido original, con estas precisiones:
   - de integración: la lectura del agente local pasa al modelo unificado sin perder interfaces, VLAN, reenvío ni vecinos;
   - esquema: la migración v8 sobre una base 1.5.0 con datos (mismas filas en observaciones y registro), las restricciones nuevas y el borrado en cascada. Los CHECK coinciden con `topology-model.js`.
 - **Resultado:** `npm test` con 531 pruebas: 526 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa, con la base nueva en el esquema v8.
+
+### 15.3 (2026-12-13)
+
+- **Lecturas nuevas** (`snmp/mibs.js`), sumadas a las tablas estándar:
+  - **ENTITY-MIB** (`entPhysicalTable`, N-D3): descripción, contenedor, clase, nombre, revisiones de hardware, firmware y software, número de serie, fabricante y modelo. No se leen `entPhysicalAlias` ni `entPhysicalAssetID`, que escribe el administrador. Las entradas de puertos y sensores no se guardan (hay una por puerto y no identifican el equipo): solo se cuentan;
+  - **`lldpPortConfigTable`:** si cada puerto envía o recibe LLDP. Se agregó para poder decir «No habilitada» (§5.2) con un dato leído;
+  - **escalares inexistentes:** `collect.js` guarda en `data.scalarExceptions` los que el equipo respondió como `noSuchObject` o `noSuchInstance`. Es lo único que permite decir «No soportada».
+- **Tabla de empresas** (`intel/enterprises.js`, N-D9):
+  - Cisco (9), HP (11), Juniper (2636), TP-Link (11863), Fortinet (12356), Aruba (14823), MikroTik (14988), Ubiquiti (41112) y Hewlett Packard Enterprise (47196);
+  - verificados contra el registro de IANA del 2026-12-12, consultado el 2026-12-13;
+  - Broadcom (4413) queda afuera a propósito: switches de varias marcas informan el número del fabricante del chip.
+- **Identificación** (`intel/identify.js`, §5.1):
+  - fabricante por la empresa de `sysObjectID`;
+  - modelo, firmware, sistema (versión de software) y número de serie del chasis principal según ENTITY-MIB;
+  - lo que el adaptador interprete de `sysDescr` (`identityHints`, desde 15.5), siempre probable;
+  - cada campo con su fuente y su certeza. Si dos fuentes no coinciden, la de menor prioridad queda en `others` para las discrepancias de 15.6.
+- **Perfil de capacidades** (`intel/capabilities.js`, §5.2): diez capacidades con los siete estados, cada una con motivo y fuente.
+  - «Disponible y verificada» sale solo de una tabla leída con datos.
+  - **Una tabla vacía queda «Desconocida»**, no «No soportada»: SNMP no distingue una tabla vacía de una que el equipo no tiene. «No soportada» sale solo de un `noSuchObject` (LLDP-MIB o BRIDGE-MIB).
+  - Las expectativas del adaptador (`capabilities()`) solo completan lo desconocido, nunca como verificado y siempre con su fuente.
+- **Modelo unificado:** el equipo toma fabricante, modelo, firmware, sistema y número de serie de la identificación (con el detalle en `device.identity`), y el modelo suma `capabilities`.
+- **Contexto SNMPv3** (`snmp/client.js`):
+  - `get`, `getNext`, `getBulk` y `walk` aceptan `{ context }`;
+  - se usa la misma sesión, así que se comparten el ritmo y el límite de valores del equipo (§10.2);
+  - solo con SNMPv3: con v2c es un error de parámetros;
+  - el contexto se valida (hasta 32 caracteres imprimibles, sin espacios) y se restablece al terminar cada consulta.
+  - **Las lecturas por contexto de los adaptadores (`snmp.contexts`) las ejecuta el núcleo desde 15.5**, con el adaptador de Cisco, que es el que las usa.
+- **Todavía no se muestra en pantalla:** la identificación y las capacidades se integran al inventario y al mapa en 15.6. El número de serie no sale en ninguna exportación hasta entonces; ahí se agrega con su anonimización (§9).
+- **Pruebas:**
+  - unitarias, en `tests/unit/intel-identity.test.js`, con muestras sintéticas:
+    - la tabla de empresas;
+    - ENTITY-MIB y la configuración de LLDP;
+    - la identificación: fuentes que coinciden y que no, pilas;
+    - cada estado de capacidad;
+    - las expectativas del adaptador y sus límites;
+  - una prueba del modelo unificado con identificación y capacidades;
+  - de integración con el agente local, que ahora tiene filas sintéticas de ENTITY-MIB y de configuración de LLDP:
+    - lectura de las 18 tablas estándar;
+    - identificación y perfil completo;
+    - el contexto SNMPv3 con un segundo agente detrás de un contexto: GET y GETNEXT, vuelta al contexto por defecto, contexto inválido o con v2c.
+  - **Limitación del agente de prueba:** el agente de net-snmp no reenvía GETBULK por contexto (lo vuelve a codificar sin sus parámetros). Para `walk` y `getBulk` se verifica que el pedido que sale lleve el contexto, con un socket UDP local.
+- **Resultado:** `npm test` con 550 pruebas: 545 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa, leyendo ya ENTITY-MIB y la configuración de LLDP del agente de prueba.

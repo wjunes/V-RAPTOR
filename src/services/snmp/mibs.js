@@ -3,7 +3,9 @@
  * de los valores leídos. Sin red ni Electron: se prueba con valores de muestra.
  *
  * Qué se lee: SNMPv2-MIB (sin sysContact), IF-MIB, IP-MIB, BRIDGE-MIB, Q-BRIDGE-MIB, LLDP-MIB y
- * la tabla de CDP. No se leen ENTITY-MIB ni otras MIB de fabricantes (S-D5).
+ * la tabla de CDP. Desde la fase 15 (bloque 15.3, N-D3) también ENTITY-MIB (modelo, versiones y
+ * número de serie) y la configuración de LLDP por puerto. Las MIB propias de cada fabricante las
+ * suma su adaptador (services/intel/adapters).
  *
  * Cada objeto que el equipo no tiene se informa como "no disponible", no como error: los
  * agentes de equipos de gama baja suelen tener tablas vacías o incompletas (riesgo 1).
@@ -41,10 +43,12 @@ const Q_TP_FDB_ENTRY = '1.3.6.1.2.1.17.7.1.2.2.1';
 const Q_VLAN_CURRENT_ENTRY = '1.3.6.1.2.1.17.7.1.4.2.1';
 const Q_VLAN_STATIC_ENTRY = '1.3.6.1.2.1.17.7.1.4.3.1';
 const Q_PORT_VLAN_ENTRY = '1.3.6.1.2.1.17.7.1.4.5.1';
+const LLDP_PORT_CONFIG_ENTRY = '1.0.8802.1.1.2.1.1.6.1';
 const LLDP_LOC_PORT_ENTRY = '1.0.8802.1.1.2.1.3.7.1';
 const LLDP_REM_ENTRY = '1.0.8802.1.1.2.1.4.1.1';
 const LLDP_REM_MAN_ADDR_ENTRY = '1.0.8802.1.1.2.1.4.2.1';
 const CDP_CACHE_ENTRY = '1.3.6.1.4.1.9.9.23.1.2.1.1';
+const ENT_PHYSICAL_ENTRY = '1.3.6.1.2.1.47.1.1.1.1';
 
 const cols = (entry, map) => Object.freeze(Object.fromEntries(Object.entries(map).map(([k, n]) => [k, `${entry}.${n}`])));
 
@@ -68,9 +72,12 @@ export const TABLES = Object.freeze([
   { key: 'dot1qTpFdbTable', columns: cols(Q_TP_FDB_ENTRY, { port: 2, status: 3 }) },
   { key: 'dot1dTpFdbTable', skipIfData: 'dot1qTpFdbTable', columns: cols(TP_FDB_ENTRY, { port: 2, status: 3 }) },
   { key: 'lldpLocPortTable', columns: cols(LLDP_LOC_PORT_ENTRY, { idSubtype: 2, id: 3, desc: 4 }) },
+  { key: 'lldpPortConfigTable', columns: cols(LLDP_PORT_CONFIG_ENTRY, { adminStatus: 2 }) },
   { key: 'lldpRemTable', columns: cols(LLDP_REM_ENTRY, { chassisIdSubtype: 4, chassisId: 5, portIdSubtype: 6, portId: 7, portDesc: 8, sysName: 9, sysDesc: 10, capsSupported: 11, capsEnabled: 12 }) },
   { key: 'lldpRemManAddrTable', columns: cols(LLDP_REM_MAN_ADDR_ENTRY, { ifSubtype: 3 }) },
   { key: 'cdpCacheTable', columns: cols(CDP_CACHE_ENTRY, { addressType: 3, address: 4, deviceId: 6, devicePort: 7, platform: 8, capabilities: 9 }) },
+  // ENTITY-MIB (N-D3): sin entPhysicalAlias ni entPhysicalAssetID, que escribe el administrador.
+  { key: 'entPhysicalTable', columns: cols(ENT_PHYSICAL_ENTRY, { descr: 2, containedIn: 4, class: 5, name: 7, hardwareRev: 8, firmwareRev: 9, softwareRev: 10, serial: 11, mfgName: 12, model: 13 }) },
 ]);
 
 /* ---------------------------------------------------------------- valores */
@@ -148,6 +155,13 @@ const CHASSIS_SUBTYPE = { 1: 'chassisComponent', 2: 'interfaceAlias', 3: 'portCo
 const PORT_SUBTYPE = { 1: 'interfaceAlias', 2: 'portComponent', 3: 'macAddress', 4: 'networkAddress', 5: 'interfaceName', 6: 'agentCircuitId', 7: 'local' };
 /** Capacidades LLDP (LldpSystemCapabilitiesMap, BITS): bit 0 = other … bit 7 = station. */
 const LLDP_CAPS = ['other', 'repeater', 'bridge', 'wlanAccessPoint', 'router', 'telephone', 'docsisCableDevice', 'stationOnly'];
+
+/** lldpPortConfigAdminStatus: si el puerto envía o recibe LLDP. */
+const LLDP_ADMIN = { 1: 'txOnly', 2: 'rxOnly', 3: 'txAndRx', 4: 'disabled' };
+/** entPhysicalClass (ENTITY-MIB). */
+const ENT_CLASS = { 1: 'other', 2: 'unknown', 3: 'chassis', 4: 'backplane', 5: 'container', 6: 'powerSupply', 7: 'fan', 8: 'sensor', 9: 'module', 10: 'port', 11: 'stack', 12: 'cpu' };
+/** Clases de ENTITY-MIB que no se guardan: hay una por puerto o sensor y no identifican el equipo. */
+const ENT_OMITTED = new Set(['port', 'sensor']);
 
 /** Identificador LLDP según su subtipo: MAC, dirección de red o texto. */
 function lldpId(subtype, hex) {
@@ -339,6 +353,7 @@ export function interpret({ scalars = [], walks = {} }) {
       managementAddresses: manAddrs.get(`${localPort}.${remIndex}`) ?? [],
     };
   });
+  const lldpPortConfig = rows('lldpPortConfigTable').map((r) => ({ num: r.index[0], adminStatus: LLDP_ADMIN[num(r.adminStatus)] ?? null }));
   const lldpLocal = s.has(SCALARS.lldpLocChassisId) || lldpPorts.length > 0
     ? { chassisIdSubtype: locChassisSubtype, chassisId: lldpId(locChassisSubtype, s.get(SCALARS.lldpLocChassisId)?.value), sysName: textOrHex(s.get(SCALARS.lldpLocSysName)?.value) || null }
     : null;
@@ -357,6 +372,32 @@ export function interpret({ scalars = [], walks = {} }) {
     };
   });
 
+  // ENTITY-MIB: chasis, módulos, fuentes, etc. Los puertos y sensores se cuentan, no se guardan.
+  const entityRows = rows('entPhysicalTable');
+  const txt = (v) => textOrHex(v?.value) || null;
+  const entities = [];
+  let entitiesOmitted = 0;
+  for (const r of entityRows) {
+    const cls = ENT_CLASS[num(r.class)] ?? null;
+    if (ENT_OMITTED.has(cls)) {
+      entitiesOmitted++;
+      continue;
+    }
+    entities.push({
+      index: r.index[0],
+      class: cls,
+      containedIn: num(r.containedIn),
+      descr: txt(r.descr),
+      name: txt(r.name),
+      hardwareRev: txt(r.hardwareRev),
+      firmwareRev: txt(r.firmwareRev),
+      softwareRev: txt(r.softwareRev),
+      serial: txt(r.serial),
+      mfgName: txt(r.mfgName),
+      model: txt(r.model),
+    });
+  }
+
   return {
     system,
     ipForwarding,
@@ -367,7 +408,9 @@ export function interpret({ scalars = [], walks = {} }) {
     vlans,
     pvids,
     fdb,
-    lldp: { local: lldpLocal, ports: lldpPorts, neighbors },
+    lldp: { local: lldpLocal, ports: lldpPorts, portConfig: lldpPortConfig, neighbors },
     cdp,
+    entities,
+    entitiesOmitted,
   };
 }

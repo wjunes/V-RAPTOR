@@ -122,7 +122,7 @@ test('vecinos: LLDP y CDP en una lista; el puerto LLDP se asocia a una interfaz 
 
 test('procedencia: estado por bloque y fuentes', () => {
   const p = toUnified(reading()).provenance;
-  assert.deepEqual(p.device, { status: 'ok', sources: ['snmp:SNMPv2-MIB'] });
+  assert.deepEqual(p.device, { status: 'ok', sources: ['snmp:SNMPv2-MIB'], entity: 'not-read' }, 'sin ENTITY-MIB en la lectura: no leída');
   assert.deepEqual(p.interfaces, { status: 'ok', sources: ['snmp:IF-MIB'] }, 'ifXTable vacía no quita el ok de ifTable');
   assert.deepEqual(p.fdb.sources, ['snmp:BRIDGE-MIB', 'snmp:Q-BRIDGE-MIB']);
   assert.deepEqual(p.neighbors.sources, ['snmp:LLDP-MIB', 'snmp:CISCO-CDP-MIB']);
@@ -175,4 +175,19 @@ test('es pura: no modifica la lectura', () => {
   const copy = structuredClone(r);
   toUnified(r);
   assert.deepEqual(r, copy);
+});
+
+test('15.3: el equipo lleva la identificación y el modelo el perfil de capacidades', () => {
+  const r = { ...reading(), entities: [{ index: 1, class: 'chassis', containedIn: 0, model: 'MODELO-MUESTRA', softwareRev: '2.0', firmwareRev: null, serial: 'SN-MUESTRA', mfgName: 'Fabricante de muestra' }], tables: { ...reading().tables, entPhysicalTable: T('ok') } };
+  const u = toUnified(r);
+  assert.deepEqual([u.device.vendor, u.device.model, u.device.os, u.device.firmware, u.device.serial], ['Fabricante de muestra', 'MODELO-MUESTRA', '2.0', null, 'SN-MUESTRA']);
+  assert.equal(u.device.identity.serial.source, 'snmp:ENTITY-MIB');
+  assert.deepEqual(u.provenance.device, { status: 'ok', sources: ['snmp:SNMPv2-MIB', 'snmp:ENTITY-MIB'], entity: 'ok' });
+  assert.equal(u.provenance.adapterTables, undefined, 'ENTITY-MIB es estándar, no del adaptador');
+  assert.equal(u.capabilities.length, 10);
+  assert.equal(u.capabilities.find((c) => c.id === 'interfaces').state, 'verified');
+
+  const legacy = toUnified({ system: { name: 'viejo', enterprise: 12356 } });
+  assert.deepEqual([legacy.device.vendor, legacy.device.model], ['Fortinet', null], 'sin ENTITY-MIB: el fabricante sale de la empresa');
+  assert.equal(legacy.capabilities[0].state, 'verified');
 });

@@ -173,3 +173,69 @@ test('cliente cerrado: no envía más consultas', async () => {
   c.close();
   await assert.rejects(c.get([SYS_DESCR_OID]), { code: 'E_CANCELLED', detail: 'closed' });
 });
+
+/* ---------- Contexto SNMPv3 (fase 15, bloque 15.3) ---------- */
+
+import { CONTEXT } from '../helpers/snmp-agent.js';
+
+test('15.3: contexto SNMPv3 por consulta, en la misma sesión, y se restablece al terminar', async () => {
+  const ctxAgent = await startAgent({ withContext: true });
+  const c = createClient({ target: '127.0.0.1', port: ctxAgent.port, credential: v3('noauth'), pauseMs: 0 });
+  try {
+    const SYS_NAME = '1.3.6.1.2.1.1.5.0';
+    const text = async (o) => fromHex((await c.get([SYS_NAME], o))[0].value);
+    assert.equal(await text(), 'agente-prueba', 'sin contexto: el agente principal');
+    assert.equal(await text({ context: CONTEXT.name }), CONTEXT.sysName, 'con contexto: lo que atiende ese contexto');
+    assert.equal(await text(), 'agente-prueba', 'la consulta siguiente vuelve al contexto por defecto');
+    const next = await c.getNext(['1.3.6.1.2.1.1'], { context: CONTEXT.name });
+    assert.equal(fromHex(next[0].value), CONTEXT.sysName, 'GETNEXT con contexto');
+    assert.equal(await text({ context: '' }), 'agente-prueba', "'' es el contexto por defecto");
+  } finally {
+    c.close();
+    await ctxAgent.close();
+  }
+});
+
+test('15.3: contexto inválido o con SNMPv2c: error de parámetros, sin enviar nada', async () => {
+  const c2 = open(v2c);
+  const c3 = open(v3('noauth'));
+  try {
+    await assert.rejects(c2.get([SYS_DESCR_OID], { context: 'vlan-20' }), { code: 'E_INVALID_ARG' });
+    for (const bad of ['con espacio', 'x'.repeat(33), 5, 'ñandú']) {
+      await assert.rejects(c3.walk('1.3.6.1.2.1.1', { context: bad }), { code: 'E_INVALID_ARG' });
+    }
+    assert.equal(c2.stats().requests + c3.stats().requests, 0);
+  } finally {
+    c2.close();
+    c3.close();
+  }
+});
+
+/**
+ * El agente de net-snmp reenvía por contexto GET y GETNEXT, pero no GETBULK (lo vuelve a codificar
+ * sin nonRepeaters ni maxRepetitions). Para walk y getBulk se verifica el paquete que sale: un
+ * socket UDP local recibe el primer pedido de la sesión y se busca el nombre del contexto.
+ */
+test('15.3: walk y getBulk envían el contexto pedido, y sin contexto no lo envían', async () => {
+  const dgram = await import('node:dgram');
+  const sock = dgram.createSocket('udp4');
+  await new Promise((resolve) => sock.bind(0, '127.0.0.1', resolve));
+  const packets = [];
+  sock.on('message', (msg) => packets.push(msg));
+  const first = async (fn) => {
+    packets.length = 0;
+    const c = createClient({ target: '127.0.0.1', port: sock.address().port, credential: v3('noauth'), timeoutMs: 500, retries: 0, pauseMs: 0 });
+    try { await fn(c).catch(() => {}); } finally { c.close(); }
+    return Buffer.concat(packets);
+  };
+  try {
+    const name = Buffer.from(CONTEXT.name);
+    assert.ok((await first((c) => c.walk('1.3.6.1.2.1.1', { context: CONTEXT.name }))).includes(name), 'walk con contexto');
+    assert.ok((await first((c) => c.getBulk(['1.3.6.1.2.1.1'], 0, 5, { context: CONTEXT.name }))).includes(name), 'getBulk con contexto');
+    const plain = await first((c) => c.walk('1.3.6.1.2.1.1'));
+    assert.ok(plain.length > 0, 'salió un pedido');
+    assert.equal(plain.includes(name), false, 'sin contexto no se envía');
+  } finally {
+    sock.close();
+  }
+});

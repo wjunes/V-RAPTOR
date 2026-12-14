@@ -26,6 +26,7 @@ V-RAPTOR sigue sin modificar ningún equipo: **no se envía ninguna operación d
 - SNMPv1: es obsoleto y no tiene GETBULK (S-D2).
 - **Probar comunidades o usuarios por defecto** (por ejemplo, `public`) de forma automática: es adivinar credenciales. Solo se usan las que carga el usuario (S-D3).
 - MIB propietarias de fabricantes (salvo la tabla de CDP), ENTITY-MIB (modelo y número de serie) y `sysContact` (puede contener datos personales).
+  - **Cambio de la fase 15** (N-D3 y N-D9 de [fase-15-network-intelligence-especificacion.md](fase-15-network-intelligence-especificacion.md)): desde 1.6.0 se leen ENTITY-MIB, con el número de serie, y las MIB propias que declara el adaptador de cada fabricante, y hay una tabla de empresas de IANA solo para los fabricantes con adaptador. `sysContact` sigue excluido.
 - Archivo de fabricantes (OUI o números de empresa de IANA): el número de empresa de `sysObjectID` se muestra como número (T-D2).
 
 ## 3. Credenciales

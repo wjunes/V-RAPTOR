@@ -1,0 +1,168 @@
+/**
+ * Perfil de capacidades de un equipo leído (fase 15, bloque 15.3; especificación §5.2).
+ *
+ * Función pura: a partir de la lectura de una observación SNMP (o del resumen de una consulta que
+ * falló) da el estado de cada capacidad, siempre con su motivo y su fuente. Se calcula al leer.
+ *
+ * Regla de la especificación: **«Disponible y verificada» sale solo de una lectura real.** Lo que
+ * un modelo «suele tener» lo aporta el adaptador del fabricante (`capabilities()`), nunca como
+ * verificado y con la fuente de esa expectativa; solo completa capacidades que la lectura deja
+ * como desconocidas.
+ *
+ * Una tabla vacía no prueba que el equipo no tenga la función (SNMP no distingue una tabla vacía
+ * de una que no existe): queda «desconocida». «No soportada» sale solo de un `noSuchObject` en un
+ * escalar de la MIB (`scalarExceptions`, desde 1.6.0).
+ */
+
+export const CAPABILITIES = Object.freeze(['snmp', 'lldp', 'cdp', 'api', 'interfaces', 'vlans', 'fdb', 'arp', 'routes', 'firewall']);
+export const CAPABILITY_STATES = Object.freeze(['verified', 'unverified', 'unsupported', 'disabled', 'no-credentials', 'unreachable', 'unknown']);
+
+export const CAPABILITY_LABELS = Object.freeze({
+  snmp: 'SNMP',
+  lldp: 'LLDP',
+  cdp: 'CDP',
+  api: 'API del fabricante',
+  interfaces: 'Interfaces',
+  vlans: 'VLAN',
+  fdb: 'Tablas MAC',
+  arp: 'ARP',
+  routes: 'Rutas',
+  firewall: 'Zonas y políticas de firewall',
+});
+export const STATE_LABELS = Object.freeze({
+  verified: 'Disponible y verificada',
+  unverified: 'Disponible, no verificada',
+  unsupported: 'No soportada',
+  disabled: 'No habilitada',
+  'no-credentials': 'Sin credenciales',
+  unreachable: 'No accesible',
+  unknown: 'Desconocida',
+});
+
+/** Tablas de cada capacidad y su MIB (para la fuente). */
+const CAP_TABLES = Object.freeze({
+  interfaces: [['ifTable', 'IF-MIB'], ['ifXTable', 'IF-MIB']],
+  vlans: [['dot1qVlanStaticTable', 'Q-BRIDGE-MIB'], ['dot1qVlanCurrentTable', 'Q-BRIDGE-MIB'], ['dot1qPortVlanTable', 'Q-BRIDGE-MIB']],
+  fdb: [['dot1qTpFdbTable', 'Q-BRIDGE-MIB'], ['dot1dTpFdbTable', 'BRIDGE-MIB']],
+  arp: [['ipNetToPhysicalTable', 'IP-MIB'], ['ipNetToMediaTable', 'IP-MIB']],
+  lldp: [['lldpLocPortTable', 'LLDP-MIB'], ['lldpPortConfigTable', 'LLDP-MIB'], ['lldpRemTable', 'LLDP-MIB']],
+  cdp: [['cdpCacheTable', 'CISCO-CDP-MIB']],
+});
+
+const cap = (id, state, reason, source = null) => ({ id, state, reason, source });
+
+/** Estado por un error de lectura (motivo de services/snmp/client.js). */
+function errorState(id, reason) {
+  if (reason === 'auth') return cap(id, 'unreachable', 'el equipo no dio permiso para leerla (credencial o vista SNMP)');
+  if (reason === 'timeout') return cap(id, 'unreachable', 'el equipo no respondió al leerla');
+  return cap(id, 'unknown', `error al leerla (${reason ?? 'sin motivo'})`);
+}
+
+/** Estado según las tablas de una capacidad. */
+function fromTables(id, tables) {
+  const st = CAP_TABLES[id].map(([key, mib]) => ({ key, mib, t: tables?.[key] })).filter((x) => x.t);
+  if (st.length === 0) return cap(id, 'unknown', 'no se leyó en esta consulta');
+  const read = st.filter((x) => x.t.status === 'ok' || x.t.status === 'truncated');
+  if (read.length) {
+    const source = [...new Set(read.map((x) => `snmp:${x.mib}`))].join(', ');
+    return read.some((x) => x.t.status === 'truncated')
+      ? cap(id, 'verified', 'leída en parte: se alcanzó el límite de valores', source)
+      : cap(id, 'verified', 'leída con datos', source);
+  }
+  const err = st.find((x) => x.t.status === 'error');
+  if (err) return { ...errorState(id, err.t.reason), source: `snmp:${err.mib}` };
+  const skipped = st.find((x) => x.t.status === 'skipped' && x.t.reason !== 'not-needed');
+  if (skipped) {
+    if (skipped.t.reason === 'auth') return cap(id, 'unreachable', 'no se leyó: el equipo rechazó la credencial');
+    if (skipped.t.reason === 'unresponsive') return cap(id, 'unreachable', 'no se leyó: el equipo dejó de responder');
+    if (skipped.t.reason === 'limit') return cap(id, 'unknown', 'no se leyó: se alcanzó el límite de valores');
+    return cap(id, 'unknown', `no se leyó (${skipped.t.reason})`);
+  }
+  return cap(id, 'unknown', 'sin datos: el equipo no tiene la tabla o está vacía', [...new Set(st.map((x) => `snmp:${x.mib}`))].join(', '));
+}
+
+/** `noSuchObject`: el equipo no implementa el objeto (`noSuchInstance` es otra cosa: existe sin valor). */
+const missing = (r, name) => r.scalarExceptions?.[name] === 'noSuchObject';
+
+function snmpState(r) {
+  if (r.status === 'ok') return cap('snmp', 'verified', 'respondió por SNMP', 'snmp');
+  if (r.status === 'partial') return cap('snmp', 'verified', 'respondió por SNMP; lectura parcial', 'snmp');
+  if (r.status === 'failed') {
+    if (r.reason === 'timeout') return cap('snmp', 'unreachable', 'no respondió: sin SNMP, inaccesible o credencial incorrecta (muchos equipos no responden en ese caso)', 'snmp');
+    if (r.reason === 'auth') return cap('snmp', 'unreachable', 'rechazó la credencial', 'snmp');
+    if (r.reason === 'socket') return cap('snmp', 'unreachable', 'no se pudo enviar la consulta', 'snmp');
+    return cap('snmp', 'unknown', `la consulta falló (${r.reason ?? 'sin motivo'})`, 'snmp');
+  }
+  if (r.status === 'cancelled') return cap('snmp', 'unknown', 'la consulta se canceló');
+  // Lecturas anteriores a 1.6.0 sin estado: si hay datos del sistema, respondió.
+  return r.system ? cap('snmp', 'verified', 'respondió por SNMP', 'snmp') : cap('snmp', 'unknown', 'sin lectura');
+}
+
+function lldpState(r) {
+  const neighbors = r.lldp?.neighbors?.length ?? 0;
+  if (r.tables?.lldpRemTable?.status === 'ok' || r.tables?.lldpRemTable?.status === 'truncated') {
+    return cap('lldp', 'verified', `${neighbors} vecino(s) LLDP`, 'snmp:LLDP-MIB');
+  }
+  const config = r.lldp?.portConfig ?? [];
+  if (config.length > 0 && !config.some((p) => p.adminStatus === 'rxOnly' || p.adminStatus === 'txAndRx')) {
+    return cap('lldp', 'disabled', 'ningún puerto recibe LLDP (lldpPortConfigAdminStatus)', 'snmp:LLDP-MIB');
+  }
+  if (r.lldp?.local) return cap('lldp', 'verified', 'LLDP activo, sin vecinos en esta lectura', 'snmp:LLDP-MIB');
+  if (missing(r, 'lldpLocChassisId')) return cap('lldp', 'unsupported', 'el equipo respondió que no tiene LLDP-MIB (puede tener LLDP apagado del todo)', 'snmp:LLDP-MIB');
+  return fromTables('lldp', r.tables);
+}
+
+function fdbState(r) {
+  const s = fromTables('fdb', r.tables);
+  if (s.state === 'unknown' && missing(r, 'dot1dBaseNumPorts') && !r.bridge) {
+    return cap('fdb', 'unsupported', 'el equipo respondió que no tiene BRIDGE-MIB', 'snmp:BRIDGE-MIB');
+  }
+  return s;
+}
+
+const isCap = (c) => c && CAPABILITIES.includes(c.id) && CAPABILITY_STATES.includes(c.state);
+
+/**
+ * @param {object} reading `data` de una observación SNMP, o `{ status: 'failed', reason }`
+ * @param {{ adapter?: object, apiCredential?: boolean }} [o] adaptador usado (para sus
+ *   expectativas y su API) y si hay credencial de API cargada (desde 15.8)
+ * @returns {Array<{ id, state, reason, source }>} en el orden de CAPABILITIES
+ */
+export function capabilityProfile(reading, { adapter = null, apiCredential = false } = {}) {
+  const r = reading ?? {};
+  const snmp = snmpState(r);
+  const read = Boolean(r.system) && (r.status === 'ok' || r.status === 'partial' || r.status === undefined);
+  const noReading = (id) => cap(id, 'unknown', 'sin lectura SNMP del equipo');
+  const byId = {
+    snmp,
+    lldp: read ? lldpState(r) : noReading('lldp'),
+    cdp: read ? fromTables('cdp', r.tables) : noReading('cdp'),
+    interfaces: read ? fromTables('interfaces', r.tables) : noReading('interfaces'),
+    vlans: read ? fromTables('vlans', r.tables) : noReading('vlans'),
+    fdb: read ? fdbState(r) : noReading('fdb'),
+    arp: read ? fromTables('arp', r.tables) : noReading('arp'),
+    routes: cap('routes', 'unknown', 'V-RAPTOR todavía no lee rutas (bloque 15.4)'),
+    api: adapter?.api
+      ? (apiCredential ? cap('api', 'unknown', 'credencial cargada, sin consulta por API todavía') : cap('api', 'no-credentials', 'el adaptador tiene API y no hay credencial cargada'))
+      : cap('api', 'unknown', 'no hay adaptador con API para este equipo'),
+    firewall: adapter?.api
+      ? (apiCredential ? cap('firewall', 'unknown', 'sin consulta por API todavía') : cap('firewall', 'no-credentials', 'se lee solo por API y no hay credencial cargada'))
+      : cap('firewall', 'unknown', 'se lee solo por API (desde 1.7.0)'),
+  };
+
+  // Expectativas del adaptador: solo sobre lo desconocido y nunca como verificadas.
+  if (read && typeof adapter?.capabilities === 'function') {
+    let extra = [];
+    try {
+      extra = adapter.capabilities(r) ?? [];
+    } catch {
+      extra = [];
+    }
+    for (const c of Array.isArray(extra) ? extra : []) {
+      if (!isCap(c) || c.state === 'verified' || byId[c.id].state !== 'unknown') continue;
+      if (c.state === 'unverified' && !(typeof c.source === 'string' && c.source.trim())) continue;
+      byId[c.id] = cap(c.id, c.state, typeof c.reason === 'string' ? c.reason.slice(0, 200) : '', typeof c.source === 'string' ? c.source.slice(0, 200) : `adaptador ${adapter.id}`);
+    }
+  }
+  return CAPABILITIES.map((id) => byId[id]);
+}

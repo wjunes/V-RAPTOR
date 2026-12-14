@@ -245,7 +245,7 @@ test('modelo (11.4): lo leído entra en inventario, segmentación, seguridad y m
 /* ---------- Adaptadores (fase 15, bloque 15.1) ---------- */
 
 import { createRegistry } from '../../src/services/intel/registry.js';
-import { interpret } from '../../src/services/snmp/mibs.js';
+import { TABLES, interpret } from '../../src/services/snmp/mibs.js';
 
 /** Adaptador ficticio para la empresa del agente de prueba (99999): suma un escalar y una tabla. */
 const testAdapter = (over = {}) => ({
@@ -267,13 +267,15 @@ async function collectWith(registry) {
   try { return await collectDevice(c, { registry }); } finally { c.close(); }
 }
 
-test('15.1: sin adaptadores de fabricante, el genérico da la misma lectura de 1.3.0', async () => {
+test('15.1: sin adaptadores de fabricante, el genérico lee las tablas estándar', async () => {
   const r = await collectWith(undefined);
   assert.equal(r.status, 'ok');
   assert.deepEqual(r.adapter, { id: 'generic-snmp', name: 'SNMP genérico (MIB estándar)', version: 1, score: 0, reason: 'MIB estándar: aplica a cualquier equipo con SNMP.' });
   assert.equal(r.tables.adapterScalars, undefined, 'el genérico no hace pedidos extra');
-  const keys = Object.keys(r.tables);
-  assert.equal(keys.length, 16, 'las mismas 16 tablas estándar');
+  // Las 16 tablas de 1.3.0 más lldpPortConfigTable y entPhysicalTable (15.3).
+  assert.deepEqual(Object.keys(r.tables), TABLES.map((t) => t.key));
+  assert.equal(TABLES.length, 18);
+  assert.deepEqual(r.data.scalarExceptions, { sysLocation: 'noSuchObject', sysServices: 'noSuchObject' }, 'los escalares que el agente no tiene quedan registrados');
 });
 
 test('15.1: un adaptador elegido por sysObjectID suma su escalar y su tabla', async () => {
@@ -293,7 +295,9 @@ test('15.1: si el adaptador falla al interpretar, se usa el genérico y se infor
   assert.equal(r.status, 'ok');
   assert.equal(r.adapter.id, 'generic-snmp');
   assert.deepEqual(r.adapter.fallback, { from: 'agente-prueba', reason: 'normalize-failed' });
-  assert.deepEqual(r.data, generic.data, 'misma interpretación que el genérico');
+  const { scalarExceptions, ...rest } = r.data;
+  assert.deepEqual(rest, (({ scalarExceptions: _, ...g }) => g)(generic.data), 'misma interpretación que el genérico');
+  assert.deepEqual(scalarExceptions, { sysLocation: 'noSuchObject', sysServices: 'noSuchObject', propio: 'noSuchObject' }, 'el escalar propio que el equipo no tiene queda registrado');
   const bad = await collectWith(createRegistry([testAdapter({ normalize: () => ({ sinSystem: true }) })]));
   assert.equal(bad.adapter.fallback.from, 'agente-prueba', 'un resultado sin la forma esperada también cae al genérico');
 });
@@ -317,4 +321,26 @@ test('15.2: la lectura del agente de prueba pasa al modelo unificado sin perder 
   assert.equal(u.provenance.interfaces.status, 'ok');
   assert.equal(u.provenance.neighbors.status, 'ok', 'LLDP con datos; CDP vacía no es error');
   assert.equal(u.provenance.routes.status, 'not-read');
+});
+
+/* ---------- Identificación y capacidades (fase 15, bloque 15.3) ---------- */
+
+test('15.3: identificación por ENTITY-MIB y perfil de capacidades del agente de prueba', async () => {
+  const r = await collectWith(undefined);
+  assert.equal(r.tables.entPhysicalTable.status, 'ok');
+  assert.deepEqual(r.data.entities.map((e) => [e.index, e.class]), [[1, 'chassis'], [2, 'module'], [4, 'powerSupply']], 'el puerto no se guarda');
+  assert.equal(r.data.entitiesOmitted, 1);
+  assert.deepEqual(r.data.lldp.portConfig.map((p) => p.adminStatus), ['txAndRx', 'txAndRx', 'txAndRx', 'txAndRx']);
+
+  const u = toUnified({ status: r.status, tables: r.tables, truncated: r.truncated, adapter: r.adapter, ...r.data }, { ip: '127.0.0.1' });
+  const chassis = SWITCH.entities[0];
+  assert.deepEqual([u.device.vendor, u.device.model, u.device.firmware, u.device.os, u.device.serial], [chassis.mfg, chassis.model, chassis.fw, chassis.sw, chassis.serial]);
+  assert.equal(u.device.identity.model.source, 'snmp:ENTITY-MIB');
+  assert.equal(u.device.identity.enterpriseKnown, false, 'la empresa 99999 del agente no está en la tabla');
+  assert.deepEqual(u.provenance.device.sources, ['snmp:SNMPv2-MIB', 'snmp:ENTITY-MIB']);
+  const caps = Object.fromEntries(u.capabilities.map((c) => [c.id, c.state]));
+  assert.deepEqual(caps, {
+    snmp: 'verified', lldp: 'verified', cdp: 'unknown', api: 'unknown', interfaces: 'verified',
+    vlans: 'verified', fdb: 'verified', arp: 'verified', routes: 'unknown', firewall: 'unknown',
+  });
 });

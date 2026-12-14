@@ -45,7 +45,7 @@ src/
 │   ├── network-info/     index.js (ejecución, deduplicación) · parse.js (Windows, puro) · linux.js (Linux)
 │   ├── diagnostics/      ping.js y traceroute.js (Windows) · ping-linux.js y traceroute-linux.js · dns · tcp-http · guided
 │   ├── connectivity.js   comprobación DNS + TCP 443 e interpretación
-│   ├── snmp/client.js    único punto que usa net-snmp: solo lectura (GET, GETNEXT, GETBULK, walk)
+│   ├── snmp/client.js    único punto que usa net-snmp: solo lectura (GET, GETNEXT, GETBULK, walk; contexto v3)
 │   └── internet/         worker.js (entrada del utilityProcess) · run.js (fases)
 │                         ndt7/ locate.js · client.js (ws) · metrics.js (cálculos puros)
 ├── persistence/          db.js (node:sqlite + migraciones) · migrations.js · internet-tests.js (repositorio)
@@ -219,6 +219,12 @@ Especificación y plan por bloques: [fase-12-topologia-especificacion.md](fase-1
   - `services/intel/adapters/generic-snmp.js` (15.1): las MIB estándar de 1.3.0, sin cambios.
   - `services/intel/model.js` (15.2): `toUnified`, modelo unificado de un equipo leído (§4 de la especificación), puro y calculado al leer, con la procedencia por bloque. Las lecturas anteriores a 1.6.0 se convierten igual.
   - Migración v8 (15.2): `api_credentials`, `tls_pins` e `intel_discrepancies`; método `api` en `observations`. Ver [base-de-datos.md](base-de-datos.md).
+  - Identificación y capacidades (15.3), puras y calculadas al leer; el modelo unificado las incluye:
+    - `services/intel/enterprises.js`: números de empresa de IANA de los fabricantes con adaptador (copia del registro del 2026-12-12);
+    - `services/intel/identify.js`: fabricante, modelo, firmware, sistema y número de serie, con fuente y certeza;
+    - `services/intel/capabilities.js`: perfil de diez capacidades con los siete estados de la especificación.
+  - Lecturas nuevas (15.3): ENTITY-MIB (`entPhysicalTable`, sin los puertos ni los sensores) y `lldpPortConfigTable` se suman a las tablas estándar; `collect.js` guarda los escalares que el equipo respondió como inexistentes (`data.scalarExceptions`).
+  - El cliente SNMP admite un contexto SNMPv3 por consulta (`{ context }`), en la misma sesión, con el mismo ritmo y el mismo límite de valores (15.3).
   - `services/snmp/collect.js` identifica el equipo, elige el adaptador, lee las tablas estándar más las del adaptador y lo hace interpretar; si falla, usa el genérico. El adaptador usado queda en la corrida (`details.targets[].adapter`) y en la observación (`data.adapter`).
 - Vista `views/topology.js` (sección "Topología") con ocho pestañas: Relevamiento (con edición de equipos en el inventario), Cambios (`views/topology-monitor.js`), Topología (`views/topology-map.js`: zoom, desplazamiento, selección, filtros por tipo, subred y VLAN, búsqueda y tabla equivalente), Segmentación (`views/topology-segments.js`), Seguridad (`views/topology-security.js`) y Planificador (`views/topology-planner.js`: copia de trabajo validada a cada cambio; con cambios sin guardar se bloquea el cambio de propuesta, de versión y de red; debajo de la matriz, la simulación y la aceptación de `views/topology-simulation.js`) Plan de implementación (`views/topology-plan.js`: generar, ver y exportar planes; exportar la arquitectura y las tablas) e Informe (`views/topology-report.js`: secciones, período, pruebas con casillas, conclusiones, anonimización, vista previa, generación y lista de informes generados con su SHA-256). En Relevamiento, el panel SNMP (`views/topology-snmp.js`: credenciales, consulta con autorización, progreso y cancelación, consultas anteriores); el inventario muestra el switch y el puerto de cada equipo y el detalle de lo leído de cada equipo consultado.
 

@@ -10,6 +10,9 @@
  * - Ritmo: una consulta a la vez por cliente, con una pausa entre consultas.
  * - Límite de valores por cliente (un cliente = un equipo consultado).
  * - Cancelable con un AbortSignal.
+ * - Contexto SNMPv3 por consulta (fase 15, bloque 15.3): `{ context }` en get, getNext, getBulk y
+ *   walk. Usa la misma sesión, así que comparte el ritmo y el límite de valores del equipo. Solo
+ *   con SNMPv3 (la indexación por comunidad de v2c, `comunidad@vlan`, no se usa).
  * - Los errores nunca incluyen el mensaje de net-snmp (puede contener la comunidad):
  *   se convierten en VRaptorError con un motivo estable en `reason`.
  *
@@ -137,6 +140,15 @@ export function checkOid(oid) {
   return oid;
 }
 
+/** Nombre de contexto SNMPv3 (SnmpAdminString, hasta 32 octetos); '' es el contexto por defecto. */
+const CONTEXT_RE = /^[\x21-\x7e]{1,32}$/;
+function checkContext(context, version) {
+  if (context === undefined || context === '') return '';
+  if (version !== '3') throw invalid('context-v2c');
+  if (typeof context !== 'string' || !CONTEXT_RE.test(context)) throw invalid('context');
+  return context;
+}
+
 function checkOids(oids) {
   if (!Array.isArray(oids) || oids.length === 0 || oids.length > LIMITS.oidsPerRequest) throw invalid('oids');
   return oids.map(checkOid);
@@ -256,8 +268,12 @@ export function createClient(o = {}) {
     signal?.addEventListener('abort', stop, { once: true });
   });
 
-  /** Ejecuta una consulta respetando cancelación, cierre, ritmo y una consulta a la vez. */
-  async function request(call) {
+  /**
+   * Ejecuta una consulta respetando cancelación, cierre, ritmo y una consulta a la vez. El
+   * contexto se fija en la sesión solo durante la consulta (net-snmp lo lee de la sesión al armar
+   * cada pedido, también al reenviarlo tras el descubrimiento del motor) y se restablece al final.
+   */
+  async function request(call, context = '') {
     if (signal?.aborted) throw snmpError(Reason.ABORTED);
     if (closed) throw snmpError(Reason.CLOSED);
     if (busy) throw invalid('concurrent');
@@ -266,6 +282,7 @@ export function createClient(o = {}) {
       await wait(lastEnd ? pauseMs - (Date.now() - lastEnd) : 0);
       if (closed) throw snmpError(signal?.aborted ? Reason.ABORTED : Reason.CLOSED);
       requests++;
+      session.context = context;
       return await new Promise((resolve, reject) => {
         try {
           call((err, result) => (err ? reject(mapError(signal?.aborted ? snmpError(Reason.ABORTED) : err)) : resolve(result)));
@@ -274,6 +291,7 @@ export function createClient(o = {}) {
         }
       });
     } finally {
+      session.context = '';
       lastEnd = Date.now();
       busy = false;
     }
@@ -283,23 +301,26 @@ export function createClient(o = {}) {
 
   return Object.freeze({
     /** GET de hasta 32 OID. Devuelve [{ oid, type, value }] en el mismo orden. */
-    async get(oids) {
+    async get(oids, { context } = {}) {
       const list = checkOids(oids);
-      return count((await request((cb) => session.get(list, cb))).map(toValue));
+      const ctx = checkContext(context, cred.version);
+      return count((await request((cb) => session.get(list, cb), ctx)).map(toValue));
     },
     /** GETNEXT de hasta 32 OID. */
-    async getNext(oids) {
+    async getNext(oids, { context } = {}) {
       const list = checkOids(oids);
-      return count((await request((cb) => session.getNext(list, cb))).map(toValue));
+      const ctx = checkContext(context, cred.version);
+      return count((await request((cb) => session.getNext(list, cb), ctx)).map(toValue));
     },
     /**
      * GETBULK. Devuelve { scalars: [...], columns: [[...], ...] } (net-snmp agrupa las repeticiones por OID).
      */
-    async getBulk(oids, nonRepeaters = 0, repetitions = maxRepetitions) {
+    async getBulk(oids, nonRepeaters = 0, repetitions = maxRepetitions, { context } = {}) {
       const list = checkOids(oids);
+      const ctx = checkContext(context, cred.version);
       if (!Number.isInteger(nonRepeaters) || nonRepeaters < 0 || nonRepeaters > list.length) throw invalid('nonRepeaters');
       if (!Number.isInteger(repetitions) || repetitions < 1 || repetitions > LIMITS.maxRepetitions.max) throw invalid('repetitions');
-      const raw = await request((cb) => session.getBulk(list, nonRepeaters, repetitions, cb));
+      const raw = await request((cb) => session.getBulk(list, nonRepeaters, repetitions, cb), ctx);
       const scalars = raw.slice(0, nonRepeaters).map(toValue);
       const columns = raw.slice(nonRepeaters).map((col) => col.map(toValue));
       count(scalars);
@@ -312,14 +333,15 @@ export function createClient(o = {}) {
      * @returns {Promise<{ values: Array<{oid,type,value}>, truncated: boolean }>}
      *   `values` vacío si el equipo no tiene el objeto.
      */
-    async walk(base) {
+    async walk(base, { context } = {}) {
       checkOid(base);
+      const ctx = checkContext(context, cred.version);
       const out = [];
       let cursor = base;
       for (;;) {
         if (values >= maxValues) return { values: out, truncated: true };
         const reps = Math.min(maxRepetitions, maxValues - values);
-        const raw = await request((cb) => session.getBulk([cursor], 0, reps, cb));
+        const raw = await request((cb) => session.getBulk([cursor], 0, reps, cb), ctx);
         const col = (raw[0] ?? []).map(toValue);
         if (col.length === 0) return { values: out, truncated: false };
         for (const v of col) {

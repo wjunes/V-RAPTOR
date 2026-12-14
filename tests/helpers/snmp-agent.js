@@ -51,6 +51,13 @@ export const SWITCH = Object.freeze({
     { mac: '02:00:00:00:03:01', port: 3, vlan: 20, ip: null },
     { mac: '02:00:00:00:04:01', port: 4, vlan: 1, ip: '10.0.0.1' },
   ]),
+  // ENTITY-MIB (bloque 15.3): chasis, módulo, un puerto (no se guarda) y una fuente. Inventado.
+  entities: Object.freeze([
+    { index: 1, descr: 'Switch de prueba (datos de muestra)', containedIn: 0, class: 3, name: 'Chasis', hw: 'rev-A', fw: 'fw-0.9', sw: '1.2.3', serial: 'PRUEBA-0001', mfg: 'Agente de prueba', model: 'VR-PRUEBA-24' },
+    { index: 2, descr: 'Módulo de puertos', containedIn: 1, class: 9, name: 'Módulo 0', hw: '', fw: '', sw: '', serial: 'PRUEBA-M-01', mfg: 'Agente de prueba', model: 'VR-MOD-4' },
+    { index: 3, descr: 'Puerto 1', containedIn: 2, class: 10, name: 'puerto-1', hw: '', fw: '', sw: '', serial: '', mfg: '', model: '' },
+    { index: 4, descr: 'Fuente', containedIn: 1, class: 6, name: 'Fuente 0', hw: '', fw: '', sw: '', serial: '', mfg: '', model: '' },
+  ]),
 });
 
 const mac = (text) => Buffer.from(text.replace(/:/g, ''), 'hex');
@@ -91,6 +98,12 @@ function addSwitchTables(agent) {
     [91, 'mTimeMark', T.TimeTicks, na], [92, 'mLocalPort', T.Integer, na], [93, 'mRemIndex', T.Integer, na],
   ], [{ columnName: 'mTimeMark' }, { columnName: 'mLocalPort' }, { columnName: 'mRemIndex' }, { columnName: 'lldpRemManAddrSubtype' }, { columnName: 'lldpRemManAddr' }]);
   table('ipAddressTable', '1.3.6.1.2.1.4.34.1', [[1, 'ipAddressAddrType', T.Integer, na], [2, 'ipAddressAddr', T.OctetString, na], [3, 'ipAddressIfIndex', T.Integer], [4, 'ipAddressType', T.Integer], [5, 'ipAddressPrefix', T.OID]], [{ columnName: 'ipAddressAddrType' }, { columnName: 'ipAddressAddr' }]);
+  table('lldpPortConfigTable', '1.0.8802.1.1.2.1.1.6.1', [[1, 'lldpPortConfigPortNum', T.Integer, na], [2, 'lldpPortConfigAdminStatus', T.Integer]], [{ columnName: 'lldpPortConfigPortNum' }]);
+  table('entPhysicalTable', '1.3.6.1.2.1.47.1.1.1.1', [
+    [1, 'entPhysicalIndex', T.Integer, na], [2, 'entPhysicalDescr', T.OctetString], [4, 'entPhysicalContainedIn', T.Integer], [5, 'entPhysicalClass', T.Integer],
+    [7, 'entPhysicalName', T.OctetString], [8, 'entPhysicalHardwareRev', T.OctetString], [9, 'entPhysicalFirmwareRev', T.OctetString], [10, 'entPhysicalSoftwareRev', T.OctetString],
+    [11, 'entPhysicalSerialNum', T.OctetString], [12, 'entPhysicalMfgName', T.OctetString], [13, 'entPhysicalModelName', T.OctetString],
+  ], [{ columnName: 'entPhysicalIndex' }]);
   table('ipNetToPhysicalTable', '1.3.6.1.2.1.4.35.1', [[1, 'ipNetToPhysicalIfIndex', T.Integer, na], [2, 'ipNetToPhysicalNetAddressType', T.Integer, na], [3, 'ipNetToPhysicalNetAddress', T.OctetString, na], [4, 'ipNetToPhysicalPhysAddress', T.OctetString], [6, 'ipNetToPhysicalType', T.Integer]], [{ columnName: 'ipNetToPhysicalIfIndex' }, { columnName: 'ipNetToPhysicalNetAddressType' }, { columnName: 'ipNetToPhysicalNetAddress' }]);
 
   const mib = agent.getMib();
@@ -112,11 +125,31 @@ function addSwitchTables(agent) {
   for (const h of SWITCH.hosts) mib.addTableRow('dot1qTpFdbTable', [mac(h.mac), h.port, 3, h.vlan]);
   mib.addTableRow('lldpRemTable', [0, 4, 1, 4, mac(SWITCH.routerMac), 5, 'ge-0/0/1', 'enlace al switch', 'router-prueba', 'Router de prueba (datos de muestra)', Buffer.from([0x28, 0]), Buffer.from([0x08, 0])]);
   mib.addTableRow('lldpRemManAddrTable', [1, Buffer.from([10, 0, 0, 1]), 2, 0, 4, 1]);
+  for (let p = 1; p <= 4; p++) mib.addTableRow('lldpPortConfigTable', [p, 3]);
+  for (const e of SWITCH.entities) mib.addTableRow('entPhysicalTable', [e.index, e.descr, e.containedIn, e.class, e.name, e.hw, e.fw, e.sw, e.serial, e.mfg, e.model]);
   mib.addTableRow('ipAddressTable', [1, Buffer.from([10, 0, 0, 2]), 1, 1, '1.3.6.1.2.1.4.32.1.5.1.1.4.10.0.0.0.24']);
   for (const h of SWITCH.hosts.filter((x) => x.ip)) mib.addTableRow('ipNetToPhysicalTable', [1, 1, Buffer.from(h.ip.split('.').map(Number)), mac(h.mac), 3]);
 }
 
-export async function startAgent() {
+/** Contexto SNMPv3 de prueba y el nombre que responde el agente detrás de él (bloque 15.3). */
+export const CONTEXT = Object.freeze({ name: 'vlan-20', sysName: 'agente-contexto-vlan20', proxyUser: 'u-proxy' });
+
+/**
+ * Agente secundario para probar contextos SNMPv3: el agente principal lo atiende como proxy para
+ * el contexto `CONTEXT.name` (el agente de net-snmp solo admite contextos por reenvío).
+ */
+async function startContextTarget() {
+  const port = await freeUdpPort();
+  const agent = snmp.createAgent({ port, address: '127.0.0.1', transport: 'udp4' }, () => {});
+  agent.getAuthorizer().addUser({ name: CONTEXT.proxyUser, level: snmp.SecurityLevel.noAuthNoPriv });
+  const ro = snmp.MaxAccess['read-only'];
+  agent.registerProvider({ name: 'sysName', type: snmp.MibProviderType.Scalar, oid: '1.3.6.1.2.1.1.5', scalarType: snmp.ObjectType.OctetString, maxAccess: ro });
+  agent.getMib().setScalarValue('sysName', CONTEXT.sysName);
+  return { port, agent };
+}
+
+/** @param {{ withContext?: boolean }} [o] con `withContext`, el agente atiende además el contexto de prueba */
+export async function startAgent({ withContext = false } = {}) {
   const port = await freeUdpPort();
   const agent = snmp.createAgent({ port, address: '127.0.0.1', transport: 'udp4' }, () => {});
   const auth = agent.getAuthorizer();
@@ -156,8 +189,18 @@ export async function startAgent() {
     mib.addTableRow('ifTable', [i, `puerto-${i}`, Buffer.from([0x02, 0, 0, 0, 0, i]), i * 10]);
   }
   addSwitchTables(agent);
+  let target = null;
+  if (withContext) {
+    target = await startContextTarget();
+    agent.getForwarder().addProxy({ context: CONTEXT.name, target: '127.0.0.1', port: target.port, transport: 'udp4', user: { name: CONTEXT.proxyUser, level: snmp.SecurityLevel.noAuthNoPriv } });
+  }
   return {
     port,
-    close: () => new Promise((resolve) => { agent.close(); setTimeout(resolve, 20); }),
+    close: () => new Promise((resolve) => {
+      if (target) agent.getForwarder().deleteProxy(CONTEXT.name);
+      agent.close();
+      target?.agent.close();
+      setTimeout(resolve, 20);
+    }),
   };
 }

@@ -10,7 +10,16 @@
  * `null` en un dato significa "no se conoce". El motivo está en `provenance` de su bloque:
  * `not-read` (V-RAPTOR todavía no lo lee), `unavailable` (el equipo no lo tiene), `skipped`,
  * `error`, `partial` o `truncated`. Nunca se completa un dato que no se leyó.
+ *
+ * Desde 15.3: el equipo lleva la identificación (identify.js: fabricante, modelo, firmware, sistema
+ * y número de serie, cada uno con su fuente) y el modelo suma el perfil de capacidades
+ * (capabilities.js).
  */
+import { capabilityProfile } from './capabilities.js';
+import { identify } from './identify.js';
+import { createRegistry } from './registry.js';
+
+let defaultRegistry = null;
 
 export const UNIFIED_SCHEMA = 1;
 
@@ -21,7 +30,7 @@ const BLOCK_TABLES = Object.freeze({
   arp: ['ipNetToPhysicalTable', 'ipNetToMediaTable'],
   vlans: ['dot1qVlanStaticTable', 'dot1qVlanCurrentTable', 'dot1qPortVlanTable'],
   fdb: ['dot1dBasePortTable', 'dot1qTpFdbTable', 'dot1dTpFdbTable'],
-  neighbors: ['lldpLocPortTable', 'lldpRemTable', 'lldpRemManAddrTable', 'cdpCacheTable'],
+  neighbors: ['lldpLocPortTable', 'lldpPortConfigTable', 'lldpRemTable', 'lldpRemManAddrTable', 'cdpCacheTable'],
 });
 export const UNIFIED_BLOCKS = Object.freeze(['device', ...Object.keys(BLOCK_TABLES), 'routes', 'firewall']);
 
@@ -40,9 +49,11 @@ const TABLE_MIB = Object.freeze({
   dot1qPortVlanTable: 'Q-BRIDGE-MIB',
   dot1qTpFdbTable: 'Q-BRIDGE-MIB',
   lldpLocPortTable: 'LLDP-MIB',
+  lldpPortConfigTable: 'LLDP-MIB',
   lldpRemTable: 'LLDP-MIB',
   lldpRemManAddrTable: 'LLDP-MIB',
   cdpCacheTable: 'CISCO-CDP-MIB',
+  entPhysicalTable: 'ENTITY-MIB',
 });
 
 /**
@@ -84,8 +95,14 @@ function blockStatus(tables, keys) {
 
 function provenance(reading, adapterId) {
   const tables = reading.tables ?? {};
+  const entity = tables.entPhysicalTable?.status;
   const out = {
-    device: { status: reading.system ? 'ok' : 'unavailable', sources: reading.system ? ['snmp:SNMPv2-MIB'] : [] },
+    device: {
+      status: reading.system ? 'ok' : 'unavailable',
+      sources: reading.system ? ['snmp:SNMPv2-MIB', ...(entity === 'ok' || entity === 'truncated' ? ['snmp:ENTITY-MIB'] : [])] : [],
+      // ENTITY-MIB por separado: las lecturas anteriores a 1.6.0 no la tienen (not-read).
+      entity: entity ? blockStatus(tables, ['entPhysicalTable']) : 'not-read',
+    },
   };
   for (const [block, keys] of Object.entries(BLOCK_TABLES)) {
     const sources = [...new Set(keys.filter((k) => tables[k]?.status === 'ok' || tables[k]?.status === 'truncated').map((k) => `snmp:${TABLE_MIB[k]}`))];
@@ -103,10 +120,11 @@ const uniq = (list) => [...new Set(list)];
 
 /**
  * @param {object} reading  `data` de una observación SNMP
- * @param {{ ip?: string|null, observedAt?: string|null }} [o]
+ * @param {{ ip?: string|null, observedAt?: string|null, registry?: object, apiCredential?: boolean }} [o]
  */
-export function toUnified(reading, { ip = null, observedAt = null } = {}) {
+export function toUnified(reading, { ip = null, observedAt = null, registry = null, apiCredential = false } = {}) {
   const r = reading ?? {};
+  const reg = registry ?? (defaultRegistry ??= createRegistry());
   const adapter = r.adapter
     ? { id: r.adapter.id, name: r.adapter.name, version: r.adapter.version, ...(r.adapter.fallback ? { fallback: r.adapter.fallback } : {}) }
     : // Lecturas anteriores a 1.6.0: las interpretó la lectura de 1.3.0, que es el genérico.
@@ -217,6 +235,9 @@ export function toUnified(reading, { ip = null, observedAt = null } = {}) {
     })),
   ];
 
+  const identity = identify(r);
+  const value = (f) => identity[f]?.value ?? null;
+
   return {
     schema: UNIFIED_SCHEMA,
     ip,
@@ -230,12 +251,13 @@ export function toUnified(reading, { ip = null, observedAt = null } = {}) {
       objectId: r.system?.objectId ?? null,
       enterprise: r.system?.enterprise ?? null,
       upTimeTicks: r.system?.upTimeTicks ?? null,
-      // Fabricante, modelo, firmware, sistema y número de serie: desde 15.3 (identificación).
-      vendor: null,
-      model: null,
-      firmware: null,
-      os: null,
-      serial: null,
+      // Identificación (15.3): el valor de cada campo y, en `identity`, su fuente y certeza.
+      vendor: value('vendor'),
+      model: value('model'),
+      firmware: value('firmware'),
+      os: value('os'),
+      serial: value('serial'),
+      identity,
       functions: uniq(functions),
       chassisMac: r.bridge?.address ?? (r.lldp?.local?.chassisIdSubtype === 'macAddress' ? r.lldp.local.chassisId : null),
       lldpChassisId: r.lldp?.local?.chassisId ?? null,
@@ -248,6 +270,7 @@ export function toUnified(reading, { ip = null, observedAt = null } = {}) {
     neighbors,
     routes: null,
     firewall: null,
+    capabilities: capabilityProfile(r, { adapter: reg.get(adapter.id), apiCredential }),
     provenance: provenance(r, adapter.id),
   };
 }
