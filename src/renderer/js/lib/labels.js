@@ -330,3 +330,87 @@ export const SCHEDULE_STATUS = Object.freeze({
   paused: ['Pausada', 'neutral'],
   expired: ['Vencida', 'warn'],
 });
+
+/* ---------- Network Intelligence (fase 15, bloque 15.6) ---------- */
+
+/** Clase de evidencia de un enlace (§8.1). */
+export const EVIDENCE_CLASS = Object.freeze({
+  corroborated: ['Corroborado', 'ok'],
+  confirmed: ['Confirmado', 'ok'],
+  inferred: ['Inferido', 'warn'],
+  unknown: ['Desconocido', 'neutral'],
+});
+
+/** Tipo de enlace (§8.2). */
+export const LINK_TYPE = Object.freeze({
+  'switch-switch': 'Entre switches',
+  router: 'De router',
+  firewall: 'De firewall',
+  'access-point': 'De punto de acceso',
+  'end-device': 'Hacia un equipo final',
+  other: 'Otro',
+});
+
+/** Capacidades del perfil (services/intel/capabilities.js). */
+export const CAPABILITY = Object.freeze({
+  snmp: 'SNMP',
+  lldp: 'LLDP',
+  cdp: 'CDP',
+  api: 'API del fabricante',
+  interfaces: 'Interfaces',
+  vlans: 'VLAN',
+  fdb: 'Tablas MAC',
+  arp: 'ARP',
+  routes: 'Rutas',
+  firewall: 'Zonas y políticas de firewall',
+});
+
+export const CAPABILITY_STATE = Object.freeze({
+  verified: ['Disponible y verificada', 'ok'],
+  unverified: ['Disponible, no verificada', 'neutral'],
+  unsupported: ['No soportada', 'neutral'],
+  disabled: ['No habilitada', 'warn'],
+  'no-credentials': ['Sin credenciales', 'neutral'],
+  unreachable: ['No accesible', 'warn'],
+  unknown: ['Desconocida', 'neutral'],
+});
+
+/** Clase de una interfaz (services/intel/interfaces.js). */
+export const INTERFACE_CLASS = Object.freeze({
+  physical: 'Física',
+  logical: 'Lógica',
+  loopback: 'Loopback',
+  virtual: 'Virtual',
+  vlan: 'VLAN',
+  aggregate: 'Agregado',
+  tunnel: 'Túnel',
+  bridge: 'Bridge',
+  other: 'Otra',
+});
+
+/** Modo de una interfaz (services/intel/vlans.js). */
+export const PORT_MODE = Object.freeze({ access: 'Acceso', trunk: 'Troncal', routed: 'Enrutada', unknown: 'Desconocido' });
+
+/** Campos de identificación (services/intel/identify.js). */
+export const IDENTITY_FIELD = Object.freeze({ vendor: 'Fabricante', model: 'Modelo', firmware: 'Firmware', os: 'Sistema', serial: 'Número de serie' });
+
+/** Tipos de discrepancia (§8.3). */
+export const DISCREPANCY_KIND = Object.freeze({
+  'neighbor-port-mismatch': 'Vecino y tabla de reenvío en puertos distintos',
+  'identity-mismatch': 'Identificación distinta entre fuentes',
+  'link-speed-mismatch': 'Velocidad distinta en las dos puntas',
+  'native-vlan-mismatch': 'VLAN nativa distinta en las dos puntas',
+  'allowed-vlans-mismatch': 'VLAN permitidas distintas en las dos puntas',
+  'neighbor-name-mismatch': 'Nombre del vecino distinto del inventario',
+});
+
+/** Estado que el usuario da a una discrepancia. */
+export const DISCREPANCY_STATUS = Object.freeze({
+  open: ['Abierta', 'warn'],
+  reviewed: ['Revisada', 'neutral'],
+  expected: ['Esperada', 'ok'],
+  'false-positive': ['Falsa', 'neutral'],
+});
+
+/** Fuente de una evidencia de enlace. */
+export const EVIDENCE_SOURCE = Object.freeze({ lldp: 'LLDP', cdp: 'CDP', fdb: 'Tabla de reenvío', arp: 'ARP', api: 'API', route: 'Rutas', user: 'Usuario', discovery: 'Relevamiento' });

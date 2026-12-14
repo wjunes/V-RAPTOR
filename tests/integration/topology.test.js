@@ -422,6 +422,27 @@ test('correlación (fase 15, 15.6): discrepancias derivadas al leer y su estado 
   assert.throws(() => service.setDiscrepancyStatus({ networkId: net.id, fingerprint: 'link-speed-mismatch:inventada', status: 'reviewed', note: null }), /no existe/);
   assert.throws(() => service.getIntel({ networkId: 999 }), /no existe/);
 
+  // 15.6.2: el inventario y el mapa reciben la correlación.
+  const swDev = (ip) => ({ ip, mac: null, macRandom: false, hostname: null, type: 'switch', typeCertainty: 'probable', os: null, osCertainty: null, evidence: [] });
+  repo.saveRun(
+    { networkId: net.id, kind: 'discovery', startedAt: '2026-12-14T09:00:00.000Z', durationMs: 1000, status: 'completed', scope: [{ text: '10.0.0.0/29', kind: 'cidr', connected: false }], addressCount: 8, methods: ['icmp'], authorizedBy: 'Prueba', details: {} },
+    { devices: [swDev('10.0.0.2'), swDev('10.0.0.3')] },
+  );
+  const devs = service.listDevices({ networkId: net.id });
+  assert.equal(devs.length, 2);
+  const sw1 = devs.find((x) => x.ip === '10.0.0.2');
+  assert.ok(sw1.intel, 'el inventario trae lo leído por SNMP');
+  assert.equal(sw1.intel.interfaces.length, 1);
+  assert.equal(sw1.intel.interfaces[0].speedMbps, 1000);
+  const map = service.getMap({ networkId: net.id, filter: { types: null, segments: null, layer: 'physical', observedVlan: null } });
+  assert.deepEqual(map.model.intel, { discrepancies: 1, unknownPorts: 0 });
+  const link = map.model.links.find((l) => l.source === 'lldp');
+  assert.equal(link.evidenceClass, 'corroborated');
+  assert.equal(link.discrepancies[0].status, 'reviewed');
+  assert.match(map.svg, /tm-mark-discrepancy/);
+  assert.ok(map.model.links.every((l) => l.source), 'capa física: solo enlaces entre equipos');
+
+
   service.deleteNetwork({ id: net.id });
   assert.equal(repo.listDiscrepancyStatuses(net.id).size, 0, 'eliminar la red borra el estado de sus discrepancias');
 });

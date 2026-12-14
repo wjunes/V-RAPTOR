@@ -514,7 +514,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | 15.3 ✔ | **Hecho** (2026-12-13), ver §17. Identificación (empresas, ENTITY-MIB) y perfil de capacidades; contexto SNMPv3 en el cliente | 3 | 1.6.0 |
 | 15.4 ✔ | **Hecho** (2026-12-14), ver §17. Analizadores de interfaces, VLAN (cuatro clases, modo de puerto), tabla MAC con antigüedad y rutas | 7, 8, 9 | 1.6.0 |
 | 15.5 ✔ | **Hecho** (2026-12-14), ver §17. Adaptadores SNMP de Juniper, Fortinet y Cisco (VTP, contextos), e identificación de MikroTik, TP-Link, HPE/Aruba y Ubiquiti | 4, 5, 6 (SNMP) | 1.6.0 |
-| 15.6 | **En curso**, en cuatro sub-bloques (ver §17): 15.6.1 ✔ (motor de correlación y discrepancias), 15.6.2 (inventario y mapa), 15.6.3 (Seguridad, discrepancias y antigüedad de la tabla MAC), 15.6.4 (comparación, informe y exportaciones). Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
+| 15.6 | **En curso**, en cuatro sub-bloques (ver §17): 15.6.1 ✔ (motor de correlación y discrepancias), 15.6.2 ✔ (inventario y mapa), 15.6.3 (Seguridad, discrepancias y antigüedad de la tabla MAC), 15.6.4 (comparación, informe y exportaciones). Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
 | 15.7 | Validación final, documentación y matriz de compatibilidad; versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
 | 15.8 | Cliente HTTPS de solo lectura, credenciales de API, huellas TLS, servidor de prueba | 4, 5 (API) | 1.7.0 |
 | 15.9 | API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
@@ -764,7 +764,7 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
 | Sub-bloque | Contenido |
 | --- | --- |
 | 15.6.1 ✔ | Motor de correlación `intel/correlate.js` (§8): asociación con el inventario, enlaces con su clase de evidencia, tipo de enlace y troncal, capa lógica y discrepancias. Estado de las discrepancias por huella (`intel_discrepancies`) y canales `topo:getIntel` y `topo:setDiscrepancyStatus` |
-| 15.6.2 | Inventario (fabricante, modelo, firmware, capacidades e interfaces) y mapa (clase de evidencia de cada enlace con la marca de «corroborada», evidencias y discrepancias al elegirlo, filtros por VLAN y por capa) |
+| 15.6.2 ✔ | Inventario (fabricante, modelo, firmware, capacidades e interfaces) y mapa (clase de evidencia de cada enlace con la marca de «corroborada», evidencias y discrepancias al elegirlo, filtros por VLAN y por capa) |
 | 15.6.3 | Seguridad: los hallazgos de 15.4, la velocidad distinta en las dos puntas de un enlace y la lista de discrepancias con su estado. Antigüedad de la tabla MAC en la pantalla y en el plan (una ubicación histórica no se usa), y el umbral de días en la Configuración (N-D7) |
 | 15.6.4 | Comparación (firmware o modelo, estado y modo de las interfaces, VLAN permitidas en troncales, rutas), informe para el cliente y exportaciones (fabricante, modelo y firmware; capacidades, interfaces y discrepancias; anonimización de números de serie y descripciones de interfaz) |
 
@@ -787,3 +787,25 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
   - de integración, en `tests/integration/topology.test.js`: el servicio con la base en memoria, el estado guardado y reemplazado, una huella inexistente y el borrado con la red;
   - el esquema del canal nuevo en `tests/unit/topology-map.test.js`.
 - **Resultado:** `npm test` con 593 pruebas: 588 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa.
+
+### 15.6.2 (2026-12-14)
+
+- **Inventario:** `topo:listDevices` agrega `intel` a cada equipo leído (identificación con fuente y certeza, adaptador, capacidades, antigüedad de la tabla de reenvío, interfaces unificadas y VLAN). Columna **Fabricante y modelo (SNMP)**; en **Ver lo leído**, la identificación, el adaptador, las capacidades, la nota de tabla de reenvío antigua y la tabla de interfaces unificadas.
+- **Mapa** (`services/topology/map.js` y `views/topology-map.js`):
+  - cada enlace entre equipos lleva su clase de evidencia, tipo, troncal, evidencias y discrepancias; se puede elegir con el mouse o el teclado y el panel muestra todo eso;
+  - marca de «corroborada» (círculo en el medio) y de discrepancia («!»), las dos en la leyenda;
+  - los equipos leídos muestran fabricante, modelo, firmware, VLAN observadas y los gateways que alojan;
+  - filtros por **capa** (física: solo enlaces entre equipos; lógica: solo subredes y gateways) y por **VLAN observada** (enlaces que la llevan; los demás equipos, atenuados);
+  - el canal `topo:getMap` acepta `layer` y `observedVlan` (1 a 4094) en el filtro, con esquema cerrado.
+- **Precisiones:**
+  - los enlaces que salen solo de la tabla de reenvío son **inferidos**, aunque `applySnmp` los llame «físico probable»: la tabla sola es evidencia indirecta (§8.1);
+  - el mapa marca y cuenta solo las discrepancias **abiertas o revisadas**; el estado se cambia en Seguridad (15.6.3);
+  - **sin filtro por zona:** las zonas de firewall llegan con la API (1.7.0, 15.9);
+  - la correlación se pide solo si la red tiene lecturas SNMP; sin ellas el mapa es el de 1.5.0;
+  - **corrección:** el nodo de un gateway de la tabla de rutas que no está en el inventario no tenía VLAN observadas, y la lista de VLAN del filtro recibía un valor vacío. La prueba nueva lo detectó.
+- **Pruebas:**
+  - unitarias, en `tests/unit/topology-map.test.js` (3 nuevas): clase de evidencia, troncal y discrepancias en el modelo y en el SVG (marcas solo para abiertas o revisadas), enlaces inferidos de la tabla de reenvío, mapa sin correlación, capas, VLAN observada con atenuación y el esquema del canal;
+  - `tests/unit/intel-labels.test.js`: las etiquetas del renderer cubren todos los valores del servicio (capacidades, estados, clases de interfaz, modos, campos de identificación, clases de evidencia, tipos de enlace y de discrepancia y sus estados);
+  - de integración, en `tests/integration/topology.test.js`: el inventario con `intel` y el mapa con la correlación y la capa física, con la base en memoria;
+  - prueba de formato del agrupamiento de VLAN en rangos (`lib/format.js`).
+- **Resultado:** `npm test` con 598 pruebas: 593 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa. **Pendiente:** la revisión visual del inventario y el mapa con lecturas SNMP (con el agente de prueba local, no hay equipos reales).

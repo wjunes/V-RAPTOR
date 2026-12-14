@@ -11,13 +11,17 @@
  * Con lecturas SNMP (bloque 11.5): enlaces físicos e inferidos entre equipos, con el puerto de cada
  * extremo, en el mapa, en las propiedades y en una tabla propia; y los vecinos LLDP/CDP que no
  * están en el inventario.
+ *
+ * Desde 1.6.0 (bloque 15.6.2): cada enlace entre equipos se puede elegir y muestra su clase de
+ * evidencia, tipo, troncal, evidencias y discrepancias; los equipos leídos muestran fabricante,
+ * modelo, firmware y los gateways que alojan; filtros por capa y por VLAN observada.
  */
 import { api } from '../api.js';
 import { el } from '../dom.js';
 import { errorState, infoAlert } from '../components/states.js';
 import { toneBadge } from '../components/metric-card.js';
-import { formatDateTime } from '../lib/format.js';
-import { CERTAINTY, DEVICE_TYPE, LINK_KIND, labelOf, toneOf, portsText } from '../lib/labels.js';
+import { formatDateTime, vlanRanges } from '../lib/format.js';
+import { CERTAINTY, DEVICE_TYPE, DISCREPANCY_KIND, DISCREPANCY_STATUS, EVIDENCE_CLASS, EVIDENCE_SOURCE, LINK_KIND, LINK_TYPE, labelOf, toneOf, portsText } from '../lib/labels.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -42,7 +46,8 @@ function typeText(n) {
 export function createMapPanel({ signal }) {
   let networkId = null;
   let data = null;
-  let filter = { types: null, segments: null, vlans: null, unknownOnly: false };
+  const EMPTY_FILTER = { types: null, segments: null, vlans: null, unknownOnly: false, layer: null, observedVlan: null };
+  let filter = { ...EMPTY_FILTER };
   let view = 'map';
   let vb = null;
   let selected = null;
@@ -78,6 +83,22 @@ export function createMapPanel({ signal }) {
     reload();
   });
   const unknownBox = el('fieldset', { class: 'choice-group' }, el('legend', { text: 'Línea base' }), el('label', { class: 'choice', for: 'topo-map-unknown' }, unknownCheck, 'Solo los equipos que no están en la línea base'));
+  // Capa y VLAN observada (15.6.2).
+  const layerRadios = [['', 'Todas'], ['physical', 'Física (enlaces entre equipos)'], ['logical', 'Lógica (subredes y gateways)']].map(([value, label], i) => {
+    const input = el('input', { id: `topo-map-layer-${i}`, type: 'radio', name: 'topo-map-layer', value, checked: value === '' });
+    input.addEventListener('change', () => {
+      filter = { ...filter, layer: input.value || null };
+      reload();
+    });
+    return el('label', { class: 'choice', for: input.id }, input, label);
+  });
+  const layerBox = el('fieldset', { class: 'choice-group' }, el('legend', { text: 'Capa' }), ...layerRadios);
+  const observedSelect = el('select', { id: 'topo-map-observed-vlan', class: 'input' });
+  observedSelect.addEventListener('change', () => {
+    filter = { ...filter, observedVlan: observedSelect.value ? Number(observedSelect.value) : null };
+    reload();
+  });
+  const observedBox = el('div', { class: 'field' }, el('label', { for: 'topo-map-observed-vlan', text: 'VLAN observada (SNMP)' }), observedSelect, el('p', { class: 'field-hint', text: 'Muestra los enlaces que llevan esa VLAN y atenúa los equipos que no se vieron en ella.' }));
   const filters = el(
     'details',
     { class: 'topo-map-filters' },
@@ -86,6 +107,8 @@ export function createMapPanel({ signal }) {
     segBox,
     vlanBox,
     unknownBox,
+    layerBox,
+    observedBox,
     el('p', { class: 'field-hint', text: 'Los gateways se muestran siempre. «NUEVO» marca los equipos que aparecieron en el último relevamiento completo. Las VLAN del filtro son las que indicó el usuario en la pestaña Segmentación; las observadas por SNMP están en esa pestaña.' }),
   );
 
@@ -142,7 +165,7 @@ export function createMapPanel({ signal }) {
   );
   let drag = null;
   mapBox.addEventListener('pointerdown', (e) => {
-    if (!svgEl() || e.button !== 0 || e.target.closest('[data-node-id]')) return;
+    if (!svgEl() || e.button !== 0 || e.target.closest('[data-node-id], [data-link-id]')) return;
     drag = { x: e.clientX, y: e.clientY, scale: toSvgPoint(e).scale };
     mapBox.setPointerCapture(e.pointerId);
     mapBox.classList.add('is-dragging');
@@ -163,18 +186,18 @@ export function createMapPanel({ signal }) {
     if (!svgEl()) return;
     const step = vb.w / 10;
     const keys = { ArrowLeft: () => pan(-step, 0), ArrowRight: () => pan(step, 0), ArrowUp: () => pan(0, -step), ArrowDown: () => pan(0, step), '+': () => zoom(1 / 1.25), '=': () => zoom(1 / 1.25), '-': () => zoom(1.25), 0: fit };
-    const target = e.target.closest?.('[data-node-id]');
+    const target = e.target.closest?.('[data-node-id], [data-link-id]');
     if (target && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault();
-      select(target.dataset.nodeId);
+      select(target.dataset.nodeId ?? target.dataset.linkId);
     } else if (keys[e.key] && (!target || !e.key.startsWith('Arrow'))) {
       e.preventDefault();
       keys[e.key]();
     }
   });
   mapBox.addEventListener('click', (e) => {
-    const target = e.target.closest?.('[data-node-id]');
-    if (target) select(target.dataset.nodeId);
+    const target = e.target.closest?.('[data-node-id], [data-link-id]');
+    if (target) select(target.dataset.nodeId ?? target.dataset.linkId);
   });
   zoomIn.addEventListener('click', () => svgEl() && zoom(1 / 1.25));
   zoomOut.addEventListener('click', () => svgEl() && zoom(1.25));
@@ -193,12 +216,73 @@ export function createMapPanel({ signal }) {
     return mine || other ? ` (${mine ?? 'puerto desconocido'} → ${other ?? 'puerto desconocido'})` : '';
   };
 
+  const linkById = (id) => data.model.links.find((l) => l.id === id);
+  const evidenceBadge = (l) => (l.evidenceClass ? toneBadge(labelOf(EVIDENCE_CLASS, l.evidenceClass), toneOf(EVIDENCE_CLASS, l.evidenceClass)) : null);
+
+  /** Discrepancias de un enlace: las dos versiones con su fuente y el estado que les dio el usuario. */
+  const discrepancyList = (list) =>
+    el(
+      'ul',
+      { class: 'scope-list' },
+      list.map((d) =>
+        el(
+          'li',
+          {},
+          toneBadge(labelOf(DISCREPANCY_STATUS, d.status), toneOf(DISCREPANCY_STATUS, d.status)),
+          ' ',
+          el('strong', { text: d.title }),
+          el('div', { class: 'field-hint', text: `${labelOf(DISCREPANCY_KIND, d.kind)}. ${d.a.detail} ${d.a.value} · ${d.b.detail} ${d.b.value}` }),
+          d.note ? el('div', { class: 'field-hint', text: `Nota: ${d.note}` }) : null,
+        ),
+      ),
+    );
+
+  function linkContent(l) {
+    const trunk = l.trunk;
+    return [
+      el('h3', { text: `${labelFor(l.from)} ↔ ${labelFor(l.to)}` }),
+      el(
+        'dl',
+        { class: 'kv' },
+        row('Enlace', LINK_KIND[l.kind]),
+        row('Evidencia', evidenceBadge(l)),
+        row('Tipo', l.linkType ? labelOf(LINK_TYPE, l.linkType) : null),
+        row('Puertos', `${l.fromPort ?? 'desconocido'} → ${l.toPort ?? 'desconocido'}`),
+        trunk ? row('Troncal', `VLAN permitidas: ${trunk.allowedVlans ? vlanRanges(trunk.allowedVlans) || 'ninguna en común' : 'sin datos'}${trunk.nativeVlans.length ? ` · nativa: ${trunk.nativeVlans.join(' / ')}` : ''}${trunk.bothEnds ? '' : ' (dato de una sola punta)'}`) : null,
+      ),
+      el('p', { class: 'field-hint', text: l.basis }),
+      l.evidence.length ? el('h4', { text: 'Evidencias' }) : null,
+      l.evidence.length ? el('ul', { class: 'scope-list' }, l.evidence.map((e) => el('li', {}, el('strong', { text: labelOf(EVIDENCE_SOURCE, e.source) }), ` · ${formatDateTime(e.observedAt)}. ${e.detail}`))) : null,
+      l.discrepancies.length ? el('h4', { text: 'Discrepancias' }) : null,
+      l.discrepancies.length ? discrepancyList(l.discrepancies) : null,
+      l.discrepancies.length ? el('p', { class: 'field-hint', text: 'El estado de cada discrepancia se cambia en la pestaña Seguridad.' }) : null,
+    ];
+  }
+
+  /** Lo leído por SNMP de un equipo del mapa: identificación y gateways que aloja. */
+  const intelRows = (n) => {
+    const x = n.intel;
+    if (!x) return [];
+    return [
+      row('Fabricante y modelo', [x.vendor, x.model].filter(Boolean).join(' ') || null),
+      row('Firmware', x.firmware),
+      row('Sistema (SNMP)', x.os),
+      row('Adaptador', x.adapter),
+      x.gateways.length ? row('Gateway de', x.gateways.map((g) => `${g.ip}/${g.prefix ?? '?'} en ${g.interface ?? 'interfaz sin nombre'}${g.vlan ? ` (VLAN ${g.vlan}${g.vlanCertainty === 'probable' ? ', probable' : ''})` : ''}`).join('; ')) : null,
+    ];
+  };
+
   function select(id) {
     selected = id;
-    for (const g of mapBox.querySelectorAll('[data-node-id]')) g.classList.toggle('tm-selected', g.dataset.nodeId === id);
+    for (const g of mapBox.querySelectorAll('[data-node-id], [data-link-id]')) g.classList.toggle('tm-selected', (g.dataset.nodeId ?? g.dataset.linkId) === id);
     const c = container(id);
     const n = nodeById(id);
+    const lk = String(id).startsWith('l:') ? linkById(id) : null;
     let content;
+    if (lk) {
+      props.replaceChildren(...linkContent(lk));
+      return;
+    }
     if (id === 'internet') {
       content = [el('h3', { text: 'Internet' }), el('p', { text: 'Se muestra porque este equipo tiene una ruta predeterminada. El relevamiento no verifica la salida a Internet: use la prueba de Internet o el diagnóstico.' })];
     } else if (c) {
@@ -228,6 +312,8 @@ export function createMapPanel({ signal }) {
           row('Sistema', n.os ? [n.os, ' ', toneBadge(labelOf(CERTAINTY, n.osCertainty), toneOf(CERTAINTY, n.osCertainty))] : null),
           row('Servicios abiertos', portsText(n.openPorts, n.tcpProbed)),
           row('Rol', n.isSelf ? 'Este equipo' : n.kind === 'gateway' ? 'Gateway predeterminado' : null),
+          ...intelRows(n),
+          n.observedVlans?.length ? row('VLAN observadas', n.observedVlans.join(', ')) : null,
           row('Visto por última vez', n.lastSeenAt ? formatDateTime(n.lastSeenAt) : 'No está en el inventario (solo en la tabla de rutas)'),
         ),
       ];
@@ -236,7 +322,7 @@ export function createMapPanel({ signal }) {
     props.replaceChildren(
       ...content,
       links.length ? el('h4', { text: 'Conexiones' }) : null,
-      links.length ? el('ul', { class: 'scope-list' }, links.map((l) => el('li', {}, el('strong', { text: labelFor(l.from === id ? l.to : l.from) }), ` · ${LINK_KIND[l.kind]}${portsOf(l, id)}. ${l.basis}`))) : null,
+      links.length ? el('ul', { class: 'scope-list' }, links.map((l) => el('li', {}, el('strong', { text: labelFor(l.from === id ? l.to : l.from) }), ` · ${LINK_KIND[l.kind]}${portsOf(l, id)} `, evidenceBadge(l), l.discrepancies?.length ? [' ', toneBadge(`${l.discrepancies.length} discrepancia(s)`, 'warn')] : null, `. ${l.basis}`))) : null,
     );
   }
 
@@ -309,8 +395,26 @@ export function createMapPanel({ signal }) {
               'table',
               { class: 'data-table', id: 'topo-map-links' },
               el('caption', { text: 'Enlaces entre equipos (lectura SNMP)' }),
-              el('thead', {}, el('tr', {}, ['Desde', 'Puerto', 'Hasta', 'Puerto', 'Enlace', 'Fundamento'].map((h) => el('th', { scope: 'col', text: h })))),
-              el('tbody', {}, physical.map((l) => el('tr', {}, el('th', { scope: 'row', class: 'wrap', text: labelFor(l.from) }), el('td', { class: 'wrap', text: l.fromPort ?? '—' }), el('td', { class: 'wrap', text: labelFor(l.to) }), el('td', { class: 'wrap', text: l.toPort ?? '—' }), el('td', {}, toneBadge(LINK_KIND[l.kind], l.certainty === 'confirmed' ? 'ok' : 'warn')), el('td', { class: 'wrap', text: l.basis })))),
+              el('thead', {}, el('tr', {}, ['Desde', 'Puerto', 'Hasta', 'Puerto', 'Enlace', 'Evidencia', 'Tipo y troncal', 'Discrepancias', 'Fundamento'].map((h) => el('th', { scope: 'col', text: h })))),
+              el(
+                'tbody',
+                {},
+                physical.map((l) =>
+                  el(
+                    'tr',
+                    {},
+                    el('th', { scope: 'row', class: 'wrap', text: labelFor(l.from) }),
+                    el('td', { class: 'wrap', text: l.fromPort ?? '—' }),
+                    el('td', { class: 'wrap', text: labelFor(l.to) }),
+                    el('td', { class: 'wrap', text: l.toPort ?? '—' }),
+                    el('td', {}, toneBadge(LINK_KIND[l.kind], l.certainty === 'confirmed' ? 'ok' : 'warn')),
+                    el('td', {}, evidenceBadge(l) ?? '—'),
+                    el('td', { class: 'wrap', text: [l.linkType ? labelOf(LINK_TYPE, l.linkType) : null, l.trunk ? `troncal: ${l.trunk.allowedVlans ? vlanRanges(l.trunk.allowedVlans) || 'sin VLAN en común' : 'VLAN sin datos'}` : null].filter(Boolean).join(' · ') || '—' }),
+                    el('td', { class: 'wrap' }, l.discrepancies?.length ? discrepancyList(l.discrepancies) : '—'),
+                    el('td', { class: 'wrap', text: l.basis }),
+                  ),
+                ),
+              ),
             ),
           )
         : null,
@@ -365,6 +469,13 @@ export function createMapPanel({ signal }) {
       filter = { ...filter, vlans: on && on.map(Number) };
       reload();
     });
+    const observed = data.model.allObservedVlans ?? [];
+    observedBox.hidden = observed.length === 0;
+    observedSelect.replaceChildren(el('option', { value: '', text: 'Todas' }), ...observed.map((v) => el('option', { value: String(v), selected: filter.observedVlan === v, text: `VLAN ${v}` })));
+    for (const r of layerRadios) {
+      const input = r.querySelector('input');
+      input.checked = (input.value || null) === (filter.layer ?? null);
+    }
   }
 
   /* ---------- Exportación ---------- */
@@ -381,7 +492,7 @@ export function createMapPanel({ signal }) {
   pngBtn.addEventListener('click', () => doExport('png'));
   refreshBtn.addEventListener('click', () => reload());
 
-  const apiFilter = () => ({ types: filter.types, segments: filter.segments, vlans: filter.vlans, unknownOnly: filter.unknownOnly });
+  const apiFilter = () => ({ types: filter.types, segments: filter.segments, vlans: filter.vlans, unknownOnly: filter.unknownOnly, layer: filter.layer, observedVlan: filter.observedVlan });
 
   /* ---------- Carga ---------- */
   async function reload({ keepView = true } = {}) {
@@ -409,11 +520,17 @@ export function createMapPanel({ signal }) {
       applyVb();
       paintFilters();
       renderTable();
-      notes.replaceChildren(el('ul', { class: 'scope-list' }, data.model.notes.map((t) => el('li', { text: t })), el('li', { text: `${data.model.counts.shown} de ${data.model.counts.devices} equipo(s) del inventario en el mapa.` })));
+      const intelNotes = data.model.intel
+        ? [
+            data.model.intel.discrepancies ? el('li', { text: `${data.model.intel.discrepancies} discrepancia(s) abierta(s) o revisada(s) entre fuentes: se marcan con «!» en el enlace y se listan en la pestaña Seguridad.` }) : null,
+            data.model.intel.unknownPorts ? el('li', { text: `${data.model.intel.unknownPorts} puerto(s) de switch con MAC que no están en el inventario (evidencia desconocida).` }) : null,
+          ]
+        : [];
+      notes.replaceChildren(el('ul', { class: 'scope-list' }, data.model.notes.map((t) => el('li', { text: t })), ...intelNotes, el('li', { text: `${data.model.counts.shown} de ${data.model.counts.devices} equipo(s) del inventario en el mapa.` })));
       body.replaceChildren(toolbar, filters, exportMsg, mapArea, tableSlot, notes);
       setView(view);
-      if (selected && (selected === 'internet' || container(selected) || nodeById(selected))) select(selected);
-      else props.replaceChildren(el('p', { class: 'field-hint', text: 'Seleccione un elemento del mapa (clic, o Tab y Enter) para ver sus datos y conexiones.' }));
+      if (selected && (selected === 'internet' || container(selected) || nodeById(selected) || linkById(selected))) select(selected);
+      else props.replaceChildren(el('p', { class: 'field-hint', text: 'Seleccione un elemento o un enlace entre equipos del mapa (clic, o Tab y Enter) para ver sus datos, evidencias y conexiones.' }));
       runSearchSilently();
     } catch (err) {
       body.replaceChildren(errorState(err, { title: 'No se pudo armar el mapa' }));
@@ -428,7 +545,7 @@ export function createMapPanel({ signal }) {
     async load(id) {
       if (id !== networkId) {
         networkId = id;
-        filter = { types: null, segments: null, vlans: null, unknownOnly: false };
+        filter = { ...EMPTY_FILTER };
         unknownCheck.checked = false;
         selected = null;
         search.value = '';

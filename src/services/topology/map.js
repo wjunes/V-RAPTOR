@@ -17,6 +17,13 @@
  *     declarado–equipo   inferido (la IP está en una subred que indicó el usuario)
  *   Sin enlaces físicos: requieren SNMP (1.3.0).
  *
+ * Desde 1.6.0 (fase 15, bloque 15.6.2), con la correlación (services/intel/correlate.js):
+ * - cada enlace entre equipos lleva su clase de evidencia (corroborada, confirmada, inferida o
+ *   desconocida), su tipo, el troncal con sus VLAN, sus evidencias y sus discrepancias. El dibujo es
+ *   el de siempre más una marca para «corroborada» y otra para un enlace con discrepancias abiertas;
+ * - cada equipo leído lleva fabricante, modelo, firmware, sistema y los gateways que aloja;
+ * - filtros por capa (física o lógica) y por VLAN observada.
+ *
  * El SVG usa atributos de presentación (no estilos en línea) para respetar la CSP de la
  * interfaz; la hoja de estilos de la app los reemplaza en el tema oscuro. Todo el texto va escapado.
  */
@@ -45,15 +52,44 @@ export const TYPE_LABEL = {
   unknown: 'Desconocido',
 };
 const CERTAINTY_LABEL = { confirmed: 'confirmado', probable: 'probable', possible: 'posible', unverifiable: 'no verificable' };
+const EVIDENCE_RANK = { corroborated: 0, confirmed: 1, inferred: 2, unknown: 3 };
+/** Discrepancias que se marcan en el mapa: las que el usuario no dio por esperadas ni por falsas. */
+const ALARMING = new Set(['open', 'reviewed']);
+
+/** Enlaces de la correlación por pareja de equipos del inventario (varios enlaces paralelos se juntan). */
+function intelLinksByPair(intel) {
+  const byFp = new Map((intel?.discrepancies ?? []).map((d) => [d.fingerprint, d]));
+  const out = new Map();
+  for (const l of intel?.links ?? []) {
+    if (l.a.deviceId === null || l.b.deviceId === null) continue;
+    const key = [l.a.deviceId, l.b.deviceId].sort((x, y) => x - y).join('|');
+    const prev = out.get(key);
+    const discrepancies = l.discrepancies.map((fp) => byFp.get(fp)).filter(Boolean);
+    if (!prev) {
+      out.set(key, { evidenceClass: l.evidenceClass, type: l.type, trunk: l.trunk, evidence: [...l.evidence], discrepancies });
+      continue;
+    }
+    if (EVIDENCE_RANK[l.evidenceClass] < EVIDENCE_RANK[prev.evidenceClass]) prev.evidenceClass = l.evidenceClass;
+    prev.trunk ??= l.trunk;
+    prev.evidence.push(...l.evidence);
+    prev.discrepancies.push(...discrepancies);
+  }
+  return out;
+}
 
 /**
- * @param {{ devices: object[], runs: object[], segments?: object[], snmp?: object|null }} input
+ * @param {{ devices: object[], runs: object[], segments?: object[], snmp?: object|null, intel?: object|null }} input
  *   repo.listDevices (o applySnmp), repo.listRuns (más reciente primero), repo.listSegments
- *   (datos del usuario) y el modelo SNMP de applySnmp
- * @param {{ types?: string[]|null, segments?: string[]|null, vlans?: number[]|null }} [filter]
- *   null = todos; [] = ninguno. En vlans, 0 = sin VLAN indicada.
+ *   (datos del usuario), el modelo SNMP de applySnmp y la correlación (correlate, desde 15.6.2)
+ * @param {{ types?: string[]|null, segments?: string[]|null, vlans?: number[]|null, layer?: 'physical'|'logical'|null,
+ *   observedVlan?: number|null, unknownOnly?: boolean }} [filter]
+ *   null = todos; [] = ninguno. En vlans, 0 = sin VLAN indicada. `layer`: solo los enlaces entre
+ *   equipos (física) o solo la estructura de subredes (lógica). `observedVlan`: los enlaces que
+ *   llevan esa VLAN y los equipos vistos en ella; los demás equipos quedan atenuados.
  */
-export function buildTopologyModel({ devices, runs, segments: stored = [], snmp = null }, filter = {}) {
+export function buildTopologyModel({ devices, runs, segments: stored = [], snmp = null, intel = null }, filter = {}) {
+  const intelDevices = new Map((intel?.devices ?? []).filter((x) => x.deviceId !== null).map((x) => [x.deviceId, x]));
+  const gatewaysOf = (id) => (intel?.logical?.gateways ?? []).filter((g) => g.deviceId === id).map((g) => ({ ip: g.ip, prefix: g.prefix, interface: g.interface, vlan: g.vlan, vlanCertainty: g.vlanCertainty }));
   // 1. Segmentos (observados y declarados), grupos y pertenencia: los mismos que en la pestaña Segmentación.
   const derived = deriveSegments({ devices: devices ?? [], runs: runs ?? [], stored });
   const segments = derived.segments;
@@ -83,6 +119,9 @@ export function buildTopologyModel({ devices, runs, segments: stored = [], snmp 
       // Monitoreo (fase 13.3): línea base y equipo nuevo en la última comparación.
       approved: d.monitor?.approved ?? null,
       isNew: d.monitor?.isNew ?? false,
+      // SNMP y correlación (15.6.2): VLAN en que se vio el equipo y lo leído de él.
+      observedVlans: [...new Set((d.snmp?.vlans ?? []).map((v) => v.vlan))].sort((a, b) => a - b),
+      intel: intelDevices.has(d.id) ? deviceIntel(intelDevices.get(d.id), gatewaysOf(d.id)) : null,
     });
   }
 
@@ -90,7 +129,7 @@ export function buildTopologyModel({ devices, runs, segments: stored = [], snmp 
   for (const ip of gatewayIps) {
     if (deviceNodes.some((n) => n.ip === ip)) continue;
     const seg = [...segments.values()].find((s) => s.gateways.has(ip));
-    deviceNodes.push({ id: `r:${ip}`, kind: 'gateway', deviceId: null, groupId: seg.id, ip, mac: null, macRandom: false, name: null, type: 'router', typeOrigin: 'route', typeCertainty: 'confirmed', os: null, osCertainty: null, criticality: null, openPorts: [], isSelf: false, lastSeenAt: null });
+    deviceNodes.push({ id: `r:${ip}`, kind: 'gateway', deviceId: null, groupId: seg.id, ip, mac: null, macRandom: false, name: null, type: 'router', typeOrigin: 'route', typeCertainty: 'confirmed', os: null, osCertainty: null, criticality: null, openPorts: [], isSelf: false, lastSeenAt: null, observedVlans: [], intel: null });
   }
 
   // 2. Filtros: por tipo (los gateways se muestran siempre: sostienen la estructura), por segmento y por VLAN.
@@ -113,7 +152,9 @@ export function buildTopologyModel({ devices, runs, segments: stored = [], snmp 
   // así "0 equipos" no significa "subred de otra interfaz que nunca se relevó".
   const visibleContainers = containers.filter((c) => c.deviceIds.length > 0 || (c.kind === 'segment' && (c.scanned || c.declared)));
 
-  // 3. Enlaces.
+  // 3. Enlaces. Con la capa física, solo los enlaces entre equipos; con la lógica, solo la estructura.
+  const layer = filter.layer === 'physical' || filter.layer === 'logical' ? filter.layer : null;
+  const observedVlan = Number.isInteger(filter.observedVlan) ? filter.observedVlan : null;
   const links = [];
   const gatewayNodes = nodes.filter((n) => n.kind === 'gateway');
   const hasInternet = gatewayNodes.length > 0;
@@ -149,16 +190,50 @@ export function buildTopologyModel({ devices, runs, segments: stored = [], snmp 
     }
   }
 
-  // Enlaces físicos e inferidos de las lecturas SNMP, entre equipos que se muestran.
+  if (layer === 'physical') links.length = 0;
+
+  // Enlaces físicos e inferidos de las lecturas SNMP, entre equipos que se muestran, con lo que
+  // agrega la correlación: clase de evidencia, tipo, troncal, evidencias y discrepancias.
   const shownIds = new Set(nodes.map((n) => n.id));
+  const nodeOf = new Map(nodes.map((n) => [n.id, n]));
+  const byPair = intelLinksByPair(intel);
   let snmpLinks = 0;
-  for (const l of snmp?.links ?? []) {
+  const allObserved = new Set(deviceNodes.flatMap((n) => n.observedVlans));
+  for (const l of layer === 'logical' ? [] : snmp?.links ?? []) {
     if (l.from.deviceId === null || l.to.deviceId === null) continue;
     const from = `d:${l.from.deviceId}`;
     const to = `d:${l.to.deviceId}`;
     if (!shownIds.has(from) || !shownIds.has(to)) continue;
+    const direct = l.source === 'lldp' || l.source === 'cdp';
+    const il = direct ? byPair.get([l.from.deviceId, l.to.deviceId].sort((x, y) => x - y).join('|')) ?? null : null;
+    for (const v of il?.trunk?.allowedVlans ?? []) allObserved.add(v);
+    if (observedVlan !== null) {
+      const carries = il?.trunk?.allowedVlans?.includes(observedVlan) || [from, to].some((id) => nodeOf.get(id).observedVlans.includes(observedVlan));
+      if (!carries) continue;
+    }
     snmpLinks++;
-    links.push({ from, to, kind: l.kind === 'physical' && l.certainty === 'probable' ? 'physical-probable' : l.kind, certainty: l.certainty, source: l.source, fromPort: l.from.port, toPort: l.to.port, basis: l.basis });
+    links.push({
+      id: `l:${snmpLinks}`,
+      from,
+      to,
+      kind: l.kind === 'physical' && l.certainty === 'probable' ? 'physical-probable' : l.kind,
+      certainty: l.certainty,
+      source: l.source,
+      fromPort: l.from.port,
+      toPort: l.to.port,
+      basis: l.basis,
+      // Clase de evidencia (§8.1): la tabla de reenvío sola es indirecta, nunca confirmada.
+      evidenceClass: direct ? (il?.evidenceClass ?? 'confirmed') : 'inferred',
+      linkType: il?.type ?? null,
+      trunk: il?.trunk ?? null,
+      evidence: il?.evidence ?? [],
+      discrepancies: (il?.discrepancies ?? []).map((d) => ({ fingerprint: d.fingerprint, kind: d.kind, title: d.title, status: d.status, note: d.note, a: d.a, b: d.b })),
+    });
+  }
+  // Con una VLAN elegida, los equipos que no se vieron en ella ni están en un enlace que la lleva quedan atenuados.
+  if (observedVlan !== null) {
+    const inVlan = new Set(links.filter((l) => l.source).flatMap((l) => [l.from, l.to]));
+    for (const n of nodes) n.dimmed = n.kind === 'device' && !inVlan.has(n.id) && !n.observedVlans.includes(observedVlan);
   }
 
   const vlanText = (c) => (c.vlanId ? `VLAN ${c.vlanId} (configurada por el usuario, no verificada).` : 'No se sabe si es una VLAN.');
@@ -191,6 +266,10 @@ export function buildTopologyModel({ devices, runs, segments: stored = [], snmp 
     allTypes: [...new Set(deviceNodes.filter((n) => n.kind === 'device').map((n) => n.type))].sort(),
     allSegments: allContainers.map((c) => ({ id: c.id, label: containerLabel(c) })),
     allVlans: [...new Set(allContainers.map(vlanOf))].sort((a, b) => a - b),
+    allObservedVlans: [...allObserved].sort((a, b) => a - b),
+    layer,
+    observedVlan,
+    intel: intel ? { discrepancies: intel.discrepancies.filter((d) => ALARMING.has(d.status)).length, unknownPorts: intel.unknownPorts.length } : null,
     counts: { devices: deviceNodes.filter((n) => n.deviceId !== null).length, shown: nodes.filter((n) => n.deviceId !== null).length },
     snmp: snmp?.available ? { unsurveyed: snmp.unsurveyed, notInInventory: snmp.notInInventory, links: snmpLinks } : null,
     notes: [
@@ -248,12 +327,42 @@ export function layoutTopology(model, L = LAYOUT) {
     const center = (gws[0].x + gws.at(-1).x + L.nodeW) / 2;
     pos.set('internet', { x: center - L.nodeW / 2, y: L.internetY, w: L.nodeW, h: L.nodeH - 10 });
   }
-  // Con enlaces físicos, la leyenda suma dos entradas.
-  if (model.links.some((l) => l.kind === 'physical' || l.kind === 'physical-probable')) width = Math.max(width, 2 * L.margin + 5 * 170);
+  // La leyenda: una entrada por tipo de línea y por marca.
+  width = Math.max(width, 2 * L.margin + legendEntries(model).length * 170);
   // Los enlaces entre equipos (SNMP) pasan por debajo de los recuadros: más espacio abajo.
   const height = maxBottom + L.margin + L.legendH + (model.links.some((l) => l.source) ? 40 : 0);
   return { width: Math.ceil(width), height: Math.ceil(height), positions: pos };
 }
+
+/** Entradas de la leyenda: los tipos de línea que hay y las marcas de la correlación. */
+function legendEntries(model) {
+  const physical = model.links.some((l) => l.kind === 'physical' || l.kind === 'physical-probable');
+  return [
+    ...(physical ? ['physical', 'physical-probable'] : []),
+    ...(model.layer === 'physical' ? [] : ['logical']),
+    'inferred',
+    'unknown',
+    ...(model.links.some((l) => l.evidenceClass === 'corroborated') ? ['mark-corroborated'] : []),
+    ...(model.links.some(hasAlarm) ? ['mark-discrepancy'] : []),
+  ];
+}
+const hasAlarm = (l) => (l.discrepancies ?? []).some((d) => ALARMING.has(d.status));
+
+/** Datos del equipo leído para el mapa: identificación, funciones y gateways que aloja. */
+function deviceIntel(x, gateways) {
+  return {
+    vendor: x.vendor,
+    model: x.model,
+    firmware: x.firmware,
+    os: x.os,
+    modelCertainty: x.identity?.model?.certainty ?? null,
+    functions: x.functions,
+    adapter: x.adapter?.name ?? null,
+    gateways,
+  };
+}
+
+export const EVIDENCE_LABEL = Object.freeze({ corroborated: 'corroborado', confirmed: 'confirmado', inferred: 'inferido', unknown: 'desconocido' });
 
 /** Líneas del encabezado de un segmento o grupo: [título, ...subtítulos]. */
 function headerLines(c) {
@@ -271,7 +380,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** Colores del tema claro (exportación); la app los reemplaza por CSS en el tema oscuro. */
-const COLORS = { bg: '#ffffff', text: '#1b2430', muted: '#5b6573', border: '#c9d1db', node: '#f4f6f9', self: '#e3edfb', gateway: '#e8f4ec', accent: '#1f5fbf', link: '#5b6573', unknown: '#9aa3ae' };
+const COLORS = { bg: '#ffffff', text: '#1b2430', muted: '#5b6573', border: '#c9d1db', node: '#f4f6f9', self: '#e3edfb', gateway: '#e8f4ec', accent: '#1f5fbf', link: '#5b6573', unknown: '#9aa3ae', warn: '#b26a00' };
 
 /**
  * @param {object} model   buildTopologyModel
@@ -302,7 +411,19 @@ export function renderTopologySvg(model, layout, { title, generatedAt = null }) 
       // Enlace entre dos equipos (SNMP): curva por debajo de los dos, para no tapar los recuadros de la misma fila.
       const yLow = Math.max(ca.bottom, cb.bottom);
       const dip = 22 + Math.min(40, Math.abs(ca.x - cb.x) / 8);
-      out.push(`<path class="tm-link tm-link-${l.kind}" d="M ${ca.x} ${ca.bottom} C ${ca.x} ${yLow + dip}, ${cb.x} ${yLow + dip}, ${cb.x} ${cb.bottom}" fill="none" ${attrs}>${title}</path>`);
+      const d = `M ${ca.x} ${ca.bottom} C ${ca.x} ${yLow + dip}, ${cb.x} ${yLow + dip}, ${cb.x} ${cb.bottom}`;
+      const alarm = hasAlarm(l);
+      const label = `${s.label}, ${EVIDENCE_LABEL[l.evidenceClass] ?? ''}${alarm ? ', con discrepancias' : ''}: ${l.basis}`;
+      // Seleccionable (15.6.2): el grupo lleva el id del enlace y un trazo invisible más ancho para el clic.
+      out.push(`<g class="tm-link-group${l.evidenceClass === 'corroborated' ? ' tm-corroborated' : ''}${alarm ? ' tm-discrepancy' : ''}" data-link-id="${esc(l.id)}" tabindex="0" aria-label="${esc(label)}">`);
+      out.push(`<path class="tm-link tm-link-${l.kind}" d="${d}" fill="none" ${attrs}>${title}</path>`);
+      out.push(`<path class="tm-link-hit" d="${d}" fill="none" stroke="transparent" stroke-width="12"/>`);
+      // Punto medio de la curva (Bézier cúbica en t = 0,5), para las marcas.
+      const mx = (ca.x + cb.x) / 2;
+      const my = (ca.bottom + cb.bottom + 6 * (yLow + dip)) / 8;
+      if (l.evidenceClass === 'corroborated') out.push(`<circle class="tm-mark-corroborated" cx="${mx}" cy="${my}" r="5" fill="${COLORS.accent}"/>`);
+      if (alarm) out.push(`<g class="tm-mark-discrepancy"><circle cx="${mx + 14}" cy="${my}" r="7" fill="${COLORS.warn}"/><text x="${mx + 14}" y="${my + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">!</text></g>`);
+      out.push('</g>');
     } else out.push(`<line class="tm-link tm-link-${l.kind}" x1="${ca.x}" y1="${ca.bottom}" x2="${cb.x}" y2="${cb.top}" ${attrs}>${title}</line>`);
   }
   out.push('</g>');
@@ -336,8 +457,9 @@ export function renderTopologySvg(model, layout, { title, generatedAt = null }) 
     const fill = n.kind === 'gateway' ? COLORS.gateway : n.isSelf ? COLORS.self : COLORS.node;
     const typeText = `${TYPE_LABEL[n.type] ?? n.type}${n.typeOrigin === 'user' ? ' (usuario)' : n.typeCertainty ? ` · ${CERTAINTY_LABEL[n.typeCertainty]}` : ''}`;
     const line1 = n.isSelf ? `${n.ip} · este equipo` : n.ip;
-    const aria = [n.name, n.ip, n.isSelf ? 'este equipo' : null, n.kind === 'gateway' ? 'gateway' : null, typeText, n.mac ? `MAC ${n.mac}` : null, n.isNew ? 'nuevo en el último relevamiento' : null, n.approved === false ? 'no está en la línea base' : null].filter(Boolean).join(', ');
-    out.push(`<g class="tm-node tm-${n.kind}${n.isSelf ? ' tm-self' : ''}${n.isNew ? ' tm-new-device' : ''}${n.approved === false ? ' tm-unknown' : ''}" data-node-id="${esc(n.id)}" data-type="${esc(n.type)}" tabindex="0" aria-label="${esc(aria)}">`);
+    const vendorText = n.intel ? [n.intel.vendor, n.intel.model].filter(Boolean).join(' ') : '';
+    const aria = [n.name, n.ip, n.isSelf ? 'este equipo' : null, n.kind === 'gateway' ? 'gateway' : null, typeText, vendorText || null, n.mac ? `MAC ${n.mac}` : null, n.isNew ? 'nuevo en el último relevamiento' : null, n.approved === false ? 'no está en la línea base' : null, n.dimmed ? 'no se vio en la VLAN elegida' : null].filter(Boolean).join(', ');
+    out.push(`<g class="tm-node tm-${n.kind}${n.isSelf ? ' tm-self' : ''}${n.isNew ? ' tm-new-device' : ''}${n.approved === false ? ' tm-unknown' : ''}${n.dimmed ? ' tm-dim' : ''}"${n.dimmed ? ' opacity="0.35"' : ''} data-node-id="${esc(n.id)}" data-type="${esc(n.type)}" tabindex="0" aria-label="${esc(aria)}">`);
     out.push(`<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="8" fill="${fill}" stroke="${n.kind === 'gateway' ? COLORS.accent : COLORS.border}" stroke-width="${n.kind === 'gateway' ? 2 : 1}"/>`);
     out.push(`<text class="tm-title" x="${p.x + 10}" y="${p.y + 18}" font-size="12" font-weight="600" fill="${COLORS.text}">${esc(cut(line1, 26))}</text>`);
     out.push(`<text class="tm-sub" x="${p.x + 10}" y="${p.y + 34}" font-size="11" fill="${COLORS.muted}">${esc(cut(n.name ?? (n.mac ? n.mac : 'Sin nombre'), 28))}</text>`);
@@ -351,7 +473,19 @@ export function renderTopologySvg(model, layout, { title, generatedAt = null }) 
   const ly = layout.height - LAYOUT.legendH + 18;
   out.push(`<g class="tm-legend" aria-hidden="true">`);
   let lx = LAYOUT.margin;
-  for (const kind of [...(model.links.some((l) => l.kind === 'physical' || l.kind === 'physical-probable') ? ['physical', 'physical-probable'] : []), 'logical', 'inferred', 'unknown']) {
+  for (const kind of legendEntries(model)) {
+    if (kind === 'mark-corroborated') {
+      out.push(`<circle class="tm-mark-corroborated" cx="${lx + 18}" cy="${ly}" r="5" fill="${COLORS.accent}"/>`);
+      out.push(`<text class="tm-sub" x="${lx + 44}" y="${ly + 4}" font-size="11" fill="${COLORS.muted}">Corroborado (2 fuentes)</text>`);
+      lx += 170;
+      continue;
+    }
+    if (kind === 'mark-discrepancy') {
+      out.push(`<g class="tm-mark-discrepancy"><circle cx="${lx + 18}" cy="${ly}" r="7" fill="${COLORS.warn}"/><text x="${lx + 18}" y="${ly + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">!</text></g>`);
+      out.push(`<text class="tm-sub" x="${lx + 44}" y="${ly + 4}" font-size="11" fill="${COLORS.muted}">Con discrepancias</text>`);
+      lx += 170;
+      continue;
+    }
     const s = LINK_STYLE[kind];
     out.push(`<line class="tm-link tm-link-${kind}" x1="${lx}" y1="${ly}" x2="${lx + 36}" y2="${ly}" stroke="${kind === 'unknown' ? COLORS.unknown : COLORS.link}" stroke-width="${s.width}"${s.dash ? ` stroke-dasharray="${s.dash}"` : ''}/>`);
     out.push(`<text class="tm-sub" x="${lx + 44}" y="${ly + 4}" font-size="11" fill="${COLORS.muted}">${esc(s.label)}</text>`);

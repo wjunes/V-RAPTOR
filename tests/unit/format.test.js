@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatMbps, formatDateTime, formatLinkSpeed, parseSpeedInput, speedToInput } from '../../src/renderer/js/lib/format.js';
+import { formatMbps, formatDateTime, formatLinkSpeed, parseSpeedInput, speedToInput, vlanRanges } from '../../src/renderer/js/lib/format.js';
 
 test('formatMbps ajusta decimales a la magnitud y usa coma decimal', () => {
   assert.equal(formatMbps(7.456), '7,46');
@@ -46,4 +46,11 @@ test('parseSpeedInput rechaza texto, negativos, notación y fuera de rango', () 
 
 test('speedToInput es inverso de parseSpeedInput', () => {
   for (const v of [300, 7.5, null]) assert.deepEqual(parseSpeedInput(speedToInput(v)), { ok: true, value: v });
+});
+
+test('VLAN en rangos (15.6.2)', () => {
+  assert.equal(vlanRanges([1, 2, 3, 10, 20, 21]), '1-3, 10, 20-21');
+  assert.equal(vlanRanges([5]), '5');
+  assert.equal(vlanRanges([]), '');
+  assert.equal(vlanRanges(null), '');
 });

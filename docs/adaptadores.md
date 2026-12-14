@@ -285,6 +285,8 @@ Las rutas `reject` y `blackhole` no cuentan.
 
 La diferencia entre la VLAN que declaró el usuario y la observada sigue en la segmentación (`vlan-mismatch`, fase 12).
 
+**En el inventario y el mapa (15.6.2).** `topo:listDevices` agrega a cada equipo leído un resumen (`intel`): identificación con fuente y certeza, adaptador, capacidades, antigüedad de la tabla de reenvío, interfaces unificadas y VLAN. `buildTopologyModel` recibe la correlación y, por cada pareja de equipos del inventario, suma a los enlaces LLDP y CDP de `applySnmp` su clase de evidencia (confirmada si la correlación no tiene el enlace), tipo, troncal, evidencias y discrepancias; los enlaces que salen solo de la tabla de reenvío quedan como inferidos. El mapa marca solo las discrepancias abiertas o revisadas.
+
 ## 10. Cómo agregar un fabricante
 
 1. Si el fabricante no está en `enterprises.js`, agregar su número copiado del registro de IANA y actualizar la fecha.

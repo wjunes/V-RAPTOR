@@ -20,8 +20,8 @@ import { api } from '../api.js';
 import { el } from '../dom.js';
 import { errorState, infoAlert } from '../components/states.js';
 import { metricCard, toneBadge } from '../components/metric-card.js';
-import { formatDateTime, formatMs } from '../lib/format.js';
-import { CERTAINTY, CHANGE_KIND, CRITICALITY, DEVICE_TYPE, DISCOVERY_STAGE, SNMP_VERSION, TEST_STATUS, labelOf, toneOf, portsText } from '../lib/labels.js';
+import { formatDateTime, formatMs, vlanRanges } from '../lib/format.js';
+import { CERTAINTY, CHANGE_KIND, CRITICALITY, DEVICE_TYPE, DISCOVERY_STAGE, SNMP_VERSION, TEST_STATUS, labelOf, toneOf, portsText, CAPABILITY, CAPABILITY_STATE, IDENTITY_FIELD, INTERFACE_CLASS, PORT_MODE } from '../lib/labels.js';
 import { createMapPanel } from './topology-map.js';
 import { createSegmentsPanel } from './topology-segments.js';
 import { createPlannerPanel } from './topology-planner.js';
@@ -132,6 +132,18 @@ function snmpCell(d, onShowReading) {
   return parts.length ? parts : '—';
 }
 
+/** Fabricante y modelo leídos por SNMP (15.6.2), con la certeza del modelo. */
+function vendorCell(d) {
+  const x = d.intel;
+  if (!x) return '—';
+  const name = [x.vendor, x.model].filter(Boolean).join(' ');
+  const extra = [x.firmware ? `firmware ${x.firmware}` : null, x.os].filter(Boolean).join(' · ');
+  return [
+    name ? el('div', {}, name, ' ', x.identity?.model ? certaintyBadge(x.identity.model.certainty) : null) : el('span', { class: 'field-hint', text: 'Sin identificar' }),
+    extra ? el('div', { class: 'field-hint', text: extra }) : null,
+  ];
+}
+
 /** Línea base (fase 13.3): aprobado, desconocido o, si la red no tiene línea base, sin dato. */
 function baselineCell(d) {
   const a = d.monitor?.approved;
@@ -157,7 +169,7 @@ function inventoryTable(devices, ports, onEdit, onShowReading) {
       'table',
       { class: 'data-table', id: 'topo-inventory' },
       el('caption', { class: 'visually-hidden', text: 'Inventario de equipos relevados' }),
-      el('thead', {}, el('tr', {}, ['IP', 'MAC', 'Nombre', 'Tipo y criticidad', 'Línea base', 'Cambios', 'Sistema estimado', 'Segmento', 'Switch y puerto (SNMP)', 'Servicios abiertos', 'Respuesta', 'Evidencias', 'Visto por última vez'].map((h) => el('th', { scope: 'col', text: h })))),
+      el('thead', {}, el('tr', {}, ['IP', 'MAC', 'Nombre', 'Tipo y criticidad', 'Línea base', 'Cambios', 'Sistema estimado', 'Fabricante y modelo (SNMP)', 'Segmento', 'Switch y puerto (SNMP)', 'Servicios abiertos', 'Respuesta', 'Evidencias', 'Visto por última vez'].map((h) => el('th', { scope: 'col', text: h })))),
       el(
         'tbody',
         {},
@@ -181,6 +193,7 @@ function inventoryTable(devices, ports, onEdit, onShowReading) {
             el('td', {}, baselineCell(d)),
             el('td', { class: 'wrap' }, changesCell(d)),
             el('td', {}, d.inferredOs ? [d.inferredOs, ' ', certaintyBadge(d.inferredOsCertainty)] : '—'),
+            el('td', { class: 'wrap' }, vendorCell(d)),
             el('td', { class: 'wrap', text: d.segmentLabel ?? '—' }),
             el('td', { class: 'wrap' }, snmpCell(d, onShowReading)),
             el('td', { class: 'wrap', text: portsText(d.openPorts.map((p) => `${p} ${service.get(p) ?? ''}`.trim()), d.tcpProbed) ?? '—' }),
@@ -427,7 +440,20 @@ export async function render({ signal }) {
               ['Estado de la lectura', `${dev.status}${dev.truncated ? ' · se alcanzó el límite de valores' : ''}`],
             ].flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v ?? '—' })]),
           ),
-          table('Interfaces', ['Índice', 'Nombre', 'Alias', 'Estado', 'Velocidad', 'MAC'], (dev.interfaces ?? []).slice(0, 200).map((i) => [String(i.index), i.name ?? i.descr, i.alias, [i.adminStatus, i.operStatus].filter(Boolean).join(' / '), i.speedMbps != null ? `${i.speedMbps} Mbps` : null, i.mac])),
+          ...intelSections(d.intel),
+          d.intel
+            ? table('Interfaces', ['Índice', 'Nombre', 'Clase', 'Estado', 'Velocidad y dúplex', 'Modo', 'VLAN nativa', 'VLAN permitidas', 'Errores y descartes'], d.intel.interfaces.slice(0, 200).map((i) => [
+                String(i.index),
+                [i.name, i.alias].filter(Boolean).join(' · '),
+                i.class ? labelOf(INTERFACE_CLASS, i.class) : null,
+                [i.adminStatus, i.operStatus].filter(Boolean).join(' / '),
+                [i.speedMbps != null ? `${i.speedMbps} Mbps` : null, i.duplex && i.duplex !== 'unknown' ? (i.duplex === 'full' ? 'dúplex completo' : 'dúplex medio') : null].filter(Boolean).join(', ') || null,
+                i.mode ? labelOf(PORT_MODE, i.mode) : null,
+                i.nativeVlan != null ? String(i.nativeVlan) : null,
+                vlanRanges(i.allowedVlans) || null,
+                i.errors ? `entrada ${i.errors.inErrors ?? '?'} / ${i.errors.inDiscards ?? '?'} · salida ${i.errors.outErrors ?? '?'} / ${i.errors.outDiscards ?? '?'}` : null,
+              ]))
+            : table('Interfaces', ['Índice', 'Nombre', 'Alias', 'Estado', 'Velocidad', 'MAC'], (dev.interfaces ?? []).slice(0, 200).map((i) => [String(i.index), i.name ?? i.descr, i.alias, [i.adminStatus, i.operStatus].filter(Boolean).join(' / '), i.speedMbps != null ? `${i.speedMbps} Mbps` : null, i.mac])),
           table('VLAN', ['VLAN', 'Nombre', 'Puertos sin etiqueta', 'Puertos con etiqueta'], (dev.vlans ?? []).map((v) => [String(v.id), v.name, v.untaggedPorts.join(', '), v.egressPorts.filter((p) => !v.untaggedPorts.includes(p)).join(', ')])),
           table('Vecinos', ['Protocolo', 'Puerto local', 'Nombre', 'Puerto remoto', 'Dirección o chasis'], neighbors),
           el('p', { class: 'field-hint', text: `Tabla de reenvío: ${dev.fdb?.length ?? 0} entrada(s). Tabla ARP: ${dev.arp?.length ?? 0} entrada(s). Direcciones propias: ${(dev.addresses ?? []).map((a) => `${a.ip}${a.prefix != null ? `/${a.prefix}` : ''}`).join(', ') || '—'}.` }),
@@ -439,6 +465,34 @@ export async function render({ signal }) {
       readingSlot.replaceChildren(errorState(err, { title: 'No se pudo leer la consulta SNMP' }));
     }
   };
+
+  /** Identificación con su fuente y certeza, adaptador y perfil de capacidades (15.6.2). */
+  function intelSections(x) {
+    if (!x) return [];
+    const ident = Object.entries(IDENTITY_FIELD).map(([k, label]) => {
+      const f = x.identity?.[k];
+      return [el('dt', { text: label }), el('dd', {}, f ? [f.value, ' ', certaintyBadge(f.certainty), el('span', { class: 'field-hint', text: ` (${f.source}${f.others?.length ? `; otras fuentes: ${f.others.map((o) => `${o.value} (${o.source})`).join(', ')}` : ''})` })] : '—')];
+    });
+    const caps = x.capabilities ?? [];
+    return [
+      el('h3', { text: 'Identificación' }),
+      el('dl', { class: 'kv' }, ...ident.flat(), el('dt', { text: 'Adaptador' }), el('dd', { text: x.adapter ? `${x.adapter.name}${x.adapter.fallback ? ' (falló el del fabricante; se usó el genérico)' : ''}` : '—' })),
+      caps.length
+        ? el(
+            'div',
+            { class: 'table-wrap' },
+            el(
+              'table',
+              { class: 'data-table' },
+              el('caption', { text: 'Perfil de capacidades' }),
+              el('thead', {}, el('tr', {}, ['Capacidad', 'Estado', 'Motivo', 'Fuente'].map((h) => el('th', { scope: 'col', text: h })))),
+              el('tbody', {}, caps.map((c) => el('tr', {}, el('th', { scope: 'row', text: labelOf(CAPABILITY, c.id) }), el('td', {}, toneBadge(labelOf(CAPABILITY_STATE, c.state), toneOf(CAPABILITY_STATE, c.state))), el('td', { class: 'wrap', text: c.reason || '—' }), el('td', { class: 'wrap', text: c.source ?? '—' })))),
+            ),
+          )
+        : null,
+      x.fdbAge?.historical ? el('p', { class: 'field-hint', text: `La tabla de reenvío de esta lectura tiene ${x.fdbAge.ageDays} día(s): sus ubicaciones son históricas.` }) : null,
+    ];
+  }
 
   const paintNetworks = () => {
     networkSelect.replaceChildren(...(networks.length ? networks.map((n) => el('option', { value: String(n.id), selected: n.id === networkId, text: n.client ? `${n.name} · ${n.client}` : n.name })) : [el('option', { value: '', text: '— Registre una red —' })]));

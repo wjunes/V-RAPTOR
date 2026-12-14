@@ -468,6 +468,13 @@ select.input { padding-right: 28px; }
 .topo-svg [data-node-id]:focus-visible > rect,
 .topo-svg .tm-selected > rect { stroke: var(--focus); stroke-width: 3; }
 .topo-svg .tm-match > rect { stroke: var(--warn); stroke-width: 3; }
+/* Enlaces entre equipos (15.6.2): seleccionables, con marcas de «corroborado» y de discrepancias. */
+.topo-svg [data-link-id] { cursor: pointer; }
+.topo-svg [data-link-id]:focus { outline: none; }
+.topo-svg [data-link-id]:focus-visible .tm-link,
+.topo-svg .tm-link-group.tm-selected .tm-link { stroke: var(--focus); stroke-width: 4; }
+.topo-svg .tm-mark-corroborated { fill: var(--accent); }
+.topo-svg .tm-mark-discrepancy circle { fill: var(--warn); }
 
 /* Segmentación (bloque 5) */
 .finding-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }

@@ -247,3 +247,98 @@ test('IPC (fase 13.3): comparación, línea base y avisos con esquema cerrado', 
     { networkId: 1, fingerprint: `tipo:${'x'.repeat(300)}`, status: 'reviewed', note: null },
   ]) assert.throws(() => SCHEMAS.setDiscrepancyStatus(bad), undefined, JSON.stringify(bad));
 });
+
+// Fase 15, bloque 15.6.2: el mapa con la correlación (muestra sintética, no capturada de un equipo real).
+const SW1 = dev('192.168.0.2', { inferredType: 'network', snmp: { vlans: [{ vlan: 1 }, { vlan: 20 }] } });
+const SW2 = dev('192.168.0.3', { inferredType: 'network', snmp: { vlans: [{ vlan: 1 }] } });
+const AP = dev('192.168.0.4', { inferredType: 'network', snmp: { vlans: [{ vlan: 30 }] } });
+const INTEL_DEVICES = [SW1, SW2, AP];
+const end = (d, port) => ({ deviceId: d.id, ip: d.ip, port, ifIndex: 1 });
+const SNMP = {
+  available: true,
+  unsurveyed: [],
+  notInInventory: [],
+  links: [
+    { from: end(SW1, 'ge-0/0/1'), to: end(SW2, 'Gi0/1'), kind: 'physical', certainty: 'confirmed', source: 'lldp', basis: 'LLDP' },
+    { from: end(SW2, 'Gi0/2'), to: end(AP, null), kind: 'physical', certainty: 'probable', source: 'fdb', basis: 'FDB' },
+  ],
+};
+const disc = (status) => ({ fingerprint: `link-speed-mismatch:${SW1.ip}:1|${SW2.ip}:1`, kind: 'link-speed-mismatch', devices: [SW1.ip, SW2.ip], title: 'Velocidad distinta', a: { source: 'snmp', value: 1000 }, b: { source: 'snmp', value: 100 }, observedAt: RUN.startedAt, status, note: null, statusUpdatedAt: null });
+const intelWith = (status) => ({
+  devices: [{ ip: SW1.ip, deviceId: SW1.id, vendor: 'Juniper', model: 'EX2300', firmware: '21.4', os: 'Junos', functions: ['switch'], adapter: { id: 'juniper', name: 'Juniper' }, identity: { model: { certainty: 'confirmed' } } }],
+  links: [{ key: 'k1', a: end(SW1, 'ge-0/0/1'), b: end(SW2, 'Gi0/1'), type: 'trunk', evidenceClass: 'corroborated', certainty: 'confirmed', trunk: { allowedVlans: [1, 20], nativeVlans: [1], bothEnds: true }, evidence: [{ source: 'lldp', method: 'snmp', origin: SW1.ip, runId: 1, observedAt: RUN.startedAt, detail: 'x' }], discrepancies: [disc(status).fingerprint] }],
+  unknownPorts: [{ ip: SW2.ip }],
+  logical: { gateways: [{ deviceId: SW1.id, ip: '192.168.20.1', prefix: 24, interface: 'irb.20', vlan: 20, vlanCertainty: 'confirmed' }], routed: [] },
+  discrepancies: [disc(status)],
+});
+const intelModel = (status, filter = {}) => buildTopologyModel({ devices: INTEL_DEVICES, runs: [RUN], snmp: SNMP, intel: intelWith(status) }, filter);
+
+test('mapa (15.6.2): clase de evidencia, troncal y discrepancias en los enlaces', () => {
+  const m = intelModel('open');
+  const lldp = m.links.find((l) => l.source === 'lldp');
+  const fdb = m.links.find((l) => l.source === 'fdb');
+  assert.equal(lldp.id, 'l:1');
+  assert.equal(lldp.evidenceClass, 'corroborated');
+  assert.equal(lldp.linkType, 'trunk');
+  assert.deepEqual(lldp.trunk.allowedVlans, [1, 20]);
+  assert.equal(lldp.discrepancies.length, 1);
+  assert.equal(lldp.discrepancies[0].status, 'open');
+  // La tabla de reenvío sola es indirecta: inferido, sin datos de la correlación.
+  assert.equal(fdb.evidenceClass, 'inferred');
+  assert.equal(fdb.trunk, null);
+  assert.deepEqual(m.intel, { discrepancies: 1, unknownPorts: 1 });
+  assert.deepEqual(m.allObservedVlans, [1, 20, 30]);
+  const sw1 = m.nodes.find((n) => n.deviceId === SW1.id);
+  assert.equal(sw1.intel.vendor, 'Juniper');
+  assert.equal(sw1.intel.gateways[0].vlan, 20);
+  assert.deepEqual(sw1.observedVlans, [1, 20]);
+  assert.equal(m.nodes.find((n) => n.deviceId === AP.id).intel, null);
+
+  const svg = renderTopologySvg(m, layoutTopology(m), { title: 'x' });
+  assert.match(svg, /data-link-id="l:1"/);
+  assert.match(svg, /tm-corroborated/);
+  assert.match(svg, /tm-mark-discrepancy/);
+  assert.doesNotMatch(svg, /style=|<script/i);
+
+  // Una discrepancia dada por esperada o falsa no se marca ni se cuenta.
+  for (const s of ['expected', 'false-positive']) {
+    const q = intelModel(s);
+    assert.equal(q.intel.discrepancies, 0);
+    assert.doesNotMatch(renderTopologySvg(q, layoutTopology(q), { title: 'x' }), /<g[^>]*tm-discrepancy/);
+  }
+  // Sin correlación (sin SNMP): enlaces LLDP confirmados y nada más.
+  const plain = buildTopologyModel({ devices: INTEL_DEVICES, runs: [RUN], snmp: SNMP });
+  assert.equal(plain.links.find((l) => l.source === 'lldp').evidenceClass, 'confirmed');
+  assert.equal(plain.intel, null);
+});
+
+test('mapa (15.6.2): capas física y lógica, y VLAN observada con atenuación', () => {
+  const phys = intelModel('open', { layer: 'physical' });
+  assert.ok(phys.links.length > 0 && phys.links.every((l) => l.source));
+  const logical = intelModel('open', { layer: 'logical' });
+  assert.ok(logical.links.length > 0 && logical.links.every((l) => !l.source));
+  assert.equal(logical.snmp.links, 0);
+  assert.equal(intelModel('open', { layer: 'otra' }).layer, null);
+
+  const v20 = intelModel('open', { observedVlan: 20 });
+  assert.equal(v20.observedVlan, 20);
+  assert.deepEqual(v20.links.filter((l) => l.source).map((l) => l.source), ['lldp']);
+  assert.equal(v20.nodes.find((n) => n.deviceId === AP.id).dimmed, true);
+  assert.equal(v20.nodes.find((n) => n.deviceId === SW2.id).dimmed, false);
+  const svg = renderTopologySvg(v20, layoutTopology(v20), { title: 'x' });
+  assert.match(svg, /tm-dim/);
+
+  // VLAN 30: solo la vio el AP; el enlace FDB SW2-AP la lleva por su extremo.
+  const v30 = intelModel('open', { observedVlan: 30 });
+  assert.deepEqual(v30.links.filter((l) => l.source).map((l) => l.source), ['fdb']);
+  assert.equal(v30.nodes.find((n) => n.deviceId === SW1.id).dimmed, true);
+});
+
+test('IPC (15.6.2): capa y VLAN observada en el filtro del mapa', () => {
+  const base = { types: null, segments: null };
+  assert.doesNotThrow(() => SCHEMAS.getMap({ networkId: 1, filter: { ...base, layer: 'physical', observedVlan: 20 } }));
+  assert.doesNotThrow(() => SCHEMAS.getMap({ networkId: 1, filter: { ...base, layer: null, observedVlan: null } }));
+  for (const f of [{ layer: 'fisica' }, { observedVlan: 0 }, { observedVlan: 4095 }, { observedVlan: '20' }, { observedVlan: 1.5 }]) {
+    assert.throws(() => SCHEMAS.getMap({ networkId: 1, filter: { ...base, ...f } }), (e) => e.code === 'E_INVALID_ARG', JSON.stringify(f));
+  }
+});

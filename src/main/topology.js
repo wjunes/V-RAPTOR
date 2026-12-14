@@ -300,7 +300,8 @@ export function createTopologyService({
     const network = requireNetwork(networkId);
     const { devices: base, model: snmp } = currentDevices(networkId);
     const devices = withMonitor(networkId, base);
-    const model = buildTopologyModel({ devices, runs: repo.listRuns(networkId), segments: repo.listSegments(networkId), snmp }, filter);
+    const intel = snmp.available ? intelOf(networkId, base) : null;
+    const model = buildTopologyModel({ devices, runs: repo.listRuns(networkId), segments: repo.listSegments(networkId), snmp, intel }, filter);
     const layout = layoutTopology(model);
     const title = `Topología lógica: ${network.name}${network.client ? ` (${network.client})` : ''}`;
     return { network, model, layout, svg: renderTopologySvg(model, layout, { title, generatedAt: now().toISOString() }) };
@@ -923,12 +924,15 @@ export function createTopologyService({
   }
 
   function listDevicesWithSegment({ networkId }) {
-    const devices = withMonitor(networkId, currentDevices(networkId).devices);
+    const { devices: base, model: snmp } = currentDevices(networkId);
+    const devices = withMonitor(networkId, base);
+    // Lo leído de cada equipo consultado (15.6.2): identificación, capacidades e interfaces.
+    const intel = snmp.available ? new Map(intelOf(networkId, base).devices.filter((x) => x.deviceId !== null).map((x) => [x.deviceId, x])) : new Map();
     const derived = deriveSegments({ devices, runs: repo.listRuns(networkId), stored: repo.listSegments(networkId) });
     const containers = new Map([...derived.segments.values()].map((s) => [s.id, { ...s, kind: 'segment' }]).concat([...derived.groups.values()].map((g) => [g.id, g])));
     return devices.map((d) => {
       const c = containers.get(derived.assignment.get(d.id));
-      return { ...d, segmentId: c?.id ?? null, segmentLabel: c ? containerLabel(c) : null, vlanId: c?.vlanId ?? null };
+      return { ...d, segmentId: c?.id ?? null, segmentLabel: c ? containerLabel(c) : null, vlanId: c?.vlanId ?? null, intel: inventoryIntel(intel.get(d.id)) };
     });
   }
 
@@ -1382,5 +1386,45 @@ export function createTopologyService({
     },
     listDevices: listDevicesWithSegment,
     listRuns: ({ networkId }) => repo.listRuns(networkId),
+  };
+}
+
+/**
+ * Lo que el inventario muestra de un equipo leído por SNMP (15.6.2): identificación con su fuente
+ * y certeza, perfil de capacidades, interfaces del modelo unificado, VLAN y antigüedad de la tabla
+ * de reenvío. Sin contadores de tráfico por interfaz más que los de errores.
+ */
+function inventoryIntel(x) {
+  if (!x) return null;
+  return {
+    observedAt: x.observedAt,
+    adapter: x.adapter ? { id: x.adapter.id, name: x.adapter.name, fallback: x.adapter.fallback ?? null } : null,
+    vendor: x.vendor,
+    model: x.model,
+    firmware: x.firmware,
+    os: x.os,
+    serial: x.serial,
+    identity: x.identity,
+    functions: x.functions,
+    vendorDetails: x.vendorDetails,
+    capabilities: x.capabilities,
+    fdbAge: x.fdbAge,
+    interfaces: x.interfaces.map((i) => ({
+      index: i.index,
+      name: i.name ?? i.descr,
+      alias: i.alias,
+      class: i.class,
+      adminStatus: i.adminStatus,
+      operStatus: i.operStatus,
+      speedMbps: i.speedMbps,
+      duplex: i.duplex,
+      mtu: i.mtu,
+      mode: i.mode,
+      nativeVlan: i.nativeVlan,
+      allowedVlans: i.allowedVlans,
+      aggregateIndex: i.aggregateIndex,
+      errors: i.counters ? { inErrors: i.counters.inErrors, outErrors: i.counters.outErrors, inDiscards: i.counters.inDiscards, outDiscards: i.counters.outDiscards } : null,
+    })),
+    vlans: x.vlans,
   };
 }

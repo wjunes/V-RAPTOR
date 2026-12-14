@@ -65,3 +65,21 @@ export function parseSpeedInput(text, { min = 0.01, max = 100000 } = {}) {
 export function speedToInput(value) {
   return value === null || value === undefined ? '' : String(value).replace('.', ',');
 }
+
+/** VLAN en rangos: [1, 2, 3, 10] → «1-3, 10». */
+export function vlanRanges(list) {
+  if (!Array.isArray(list) || !list.length) return '';
+  const out = [];
+  let start = list[0];
+  let prev = list[0];
+  for (const v of [...list.slice(1), null]) {
+    if (v === prev + 1) {
+      prev = v;
+      continue;
+    }
+    out.push(start === prev ? String(start) : `${start}-${prev}`);
+    start = v;
+    prev = v;
+  }
+  return out.join(', ');
+}

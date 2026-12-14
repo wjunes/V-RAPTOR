@@ -75,6 +75,9 @@ const mapFilter = object({
   segments: nullable(arrayOf(segmentId, { maxLength: 200 })),
   vlans: optional(nullable(arrayOf(integer({ min: 0, max: 4094 }), { maxLength: 200 }))),
   unknownOnly: optional(boolean()),
+  // Desde 15.6.2: capa (física o lógica) y VLAN observada.
+  layer: optional(nullable(oneOf(['physical', 'logical']))),
+  observedVlan: optional(nullable(integer({ min: 1, max: 4094 }))),
 });
 // Identidad de un equipo en la línea base: 'mac:<MAC>' o 'ip:<IP>'.
 const identity = string({ minLength: 5, maxLength: 60, pattern: /^(mac|ip):[0-9A-Fa-f.:]+$/ });
