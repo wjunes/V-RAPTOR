@@ -7,8 +7,9 @@
  * 1. `sysObjectID`: el número de empresa da el fabricante (tabla de enterprises.js). Confirmado.
  * 2. ENTITY-MIB: modelo, versiones de software y de firmware, número de serie y fabricante del
  *    chasis. Confirmado (lo informa el equipo en un objeto estructurado).
- * 3. `sysDescr`: solo si el adaptador del fabricante lo interpreta (desde 15.5), en
- *    `identityHints`. Siempre probable.
+ * 3. El adaptador del fabricante (desde 15.5), en `identityHints`: lo que interpreta de `sysDescr`
+ *    es siempre probable; lo que lee de un objeto de su MIB (`certainty: 'confirmed'` con una
+ *    fuente `snmp:<MIB>`) es confirmado.
  * 4. API (desde 1.7.0).
  *
  * Si dos fuentes no coinciden, el valor de la primera queda como el del campo y la otra en
@@ -60,9 +61,14 @@ export function identify(reading) {
     add('serial', chassis.serial, 'snmp:ENTITY-MIB', 'confirmed');
   }
 
-  // Lo que el adaptador del fabricante interpreta de sysDescr: siempre probable (§5.1).
+  // Lo que aporta el adaptador del fabricante (§5.1): lo interpretado de sysDescr es siempre
+  // probable; un valor leído tal cual de un objeto de la MIB del fabricante (15.5, por ejemplo
+  // `snmp:JUNIPER-MIB`) es confirmado, como ENTITY-MIB.
   for (const h of Array.isArray(r.identityHints) ? r.identityHints : []) {
-    if (h && IDENTITY_FIELDS.includes(h.field)) add(h.field, h.value, typeof h.source === 'string' ? h.source : 'snmp:sysDescr', 'probable');
+    if (!h || !IDENTITY_FIELDS.includes(h.field)) continue;
+    const source = typeof h.source === 'string' && h.source.trim() ? h.source.slice(0, 80) : 'snmp:sysDescr';
+    const fromObject = h.certainty === 'confirmed' && /^snmp:[A-Za-z][A-Za-z0-9-]+$/.test(source) && source !== 'snmp:sysDescr';
+    add(h.field, h.value, source, fromObject ? 'confirmed' : 'probable');
   }
 
   const same = (field, a, b) => {

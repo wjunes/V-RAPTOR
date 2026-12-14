@@ -513,7 +513,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | 15.2 ✔ | **Hecho** (2026-12-13), ver §17. Modelo unificado (§4), normalización de las lecturas viejas, migración v8 (las tablas de §10.1, aunque las de API se usen desde 15.8) | 2 | 1.6.0 |
 | 15.3 ✔ | **Hecho** (2026-12-13), ver §17. Identificación (empresas, ENTITY-MIB) y perfil de capacidades; contexto SNMPv3 en el cliente | 3 | 1.6.0 |
 | 15.4 ✔ | **Hecho** (2026-12-14), ver §17. Analizadores de interfaces, VLAN (cuatro clases, modo de puerto), tabla MAC con antigüedad y rutas | 7, 8, 9 | 1.6.0 |
-| 15.5 | Adaptadores SNMP de Juniper, Fortinet y Cisco (VTP, contextos), e identificación de MikroTik, TP-Link, HPE/Aruba y Ubiquiti | 4, 5, 6 (SNMP) | 1.6.0 |
+| 15.5 ✔ | **Hecho** (2026-12-14), ver §17. Adaptadores SNMP de Juniper, Fortinet y Cisco (VTP, contextos), e identificación de MikroTik, TP-Link, HPE/Aruba y Ubiquiti | 4, 5, 6 (SNMP) | 1.6.0 |
 | 15.6 | Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
 | 15.7 | Validación final, documentación y matriz de compatibilidad; versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
 | 15.8 | Cliente HTTPS de solo lectura, credenciales de API, huellas TLS, servidor de prueba | 4, 5 (API) | 1.7.0 |
@@ -731,3 +731,28 @@ Los 18 criterios del pedido original, con estas precisiones:
   - de integración con el agente local, que ahora tiene datos sintéticos de tipo, MTU, velocidad, estado, contadores de 32 bits, dúplex, VLAN activas con puertos y tres rutas: interfaces, modos, clases de VLAN, VLAN de cada MAC, antigüedad, rutas y los tres hallazgos esperados.
   - La muestra de Counter64 del agente pasó a un OID de la empresa de prueba, para no mezclarse con `ifXTable`.
 - **Resultado:** `npm test` con 567 pruebas: 562 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa.
+
+### 15.5 (2026-12-14)
+
+**Ningún adaptador se probó con un equipo real (N-D8).** Las muestras son sintéticas: se armaron a mano con la forma que documentan las MIB, no se capturaron de un equipo. Los OID se verificaron contra las MIB publicadas por cada fabricante (copia del repositorio de LibreNMS): JUNIPER-MIB (2024-02-06), FORTINET-CORE-MIB, FORTINET-FORTIGATE-MIB (2025-04-04), CISCO-VTP-MIB, CISCO-VLAN-MEMBERSHIP-MIB y MIKROTIK-MIB (2026-07-07).
+
+- **Adaptadores** (`services/intel/adapters/`), detalle en `adaptadores.md` §11:
+  - **Juniper:** número de serie de JUNIPER-MIB (confirmado); modelo y Junos probables; clase de las interfaces por el nombre de Junos (unidades lógicas, `irb`, `ae`, `reth`, `lo0`, túneles); descripción y revisión del chasis;
+  - **Fortinet:** número de serie y FortiOS (confirmados); modo de alta disponibilidad y cantidad de VDOM. El modelo sale de ENTITY-MIB, no de `fgModel`, que tiene un OID por modelo;
+  - **Cisco:** VLAN y su estado por VTP (solo las Ethernet; una suspendida es configurada y no activa), modo de cada interfaz por `vlanTrunkPortDynamicStatus` y `vmVlan`, y la tabla de reenvío de cada VLAN operativa;
+  - **MikroTik** (más que la identificación prevista): RouterOS, número de serie y firmware (confirmados), modelo probable y los vecinos de RouterOS, que reúnen MNDP, CDP y LLDP.
+- **TP-Link, HPE/Aruba y Ubiquiti:** sin adaptador; se identifican por la tabla de empresas y ENTITY-MIB (15.3). Queda documentado que muchos equipos informan el OID de net-snmp (8072) o el de Broadcom (4413), y entonces el fabricante queda sin identificar salvo por ENTITY-MIB.
+- **Lecturas por contexto de VLAN** (§6.3): el núcleo las ejecuta con lo que pide el adaptador (`snmp.contexts`, validado por `contextPlan`, hasta 128 VLAN), después de las tablas del adaptador y antes de las rutas:
+  - con SNMPv3, el contexto `vlan-<id>`; con SNMPv2c, la comunidad indexada `comunidad@<id>`, que el cliente arma solo para esa consulta y no guarda;
+  - un rechazo de la credencial detiene los contextos, no la lectura del equipo; tres VLAN seguidas con error también los detienen;
+  - el resultado queda en la tabla `vlanContexts`. Con datos, la capacidad «Tablas MAC» queda verificada; sin permiso, «No accesible» con el motivo.
+- **Contrato:** las tablas de un adaptador pueden llevar `mib` (para la procedencia y las capacidades), y `normalize` recibe `contexts`. La lectura puede sumar `sources`, `portVlans`, `classHint`, `fdb[].ifIndex`, `vendorNeighbors` y `vendorDetails` (`adaptadores.md` §6).
+- **Identificación:** una pista leída tal cual de la MIB del fabricante (`snmp:<MIB>`, marcada `confirmed`) es confirmada; lo de `sysDescr` sigue siendo probable.
+- **Cambio en el modelo:** las clases de VLAN dan `trunkInterfaces` (`ifIndex`) en lugar de `trunkPorts` (puertos de bridge), porque en Cisco el modo se conoce por interfaz.
+- **Cambio respecto de §3.1:** los `limits` del adaptador se verifican en el contrato pero todavía no se aplican, porque ningún adaptador incluido los declara. Se aplicarán con el primero que los necesite.
+- **Pantalla SNMP:** suma los nombres de las tablas de los adaptadores, «Tablas por VLAN (contextos)» y el motivo de un plan de contextos que falla.
+- **Pruebas:**
+  - unitarias, `tests/unit/intel-adapters.test.js` (10 pruebas): contrato y elección de cada adaptador, plan de contextos, cada adaptador con su muestra, Cisco en el modelo unificado (modos, VLAN, reenvío, capacidades y procedencia) e identificación confirmada o probable;
+  - unitarias, `tests/unit/snmp-collect-contexts.test.js` (4 pruebas), con un cliente falso: comunidad indexada y contexto, rechazo de la credencial, errores seguidos y un plan que falla;
+  - de integración con el agente local: la comunidad indexada se envía de verdad (el agente acepta `comunidad@20` y no la comunidad sola), índices inválidos, y la elección del adaptador por un `sysObjectID` sintético de Juniper, Cisco y MikroTik, con lo estándar leído igual.
+- **Resultado:** `npm test` con 584 pruebas: 579 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa.

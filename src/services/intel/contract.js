@@ -12,16 +12,25 @@
  *   usa 0 y aplica siempre). `identity` = `{ objectId, enterprise, descr }`.
  * - `snmp.scalars`: `{ nombre: OID }` adicionales a los estándar (se leen con un GET aparte).
  * - `snmp.tables`: tablas propias, con la forma de services/snmp/mibs.js (`key`, `columns`,
- *   opcionales `fallbackFor`, `skipIfData`). Sus `key` no pueden repetir las estándar.
+ *   opcionales `fallbackFor`, `skipIfData` y `mib`, el nombre de la MIB para la procedencia).
+ *   Sus `key` no pueden repetir las estándar.
  * - `normalize(raw)` → datos normalizados. Función pura: recibe `{ scalars, walks }`.
  * - Opcionales: `snmp.contexts` (función), `capabilities` (función), `api` (rutas solo GET,
  *   desde 15.8) y `limits` (solo más estrictos que los globales, §3.1).
+ *
+ * `snmp.contexts(reading)` (desde 15.5) recibe la lectura interpretada sin los contextos y
+ * devuelve las lecturas por VLAN: `[{ vlan, tables: [{ key, columns }] }]`. El núcleo las hace con
+ * el contexto SNMPv3 `vlan-<vlan>` o, con SNMPv2c, con la comunidad `comunidad@<vlan>`, y se las
+ * pasa a `normalize` en `raw.contexts`. Lo valida `contextPlan`.
  */
 
 const ID = /^[a-z][a-z0-9-]{1,39}$/;
 const OID = /^\d+(\.\d+)+$/;
 const TABLE_KEY = /^[A-Za-z][A-Za-z0-9]{1,63}$/;
-const TABLE_FIELDS = new Set(['key', 'columns', 'fallbackFor', 'skipIfData']);
+const TABLE_FIELDS = new Set(['key', 'columns', 'fallbackFor', 'skipIfData', 'mib']);
+const MIB_NAME = /^[A-Za-z][A-Za-z0-9-]{1,63}$/;
+/** Máximo de lecturas por contexto en un equipo (una por VLAN activa). */
+export const MAX_CONTEXTS = 128;
 const ADAPTER_FIELDS = new Set(['id', 'vendor', 'name', 'version', 'match', 'snmp', 'normalize', 'capabilities', 'api', 'limits']);
 const SNMP_FIELDS = new Set(['scalars', 'tables', 'contexts']);
 /** Límites que un adaptador puede ajustar, solo hacia valores más estrictos. */
@@ -73,6 +82,7 @@ export function checkAdapter(a, { reservedTableKeys = [], reservedScalarOids = [
         if (keys.has(t.key)) errors.push(`tabla ${t.key}: repetida`);
         if (!generic && reservedKeys.has(t.key)) errors.push(`tabla ${t.key}: la clave ya la usa el núcleo`);
         keys.add(t.key);
+        if (t.mib !== undefined && (typeof t.mib !== 'string' || !MIB_NAME.test(t.mib))) errors.push(`tabla ${t.key}: mib inválida`);
         if (!isPlainObject(t.columns) || Object.keys(t.columns).length === 0) errors.push(`tabla ${t.key}: sin columnas`);
         else for (const [c, oid] of Object.entries(t.columns)) if (typeof oid !== 'string' || !OID.test(oid)) errors.push(`tabla ${t.key}.${c}: OID inválido`);
         for (const ref of ['fallbackFor', 'skipIfData']) {
@@ -107,4 +117,24 @@ export function checkAdapter(a, { reservedTableKeys = [], reservedScalarOids = [
 export function matchResult(m) {
   if (!m || !Number.isInteger(m.score) || m.score < 1 || m.score > 100) return null;
   return { score: m.score, reason: typeof m.reason === 'string' ? m.reason.slice(0, 200) : '' };
+}
+
+/**
+ * Valida el resultado de `snmp.contexts()`: lista de `{ vlan, tables }`, con VLAN de 1 a 4094 sin
+ * repetir y tablas con `key` y columnas de OID válidos. Lo inválido se descarta; como máximo
+ * MAX_CONTEXTS. Devuelve `{ plan, dropped }` (`dropped`: cuántas se descartaron por el máximo).
+ */
+export function contextPlan(list) {
+  if (!Array.isArray(list)) return { plan: [], dropped: 0 };
+  const seen = new Set();
+  const plan = [];
+  for (const c of list) {
+    if (!isPlainObject(c) || !Number.isInteger(c.vlan) || c.vlan < 1 || c.vlan > 4094 || seen.has(c.vlan) || !Array.isArray(c.tables)) continue;
+    const tables = c.tables.filter((t) => isPlainObject(t) && typeof t.key === 'string' && TABLE_KEY.test(t.key) && isPlainObject(t.columns)
+      && Object.keys(t.columns).length > 0 && Object.values(t.columns).every((oid) => typeof oid === 'string' && OID.test(oid)));
+    if (tables.length === 0) continue;
+    seen.add(c.vlan);
+    plan.push({ vlan: c.vlan, tables: tables.map((t) => ({ key: t.key, columns: { ...t.columns } })) });
+  }
+  return { plan: plan.slice(0, MAX_CONTEXTS), dropped: Math.max(0, plan.length - MAX_CONTEXTS) };
 }

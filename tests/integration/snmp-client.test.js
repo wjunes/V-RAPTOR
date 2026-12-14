@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient, privAvailable } from '../../src/services/snmp/client.js';
 import { serializeError } from '../../src/core/errors.js';
-import { startAgent, freeUdpPort, COMMUNITY, USERS, SYS_DESCR, IF_ROWS, IF_COLUMNS, COUNTER64_OID } from '../helpers/snmp-agent.js';
+import { startAgent, freeUdpPort, COMMUNITY, INDEXED, USERS, SYS_DESCR, IF_ROWS, IF_COLUMNS, COUNTER64_OID } from '../helpers/snmp-agent.js';
 
 const SYS_DESCR_OID = '1.3.6.1.2.1.1.1.0';
 const IF_ENTRY = '1.3.6.1.2.1.2.2.1';
@@ -202,6 +202,33 @@ test('15.3: contexto inválido o con SNMPv2c: error de parámetros, sin enviar n
     await assert.rejects(c2.get([SYS_DESCR_OID], { context: 'vlan-20' }), { code: 'E_INVALID_ARG' });
     for (const bad of ['con espacio', 'x'.repeat(33), 5, 'ñandú']) {
       await assert.rejects(c3.walk('1.3.6.1.2.1.1', { context: bad }), { code: 'E_INVALID_ARG' });
+    }
+    assert.equal(c2.stats().requests + c3.stats().requests, 0);
+  } finally {
+    c2.close();
+    c3.close();
+  }
+});
+
+test('15.5: comunidad indexada de v2c por consulta, y se restablece al terminar', async () => {
+  const fast = { timeoutMs: 500, retries: 0 };
+  await withClient({ version: '2c', community: INDEXED.community }, async (c) => {
+    const [descr] = await c.get([SYS_DESCR_OID], { communityIndex: INDEXED.vlan });
+    assert.equal(fromHex(descr.value), SYS_DESCR, 'con índice: el agente acepta comunidad@20');
+    const w = await c.walk('1.3.6.1.2.1.1', { communityIndex: INDEXED.vlan });
+    assert.ok(w.values.length > 0, 'walk con índice');
+    await assert.rejects(c.get([SYS_DESCR_OID]), { code: 'E_TIMEOUT' }, 'sin índice, la comunidad sola no es válida: se restableció');
+    await assert.rejects(c.get([SYS_DESCR_OID], { communityIndex: 30 }), { code: 'E_TIMEOUT' }, 'otro índice no lo acepta');
+  }, fast);
+});
+
+test('15.5: índice de comunidad inválido o con SNMPv3: error de parámetros, sin enviar nada', async () => {
+  const c2 = open(v2c);
+  const c3 = open(v3('noauth'));
+  try {
+    await assert.rejects(c3.get([SYS_DESCR_OID], { communityIndex: 20 }), { code: 'E_INVALID_ARG' });
+    for (const bad of [0, 4095, -1, 'abc', 1.5, '20x']) {
+      await assert.rejects(c2.walk('1.3.6.1.2.1.1', { communityIndex: bad }), { code: 'E_INVALID_ARG' });
     }
     assert.equal(c2.stats().requests + c3.stats().requests, 0);
   } finally {

@@ -261,6 +261,7 @@ export const SNMP_REASON = Object.freeze({
   unresponsive: 'Dejó de responder',
   'not-needed': 'No hacía falta',
   'too-large': 'Demasiadas filas: no se lee',
+  'contexts-failed': 'El adaptador no pudo planificar las lecturas por VLAN',
   internal: 'Error interno',
 });
 
@@ -292,6 +293,12 @@ export const SNMP_STEP = Object.freeze({
   entPhysicalTable: 'Modelo y número de serie (ENTITY-MIB)',
   inetCidrRouteTable: 'Rutas',
   ipCidrRouteTable: 'Rutas (tabla antigua)',
+  // Tablas de los adaptadores de fabricante (15.5).
+  vlanContexts: 'Tablas por VLAN (contextos)',
+  ciscoVtpVlanTable: 'VLAN (CISCO-VTP-MIB)',
+  ciscoVlanTrunkPortTable: 'Troncales (CISCO-VTP-MIB)',
+  ciscoVmMembershipTable: 'VLAN de acceso (CISCO-VLAN-MEMBERSHIP-MIB)',
+  mikrotikNeighborTable: 'Vecinos (MIKROTIK-MIB)',
 });
 
 /** Monitoreo (fase 13): tipo de cambio entre dos relevamientos y estado de un evento. */

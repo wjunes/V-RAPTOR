@@ -12,7 +12,10 @@
  * - Cancelable con un AbortSignal.
  * - Contexto SNMPv3 por consulta (fase 15, bloque 15.3): `{ context }` en get, getNext, getBulk y
  *   walk. Usa la misma sesión, así que comparte el ritmo y el límite de valores del equipo. Solo
- *   con SNMPv3 (la indexación por comunidad de v2c, `comunidad@vlan`, no se usa).
+ *   con SNMPv3.
+ * - Comunidad indexada de SNMPv2c (bloque 15.5): `{ communityIndex }` envía la consulta con la
+ *   comunidad `comunidad@<índice>` (en Cisco, el índice es la VLAN). Solo con v2c, índice de 1 a
+ *   4094, en la misma sesión y restablecida al terminar cada consulta.
  * - Los errores nunca incluyen el mensaje de net-snmp (puede contener la comunidad):
  *   se convierten en VRaptorError con un motivo estable en `reason`.
  *
@@ -142,6 +145,15 @@ export function checkOid(oid) {
 
 /** Nombre de contexto SNMPv3 (SnmpAdminString, hasta 32 octetos); '' es el contexto por defecto. */
 const CONTEXT_RE = /^[\x21-\x7e]{1,32}$/;
+/** Índice de comunidad de v2c (`comunidad@<índice>`): un número de VLAN, de 1 a 4094. */
+function checkCommunityIndex(index, version) {
+  if (index === undefined || index === null || index === '') return null;
+  if (version !== '2c') throw invalid('community-index-v3');
+  const text = String(index);
+  if (!/^\d{1,4}$/.test(text) || Number(text) < 1 || Number(text) > 4094) throw invalid('community-index');
+  return String(Number(text));
+}
+
 function checkContext(context, version) {
   if (context === undefined || context === '') return '';
   if (version !== '3') throw invalid('context-v2c');
@@ -273,7 +285,7 @@ export function createClient(o = {}) {
    * contexto se fija en la sesión solo durante la consulta (net-snmp lo lee de la sesión al armar
    * cada pedido, también al reenviarlo tras el descubrimiento del motor) y se restablece al final.
    */
-  async function request(call, context = '') {
+  async function request(call, context = '', communityIndex = null) {
     if (signal?.aborted) throw snmpError(Reason.ABORTED);
     if (closed) throw snmpError(Reason.CLOSED);
     if (busy) throw invalid('concurrent');
@@ -283,6 +295,7 @@ export function createClient(o = {}) {
       if (closed) throw snmpError(signal?.aborted ? Reason.ABORTED : Reason.CLOSED);
       requests++;
       session.context = context;
+      if (communityIndex !== null) session.community = `${cred.community}@${communityIndex}`;
       return await new Promise((resolve, reject) => {
         try {
           call((err, result) => (err ? reject(mapError(signal?.aborted ? snmpError(Reason.ABORTED) : err)) : resolve(result)));
@@ -292,6 +305,7 @@ export function createClient(o = {}) {
       });
     } finally {
       session.context = '';
+      if (cred.version === '2c') session.community = cred.community;
       lastEnd = Date.now();
       busy = false;
     }
@@ -301,26 +315,29 @@ export function createClient(o = {}) {
 
   return Object.freeze({
     /** GET de hasta 32 OID. Devuelve [{ oid, type, value }] en el mismo orden. */
-    async get(oids, { context } = {}) {
+    async get(oids, { context, communityIndex } = {}) {
       const list = checkOids(oids);
       const ctx = checkContext(context, cred.version);
-      return count((await request((cb) => session.get(list, cb), ctx)).map(toValue));
+      const ci = checkCommunityIndex(communityIndex, cred.version);
+      return count((await request((cb) => session.get(list, cb), ctx, ci)).map(toValue));
     },
     /** GETNEXT de hasta 32 OID. */
-    async getNext(oids, { context } = {}) {
+    async getNext(oids, { context, communityIndex } = {}) {
       const list = checkOids(oids);
       const ctx = checkContext(context, cred.version);
-      return count((await request((cb) => session.getNext(list, cb), ctx)).map(toValue));
+      const ci = checkCommunityIndex(communityIndex, cred.version);
+      return count((await request((cb) => session.getNext(list, cb), ctx, ci)).map(toValue));
     },
     /**
      * GETBULK. Devuelve { scalars: [...], columns: [[...], ...] } (net-snmp agrupa las repeticiones por OID).
      */
-    async getBulk(oids, nonRepeaters = 0, repetitions = maxRepetitions, { context } = {}) {
+    async getBulk(oids, nonRepeaters = 0, repetitions = maxRepetitions, { context, communityIndex } = {}) {
       const list = checkOids(oids);
       const ctx = checkContext(context, cred.version);
+      const ci = checkCommunityIndex(communityIndex, cred.version);
       if (!Number.isInteger(nonRepeaters) || nonRepeaters < 0 || nonRepeaters > list.length) throw invalid('nonRepeaters');
       if (!Number.isInteger(repetitions) || repetitions < 1 || repetitions > LIMITS.maxRepetitions.max) throw invalid('repetitions');
-      const raw = await request((cb) => session.getBulk(list, nonRepeaters, repetitions, cb), ctx);
+      const raw = await request((cb) => session.getBulk(list, nonRepeaters, repetitions, cb), ctx, ci);
       const scalars = raw.slice(0, nonRepeaters).map(toValue);
       const columns = raw.slice(nonRepeaters).map((col) => col.map(toValue));
       count(scalars);
@@ -333,15 +350,16 @@ export function createClient(o = {}) {
      * @returns {Promise<{ values: Array<{oid,type,value}>, truncated: boolean }>}
      *   `values` vacío si el equipo no tiene el objeto.
      */
-    async walk(base, { context } = {}) {
+    async walk(base, { context, communityIndex } = {}) {
       checkOid(base);
       const ctx = checkContext(context, cred.version);
+      const ci = checkCommunityIndex(communityIndex, cred.version);
       const out = [];
       let cursor = base;
       for (;;) {
         if (values >= maxValues) return { values: out, truncated: true };
         const reps = Math.min(maxRepetitions, maxValues - values);
-        const raw = await request((cb) => session.getBulk([cursor], 0, reps, cb), ctx);
+        const raw = await request((cb) => session.getBulk([cursor], 0, reps, cb), ctx, ci);
         const col = (raw[0] ?? []).map(toValue);
         if (col.length === 0) return { values: out, truncated: false };
         for (const v of col) {
@@ -354,6 +372,8 @@ export function createClient(o = {}) {
         }
       }
     },
+    /** Versión de la credencial: '2c' o '3' (para elegir contexto o comunidad indexada). */
+    version: cred.version,
     /** Consultas enviadas y valores recibidos hasta ahora. */
     stats: () => ({ requests, values, maxValues }),
     close() {

@@ -233,6 +233,20 @@ function cdpCaps(hex) {
   return CDP_CAPS.filter((_c, i) => n & (1 << i));
 }
 
+/**
+ * Auxiliares de lectura para los adaptadores de fabricante (15.5): agrupar filas de una tabla
+ * declarada con columnas por OID, y convertir valores sin repetir las reglas de este archivo.
+ */
+export const snmpValues = Object.freeze({
+  present,
+  num,
+  textOrHex,
+  rowsOf,
+  fdbStatus: (v) => FDB_STATUS[num(v)] ?? null,
+  /** MAC de un índice de 6 componentes (por ejemplo, el de dot1dTpFdbTable). */
+  macOfIndex: (index) => (Array.isArray(index) && index.length === 6 && index.every((b) => Number.isInteger(b) && b >= 0 && b <= 255) ? normalizeMac(Buffer.from(index).toString('hex')) : null),
+});
+
 /* ---------------------------------------------------------------- interpretación */
 
 /**

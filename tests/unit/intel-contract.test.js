@@ -88,8 +88,9 @@ test('matchResult: solo puntajes enteros de 1 a 100', () => {
 });
 
 test('registro: sin adaptadores de fabricante, siempre el genérico', () => {
-  assert.deepEqual(VENDOR_ADAPTERS, [], 'en 15.1 todavía no hay adaptadores de fabricante');
-  const reg = createRegistry();
+  // Desde 15.5 la app trae los de Juniper, Fortinet, Cisco y MikroTik; aquí, un registro sin ellos.
+  assert.deepEqual(VENDOR_ADAPTERS.map((a) => a.id), ['juniper', 'fortinet', 'cisco', 'mikrotik']);
+  const reg = createRegistry([]);
   assert.equal(reg.adapters.length, 1);
   const s = reg.select({ objectId: '1.3.6.1.4.1.2636.1.1.1.2.1', enterprise: 2636, descr: 'x' });
   assert.equal(s.adapter, genericSnmp);

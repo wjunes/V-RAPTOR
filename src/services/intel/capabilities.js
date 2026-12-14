@@ -62,9 +62,13 @@ function errorState(id, reason) {
   return cap(id, 'unknown', `error al leerla (${reason ?? 'sin motivo'})`);
 }
 
-/** Estado según las tablas de una capacidad. */
-function fromTables(id, tables) {
-  const st = CAP_TABLES[id].map(([key, mib]) => ({ key, mib, t: tables?.[key] })).filter((x) => x.t);
+/**
+ * Estado según las tablas de una capacidad: las estándar y las del adaptador que aportan el mismo
+ * dato (`extra`, desde 15.5; su MIB sale del campo `mib` de la tabla).
+ */
+function fromTables(id, tables, extra = []) {
+  const keys = [...CAP_TABLES[id], ...extra.map((k) => [k, tables?.[k]?.mib ?? k])];
+  const st = keys.map(([key, mib]) => ({ key, mib, t: tables?.[key] })).filter((x) => x.t);
   if (st.length === 0) return cap(id, 'unknown', 'no se leyó en esta consulta');
   const read = st.filter((x) => x.t.status === 'ok' || x.t.status === 'truncated');
   if (read.length) {
@@ -116,8 +120,22 @@ function lldpState(r) {
   return fromTables('lldp', r.tables);
 }
 
+const sourceKeys = (r, ...fields) => fields.flatMap((f) => (Array.isArray(r.sources?.[f]) ? r.sources[f].filter((k) => typeof k === 'string') : []));
+
 function fdbState(r) {
-  const s = fromTables('fdb', r.tables);
+  const s = fromTables('fdb', r.tables, sourceKeys(r, 'fdb').filter((k) => k !== 'vlanContexts'));
+  if (s.state === 'verified') return s;
+  // Lecturas por contexto de VLAN (15.5, Cisco): la tabla de reenvío de cada VLAN.
+  const ctx = r.tables?.vlanContexts;
+  if (ctx) {
+    const source = 'snmp:BRIDGE-MIB (por VLAN)';
+    const of = `${ctx.read ?? 0} de ${ctx.contexts ?? 0} VLAN`;
+    if (ctx.status === 'ok' || ctx.status === 'truncated') return cap('fdb', 'verified', `leída por VLAN (${of})${ctx.status === 'truncated' ? '; se alcanzó el límite de valores' : ''}`, source);
+    if (ctx.status === 'error' && (ctx.reason === 'auth' || ctx.reason === 'timeout')) {
+      return cap('fdb', 'unreachable', ctx.reason === 'auth' ? 'la credencial no tiene permiso en los contextos de VLAN' : 'el equipo no respondió en los contextos de VLAN', source);
+    }
+    if (ctx.status === 'error') return cap('fdb', 'unknown', `error al leer por VLAN (${ctx.reason ?? 'sin motivo'})`, source);
+  }
   if (s.state === 'unknown' && missing(r, 'dot1dBaseNumPorts') && !r.bridge) {
     return cap('fdb', 'unsupported', 'el equipo respondió que no tiene BRIDGE-MIB', 'snmp:BRIDGE-MIB');
   }
@@ -152,7 +170,7 @@ export function capabilityProfile(reading, { adapter = null, apiCredential = fal
     lldp: read ? lldpState(r) : noReading('lldp'),
     cdp: read ? fromTables('cdp', r.tables) : noReading('cdp'),
     interfaces: read ? fromTables('interfaces', r.tables) : noReading('interfaces'),
-    vlans: read ? fromTables('vlans', r.tables) : noReading('vlans'),
+    vlans: read ? fromTables('vlans', r.tables, sourceKeys(r, 'vlans', 'vlanCurrent', 'portVlans')) : noReading('vlans'),
     fdb: read ? fdbState(r) : noReading('fdb'),
     arp: read ? fromTables('arp', r.tables) : noReading('arp'),
     routes: read ? routesState(r) : noReading('routes'),

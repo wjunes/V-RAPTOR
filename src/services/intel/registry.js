@@ -7,10 +7,18 @@
  */
 import { SCALARS, TABLES } from '../snmp/mibs.js';
 import { genericSnmp } from './adapters/generic-snmp.js';
+import { juniper } from './adapters/juniper.js';
+import { fortinet } from './adapters/fortinet.js';
+import { cisco } from './adapters/cisco.js';
+import { mikrotik } from './adapters/mikrotik.js';
 import { checkAdapter, matchResult } from './contract.js';
 
-/** Adaptadores de fabricante incluidos en la app (se suman en 15.5). */
-export const VENDOR_ADAPTERS = Object.freeze([]);
+/**
+ * Adaptadores de fabricante incluidos en la app (15.5). Todos «sin probar con equipo real» (N-D8).
+ * TP-Link, HPE/Aruba y Ubiquiti no tienen adaptador: se identifican por la tabla de empresas de
+ * IANA y ENTITY-MIB, y se leen con el genérico.
+ */
+export const VENDOR_ADAPTERS = Object.freeze([juniper, fortinet, cisco, mikrotik]);
 
 const STANDARD = Object.freeze({
   tableKeys: TABLES.map((t) => t.key),

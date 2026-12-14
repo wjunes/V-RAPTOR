@@ -45,7 +45,7 @@ src/
 │   ├── network-info/     index.js (ejecución, deduplicación) · parse.js (Windows, puro) · linux.js (Linux)
 │   ├── diagnostics/      ping.js y traceroute.js (Windows) · ping-linux.js y traceroute-linux.js · dns · tcp-http · guided
 │   ├── connectivity.js   comprobación DNS + TCP 443 e interpretación
-│   ├── snmp/client.js    único punto que usa net-snmp: solo lectura (GET, GETNEXT, GETBULK, walk; contexto v3)
+│   ├── snmp/client.js    único punto que usa net-snmp: solo lectura (GET, GETNEXT, GETBULK, walk; contexto v3, comunidad indexada v2c)
 │   └── internet/         worker.js (entrada del utilityProcess) · run.js (fases)
 │                         ndt7/ locate.js · client.js (ws) · metrics.js (cálculos puros)
 ├── persistence/          db.js (node:sqlite + migraciones) · migrations.js · internet-tests.js (repositorio)
@@ -215,7 +215,7 @@ Especificación y plan por bloques: [fase-12-topologia-especificacion.md](fase-1
     - Canales `report:*` en `ipc/handlers/report.js`; «Elaborado por» es `reportAuthor` en la configuración (hasta 120 caracteres, sin caracteres de control).
 - **Network Intelligence (fase 15, versión objetivo 1.6.0):** contrato y adaptadores en [adaptadores.md](adaptadores.md).
   - `services/intel/contract.js` (15.1): `checkAdapter` verifica el contrato (campos, OID, tablas sin repetir las estándar, límites solo más estrictos, API solo GET).
-  - `services/intel/registry.js` (15.1): `createRegistry` verifica los adaptadores al crearse y elige uno por equipo según `sysObjectID` y `sysDescr` (mayor puntaje; el genérico siempre aplica y es el respaldo). `VENDOR_ADAPTERS` está vacío en 15.1.
+  - `services/intel/registry.js` (15.1): `createRegistry` verifica los adaptadores al crearse y elige uno por equipo según `sysObjectID` y `sysDescr` (mayor puntaje; el genérico siempre aplica y es el respaldo). `VENDOR_ADAPTERS` tiene, desde 15.5, los de Juniper, Fortinet, Cisco y MikroTik (`services/intel/adapters/`), todos sin probar con equipo real.
   - `services/intel/adapters/generic-snmp.js` (15.1): las MIB estándar de 1.3.0, sin cambios.
   - `services/intel/model.js` (15.2): `toUnified`, modelo unificado de un equipo leído (§4 de la especificación), puro y calculado al leer, con la procedencia por bloque. Las lecturas anteriores a 1.6.0 se convierten igual.
   - Migración v8 (15.2): `api_credentials`, `tls_pins` e `intel_discrepancies`; método `api` en `observations`. Ver [base-de-datos.md](base-de-datos.md).
@@ -224,7 +224,8 @@ Especificación y plan por bloques: [fase-12-topologia-especificacion.md](fase-1
     - `services/intel/identify.js`: fabricante, modelo, firmware, sistema y número de serie, con fuente y certeza;
     - `services/intel/capabilities.js`: perfil de diez capacidades con los siete estados de la especificación.
   - Lecturas nuevas (15.3): ENTITY-MIB (`entPhysicalTable`, sin los puertos ni los sensores) y `lldpPortConfigTable` se suman a las tablas estándar; `collect.js` guarda los escalares que el equipo respondió como inexistentes (`data.scalarExceptions`).
-  - El cliente SNMP admite un contexto SNMPv3 por consulta (`{ context }`), en la misma sesión, con el mismo ritmo y el mismo límite de valores (15.3).
+  - El cliente SNMP admite un contexto SNMPv3 por consulta (`{ context }`), en la misma sesión, con el mismo ritmo y el mismo límite de valores (15.3). Desde 15.5, con SNMPv2c, la comunidad indexada (`{ communityIndex }`: `comunidad@<VLAN>` solo para esa consulta).
+  - Adaptadores de fabricante (15.5): Juniper (JUNIPER-MIB), Fortinet (FORTINET-CORE-MIB y FORTINET-FORTIGATE-MIB), Cisco (CISCO-VTP-MIB, CISCO-VLAN-MEMBERSHIP-MIB y la tabla de reenvío por VLAN) y MikroTik (MIKROTIK-MIB). `collect.js` hace las lecturas por contexto de VLAN que pide el adaptador (`snmp.contexts`, validadas por `contextPlan`) antes de las rutas y las guarda en la tabla `vlanContexts`. El adaptador puede dar el modo de cada interfaz, la clase de una interfaz, vecinos propios y datos del fabricante (`vendorDetails`); el modelo unificado los usa al leer.
   - Analizadores (15.4), puros y usados por el modelo unificado al leer:
     - `services/intel/interfaces.js`: clase y pila de interfaces y proporción de errores;
     - `services/intel/vlans.js`: modo de cada puerto y las cuatro clases de cada VLAN;

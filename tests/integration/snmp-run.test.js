@@ -371,7 +371,7 @@ test('15.4: interfaces, VLAN, reenvío, rutas y hallazgos del agente de prueba',
   ]);
   assert.equal(ifs.get(5).mode, null, 'no es puerto de bridge ni tiene dirección propia');
   // VLAN: las cuatro clases.
-  assert.deepEqual(u.vlans.map((v) => [v.id, v.configured, v.active, v.status, v.trunkPorts, v.macCount, v.trafficObserved]), [
+  assert.deepEqual(u.vlans.map((v) => [v.id, v.configured, v.active, v.status, v.trunkInterfaces, v.macCount, v.trafficObserved]), [
     [1, true, true, 'permanent', [3, 4], 4, true],
     [20, true, true, 'permanent', [3, 4], 1, true], // en el 3 va como nativa del troncal
   ]);
@@ -388,4 +388,28 @@ test('15.4: interfaces, VLAN, reenvío, rutas y hallazgos del agente de prueba',
     'interface-errors:127.0.0.1:3', 'interface-half-duplex:127.0.0.1:2', 'trunk-without-neighbor:127.0.0.1:3',
   ]);
   assert.ok(u.findings.every((f) => f.certainty === 'confirmed'));
+});
+
+test('15.5: con el sysObjectID de un fabricante se usa su adaptador; sin sus MIB, lo estándar igual', async () => {
+  // sysObjectID sintéticos bajo la empresa de cada fabricante: el agente de prueba no tiene sus MIB.
+  for (const [objectId, id] of [['1.3.6.1.4.1.2636.1.1.1.2.99999', 'juniper'], ['1.3.6.1.4.1.9.1.99999', 'cisco'], ['1.3.6.1.4.1.14988.1', 'mikrotik']]) {
+    const vendor = await startAgent({ objectId });
+    try {
+      const c = createClient({ target: '127.0.0.1', port: vendor.port, credential: V2C, pauseMs: 0 });
+      let r;
+      try { r = await collectDevice(c); } finally { c.close(); }
+      assert.equal(r.status, 'ok', id);
+      assert.equal(r.adapter.id, id);
+      assert.equal(r.adapter.score, 80);
+      assert.equal(r.data.interfaces.length, IF_ROWS, `${id}: las tablas estándar se leen igual`);
+      if (id !== 'cisco') assert.equal(r.tables.adapterScalars.status, 'unavailable', `${id}: el agente no tiene sus escalares`);
+      if (id === 'cisco') {
+        assert.equal(r.tables.ciscoVtpVlanTable.status, 'unavailable');
+        assert.equal(r.tables.vlanContexts, undefined, 'sin VLAN de VTP no hay lecturas por contexto');
+      }
+      if (id === 'mikrotik') assert.deepEqual(r.data.vendorNeighbors, []);
+    } finally {
+      await vendor.close();
+    }
+  }
 });

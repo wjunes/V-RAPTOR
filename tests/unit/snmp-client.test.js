@@ -133,7 +133,10 @@ test('solo lectura por construcción: la app no escribe por SNMP ni crea agentes
 test('el objeto cliente solo expone métodos de lectura', () => {
   const c = createClient({ target: '127.0.0.1', port: 1, credential: { version: '2c', community: 'x' } });
   try {
-    assert.deepEqual(Object.keys(c).sort(), ['close', 'get', 'getBulk', 'getNext', 'stats', 'walk']);
+    assert.deepEqual(Object.keys(c).sort(), ['close', 'get', 'getBulk', 'getNext', 'stats', 'version', 'walk']);
+    // `version` (15.5) solo dice si usar contexto (v3) o comunidad indexada (v2c): ningún secreto.
+    assert.equal(c.version, '2c');
+    assert.equal(JSON.stringify(c).includes('"x"'), false);
     assert.equal(Object.isFrozen(c), true);
   } finally {
     c.close();

@@ -3,7 +3,7 @@
  *
  * Cuatro clases que no se mezclan:
  * - **configurada:** figura en `dot1qVlanStaticTable` (o, desde 15.5, en la tabla del fabricante);
- * - **permitida en un troncal:** un puerto troncal la lleva, con etiqueta o como su VLAN nativa;
+ * - **permitida en un troncal:** una interfaz troncal la lleva, con etiqueta o como su VLAN nativa;
  * - **activa:** figura en `dot1qVlanCurrentTable`;
  * - **con tráfico observado:** hay MAC aprendidas en esa VLAN en la tabla de reenvío de la lectura.
  *
@@ -65,10 +65,11 @@ export function portMode(m, pvid = null) {
  * @param {object[]} o.vlans configuradas (`id`, `name`)
  * @param {object[]} o.vlanCurrent activas (`id`, `status`)
  * @param {object[]} o.fdb entradas del modelo unificado (`vlan`, `locates`)
- * @param {Map<number, { mode: string, allowedVlans: number[]|null }>} o.modes modo por puerto de bridge
+ * @param {Map<number, { mode: string, allowedVlans: number[]|null }>} o.modes modo por interfaz (ifIndex)
+ * @param {Set<string>} [o.inactive] estados de una VLAN activa que no reenvían (por ejemplo, `suspended` de VTP)
  * @param {{ static: boolean, current: boolean, fdb: boolean }} o.read si cada tabla se leyó con datos
  */
-export function vlanClasses({ vlans = [], vlanCurrent = [], fdb = [], modes = new Map(), read = {} }) {
+export function vlanClasses({ vlans = [], vlanCurrent = [], fdb = [], modes = new Map(), read = {}, inactive = new Set() }) {
   const configured = new Map(vlans.map((v) => [v.id, v]));
   const active = new Map(vlanCurrent.map((v) => [v.id, v]));
   const macs = new Map();
@@ -77,14 +78,14 @@ export function vlanClasses({ vlans = [], vlanCurrent = [], fdb = [], modes = ne
   const fdbByVlan = read.fdb && fdb.some((f) => Number.isInteger(f.vlan));
   const ids = sorted(new Set([...configured.keys(), ...active.keys(), ...macs.keys()]));
   return ids.map((id) => {
-    const trunkPorts = [...modes].filter(([, m]) => m.mode === 'trunk' && (m.allowedVlans ?? []).includes(id)).map(([p]) => p).sort((a, b) => a - b);
+    const trunkInterfaces = [...modes].filter(([, m]) => m.mode === 'trunk' && (m.allowedVlans ?? []).includes(id)).map(([p]) => p).sort((a, b) => a - b);
     return {
       id,
       name: configured.get(id)?.name ?? null,
       configured: configured.has(id) ? true : read.static ? false : null,
-      active: active.has(id) ? true : read.current ? false : null,
+      active: active.has(id) ? !inactive.has(active.get(id).status) : read.current ? false : null,
       status: active.get(id)?.status ?? null,
-      trunkPorts,
+      trunkInterfaces,
       macCount: fdbByVlan ? (macs.get(id) ?? 0) : null,
       trafficObserved: macs.has(id) ? true : fdbByVlan ? false : null,
     };

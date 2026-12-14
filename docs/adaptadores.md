@@ -18,9 +18,11 @@ Las lecturas las ejecuta el núcleo con los clientes de solo lectura (`services/
 
 | Archivo | Qué es |
 | --- | --- |
-| `src/services/intel/contract.js` | `checkAdapter`: verifica el contrato. `matchResult`: valida el resultado de `match()` |
-| `src/services/intel/registry.js` | `createRegistry`: verifica todos los adaptadores al crearse y elige uno por equipo. `VENDOR_ADAPTERS`: los adaptadores de fabricante incluidos en la app (ninguno en 15.1) |
+| `src/services/intel/contract.js` | `checkAdapter`: verifica el contrato. `matchResult`: valida el resultado de `match()`. `contextPlan`: valida las lecturas por contexto (desde 15.5) |
+| `src/services/intel/registry.js` | `createRegistry`: verifica todos los adaptadores al crearse y elige uno por equipo. `VENDOR_ADAPTERS`: los adaptadores de fabricante incluidos en la app (§11) |
 | `src/services/intel/adapters/generic-snmp.js` | Adaptador genérico: las MIB estándar de 1.3.0 (`services/snmp/mibs.js`), sin cambios |
+| `src/services/intel/adapters/juniper.js`, `fortinet.js`, `cisco.js`, `mikrotik.js` | Adaptadores de fabricante (desde 15.5, §11) |
+| `src/services/intel/adapters/common.js` | Auxiliares de los adaptadores: escalares, texto y pistas de identificación |
 | `src/services/snmp/collect.js` | Lectura de un equipo: identifica, elige el adaptador, lee y lo hace interpretar |
 | `src/services/intel/model.js` | `toUnified`: el modelo unificado de una lectura (§6) |
 | `src/services/intel/enterprises.js` | Números de empresa de IANA de los fabricantes con adaptador o identificación (§7) |
@@ -44,10 +46,10 @@ Un adaptador es un objeto plano con estos campos. Cualquier otro campo se rechaz
 | `match(identity)` | Sí | Recibe `{ objectId, enterprise, descr }` (de `sysObjectID` y `sysDescr`). Devuelve `{ score, reason }`, con `score` entero de 1 a 100, o `null` si no aplica |
 | `snmp.scalars` | Sí | `{ nombre: OID }`, escalares propios. Pueden estar vacíos. No pueden repetir los escalares estándar |
 | `snmp.tables` | Sí | Lista de tablas propias, con la forma de `TABLES` en `mibs.js` (detalle abajo). Las claves no pueden repetir las estándar ni las de otro adaptador |
-| `normalize(raw)` | Sí | Función **pura**: recibe `{ scalars, walks }` y devuelve la lectura interpretada, con la forma de la de 1.3.0 (`interpret` de `mibs.js`, con al menos `system`), más los campos propios del fabricante. Puede sumar `identityHints` (§7). El núcleo la convierte al modelo unificado (§6) |
-| `snmp.contexts(reading)` | No | Lecturas adicionales por contexto SNMPv3. Por ejemplo, la tabla de reenvío de cada VLAN en Cisco. El cliente admite el contexto desde 15.3; el núcleo ejecuta estas lecturas **desde 15.5**, con el adaptador de Cisco |
+| `normalize(raw)` | Sí | Función **pura**: recibe `{ scalars, walks, contexts }` (`contexts` solo si el adaptador las pide) y devuelve la lectura interpretada, con la forma de la de 1.3.0 (`interpret` de `mibs.js`, con al menos `system`), más los campos propios del fabricante. Puede sumar `identityHints` (§7). El núcleo la convierte al modelo unificado (§6) |
+| `snmp.contexts(reading)` | No | Lecturas por VLAN (desde 15.5). Recibe la lectura ya interpretada, sin los contextos, y devuelve `[{ vlan, tables: [{ key, columns }] }]`. Detalle en §4.1 |
 | `capabilities(reading)` | No | Expectativas del fabricante sobre las capacidades que la lectura deja como desconocidas (§8). Función pura |
-| `limits` | No | Solo `pauseMs`, `maxRepetitions` y `maxValues`, y solo más estrictos que los globales. **Se aplican desde 15.5** |
+| `limits` | No | Solo `pauseMs`, `maxRepetitions` y `maxValues`, y solo más estrictos que los globales. El contrato los verifica, pero **el núcleo todavía no los aplica**: ningún adaptador incluido los declara. Se aplicarán con el primero que los necesite |
 | `api.routes` | No | Lista de `{ method: 'GET', path: '/…' }`: rutas fijas, absolutas y sin `..`. **Cualquier método que no sea GET se rechaza.** Se usan desde 15.8 |
 
 Forma de cada tabla de `snmp.tables`:
@@ -55,7 +57,8 @@ Forma de cada tabla de `snmp.tables`:
 - `key`: identificador de la tabla;
 - `columns`: `{ nombre: OID de la columna }`;
 - `fallbackFor` (opcional): la tabla se lee solo si la indicada quedó vacía;
-- `skipIfData` (opcional): la tabla no se lee si la indicada tiene datos.
+- `skipIfData` (opcional): la tabla no se lee si la indicada tiene datos;
+- `mib` (opcional, desde 15.5): el nombre de la MIB, por ejemplo `CISCO-VTP-MIB`. Va a la procedencia (`snmp:<mib>`) y al perfil de capacidades.
 
 `fallbackFor` y `skipIfData` solo pueden apuntar a una tabla estándar o a una anterior del mismo adaptador.
 
@@ -71,7 +74,25 @@ El registro llama a `checkAdapter` al crearse. Si un adaptador no cumple, la app
    - si un `match()` lanza un error, ese adaptador se ignora para ese equipo y los demás siguen.
 3. Si el adaptador tiene escalares propios, se leen en un GET aparte. Un escalar que el equipo no tiene deja `adapterScalars` como «no disponible», no como error.
 4. Se recorren las tablas estándar y después las del adaptador, con los mismos límites y estados por tabla (`ok`, `unavailable`, `truncated`, `error`, `skipped`).
-5. El adaptador interpreta todo. Si su `normalize()` lanza un error o devuelve algo sin `system`, se usa el genérico sobre las mismas lecturas y queda registrado en `adapter.fallback`: `{ from: <id>, reason: 'normalize-failed' }`.
+5. Si el adaptador tiene `snmp.contexts`, se hacen las lecturas por VLAN (§4.1).
+6. Al final se leen las tablas marcadas `last` (las rutas).
+7. El adaptador interpreta todo. Si su `normalize()` lanza un error o devuelve algo sin `system`, se usa el genérico sobre las mismas lecturas y queda registrado en `adapter.fallback`: `{ from: <id>, reason: 'normalize-failed' }`.
+
+### 4.1 Lecturas por contexto de VLAN (desde 15.5)
+
+Algunos equipos dan ciertas tablas por VLAN. Por ejemplo, en Cisco la tabla de reenvío de BRIDGE-MIB de cada VLAN.
+
+- **Cómo se pide:** `snmp.contexts(reading)` devuelve qué tablas leer en cada VLAN. `contextPlan` lo valida: VLAN de 1 a 4094 sin repetir, claves y OID válidos y, como máximo, 128 VLAN (`MAX_CONTEXTS`). Lo inválido se descarta.
+- **Cómo se lee:**
+  - con SNMPv3, con el contexto `vlan-<id>`;
+  - con SNMPv2c, con la comunidad indexada `comunidad@<id>`. El cliente la arma para esa consulta y vuelve a la comunidad sola al terminar. La comunidad indexada nunca se guarda ni se registra.
+- **Límites:** son los mismos de toda la lectura. Las lecturas por VLAN suman al mismo límite total de valores.
+- **Cuándo se detiene:**
+  - si la credencial no tiene permiso en un contexto, no se prueban los demás, porque fallarían igual. El resto de la lectura del equipo sigue;
+  - después de tres VLAN seguidas con error;
+  - una VLAN con error no frena a las demás.
+- **Qué queda registrado:** la tabla `vlanContexts` de la lectura: `{ status, values, reason?, contexts, read, failed, dropped?, mib: 'BRIDGE-MIB' }`. Si `snmp.contexts` lanza un error, queda `{ status: 'error', reason: 'contexts-failed' }` y la lectura sigue.
+- **Qué recibe `normalize`:** `raw.contexts` = `[{ vlan, walks }]`, con la misma forma que `raw.walks`.
 
 ## 5. Qué queda registrado
 
@@ -95,6 +116,14 @@ Las consultas hechas antes de 1.6.0 no tienen ese campo: se leen igual y se inte
   - `unavailable`, si el equipo no lo tiene;
   - `not-read`, si V-RAPTOR todavía no lo lee.
 - **Fuentes:** van con el nombre de la MIB (`snmp:IF-MIB`, …). Las tablas propias del adaptador aparecen en `provenance.adapterTables`.
+- **Desde 15.5,** la lectura que devuelve un adaptador puede sumar:
+  - `sources`: qué tablas propias dieron cada dato, `{ vlans, vlanCurrent, portVlans, fdb, neighbors: [claves] }`. Esas tablas cuentan en la procedencia del bloque y en el perfil de capacidades;
+  - `portVlans`: el modo de cada interfaz, `[{ ifIndex, mode, nativeVlan, allowedVlans }]`. Tiene prioridad sobre lo que se deduce de Q-BRIDGE;
+  - `interfaces[].classHint`: la clase de la interfaz, si el nombre del fabricante la dice mejor que `ifType`;
+  - `fdb[].ifIndex`: la interfaz de cada entrada, cuando el puerto de bridge cambia entre VLAN;
+  - `vendorNeighbors`: vecinos de una tabla propia del fabricante. Si el mismo vecino ya está por LLDP (misma MAC de chasis), no se repite;
+  - `vendorDetails`: datos propios del fabricante sin lugar en el modelo común. Van en `device.vendorDetails`.
+- **VLAN:** el campo `trunkPorts` de 15.4 pasó a ser `trunkInterfaces`, con `ifIndex` en lugar de puertos de bridge.
 - **Desde 15.3:**
   - el equipo lleva fabricante, modelo, firmware, sistema y número de serie, y su detalle en `device.identity` (§7);
   - `provenance.device.entity` indica si se leyó ENTITY-MIB;
@@ -115,12 +144,13 @@ Las consultas hechas antes de 1.6.0 no tienen ese campo: se leen igual y se inte
 | --- | --- | --- |
 | `snmp:sysObjectID` | Fabricante, por el número de empresa, si está en `enterprises.js` | Confirmada |
 | `snmp:ENTITY-MIB` | Del chasis principal: fabricante (`entPhysicalMfgName`), modelo, firmware, versión de software (sistema) y número de serie | Confirmada |
-| `identityHints` del adaptador | Lo que el adaptador interpreta de `sysDescr` (desde 15.5) | Siempre probable |
+| `identityHints` del adaptador (desde 15.5) | Lo leído tal cual de un objeto de la MIB del fabricante (por ejemplo, `snmp:JUNIPER-MIB`) | Confirmada |
+| `identityHints` del adaptador | Lo que el adaptador interpreta de `sysDescr` o de un texto libre | Probable |
 | API | Desde 1.7.0 | Confirmada |
 
 - **Chasis principal:** la entrada de clase `chassis` que no está dentro de otra; si hay varias, la de menor índice. En una pila hay un chasis por miembro, y `chassisCount` dice cuántos.
 - **Si dos fuentes no coinciden**, el campo toma la de mayor prioridad y la otra queda en `others`. La correlación (15.6) las convierte en discrepancias. Para el fabricante, «Juniper Networks» y «Juniper Networks, Inc.» son el mismo: lo decide el `pattern` de la tabla de empresas.
-- **`identityHints`:** lista de `{ field, value, source }` que `normalize()` puede devolver. `field` es uno de los cinco campos; cualquier otro se ignora.
+- **`identityHints`:** lista de `{ field, value, source, certainty }` que `normalize()` puede devolver. `field` es uno de los cinco campos; cualquier otro se ignora. Una pista es confirmada solo si dice `certainty: 'confirmed'` y su fuente es `snmp:<MIB>` (no `snmp:sysDescr`). Cualquier otra es probable.
 - **Tabla de empresas** (N-D9): solo Cisco (9), HP (11), Juniper (2636), TP-Link (11863), Fortinet (12356), Aruba (14823), MikroTik (14988), Ubiquiti (41112) y Hewlett Packard Enterprise (47196). Está copiada del registro de IANA del 2026-12-12. Broadcom (4413) no está a propósito: hay switches de varias marcas que informan el número del fabricante del chip. Para el resto de las empresas se muestra el número (T-D2).
 
 ## 8. Perfil de capacidades
@@ -147,6 +177,8 @@ Las consultas hechas antes de 1.6.0 no tienen ese campo: se leen igual y se inte
 | `unknown` | Todo lo demás. **Una tabla vacía es desconocida:** SNMP no distingue una tabla vacía de una que el equipo no tiene |
 
 - **Rutas** (desde 15.4): como las demás tablas. Si el equipo informa más de 2000 rutas, la tabla no se lee, pero la capacidad queda `verified`: la cantidad informada prueba que tiene rutas.
+- **Tablas del adaptador** (desde 15.5): las que el adaptador declara en `sources` cuentan para las VLAN y las tablas MAC como las estándar, con su MIB como fuente.
+- **Tablas MAC por VLAN** (desde 15.5): con `vlanContexts` leída con datos, la capacidad queda `verified` con cuántas VLAN se leyeron. Si la credencial no tiene permiso en los contextos o el equipo no responde en ellos, queda `unreachable` con el motivo.
 - **Firewall:** se lee solo por API.
 - **Lecturas anteriores a 1.6.0:** no tienen el estado de cada tabla; el SNMP queda verificado y el resto desconocido.
 - **`capabilities()` del adaptador:**
@@ -193,7 +225,7 @@ Desde 15.4 (§6 de la especificación). Son funciones puras sobre la lectura y e
   - troncal si lleva alguna VLAN con etiqueta. Su VLAN nativa es el PVID; sin PVID, la única VLAN sin etiqueta;
   - acceso si lleva una sola VLAN y sin etiqueta;
   - desconocido en cualquier otro caso. Por ejemplo, si lleva varias VLAN sin etiqueta o si no hay datos de Q-BRIDGE.
-- **Clases:** `configured`, `active`, `trunkPorts` (los troncales que la llevan, con etiqueta o como nativa) y `trafficObserved` con `macCount`. Cada una es `true`, `false` o `null`. Queda en `false` solo si la tabla de esa clase se leyó con datos. Si ninguna entrada de reenvío tiene VLAN (por ejemplo, con solo BRIDGE-MIB), el tráfico por VLAN es `null`.
+- **Clases:** `configured`, `active`, `trunkInterfaces` (los `ifIndex` de los troncales que la llevan, con etiqueta o como nativa) y `trafficObserved` con `macCount`. Cada una es `true`, `false` o `null`. Queda en `false` solo si la tabla de esa clase se leyó con datos. Si ninguna entrada de reenvío tiene VLAN (por ejemplo, con solo BRIDGE-MIB), el tráfico por VLAN es `null`.
 
 ### 9.4 Tabla de reenvío
 
@@ -231,7 +263,7 @@ Las rutas `reject` y `blackhole` no cuentan.
 1. Si el fabricante no está en `enterprises.js`, agregar su número copiado del registro de IANA y actualizar la fecha.
 2. Crear `src/services/intel/adapters/<id>.js` con el objeto del contrato. No puede importar `net-snmp`, `electron`, `node:net`, `node:dgram`, `node:http(s)`, `node:tls`, `node:fs`, `node:child_process` ni nada de `persistence/`, `main/` o `platform/`. Lo verifica una prueba.
 3. Agregarlo a `VENDOR_ADAPTERS` en `registry.js`.
-4. Pruebas unitarias de `match()`, `normalize()` y `capabilities()` con muestras. Las muestras armadas desde documentación se marcan como **sintéticas**.
+4. Pruebas unitarias de `match()`, `normalize()` y `capabilities()` con muestras (ver `tests/unit/intel-adapters.test.js`). Las muestras armadas desde documentación se marcan como **sintéticas**.
 5. Anotarlo en la matriz de compatibilidad (desde 15.7) como «sin probar con equipo real» hasta que se pruebe uno.
 
 ## 11. Adaptadores incluidos
@@ -239,3 +271,38 @@ Las rutas `reject` y `blackhole` no cuentan.
 | Adaptador | Desde | Estado |
 | --- | --- | --- |
 | `generic-snmp`: SNMP genérico (MIB estándar) | 1.6.0 (15.1) | Es la lectura de 1.3.0. Probado con el agente de prueba local; **sin probar con equipo real** (pendiente desde 1.3.0) |
+| `juniper`: Juniper Junos (SNMP) | 1.6.0 (15.5) | Muestras sintéticas; **sin probar con equipo real** |
+| `fortinet`: Fortinet FortiGate (SNMP) | 1.6.0 (15.5) | Muestras sintéticas; **sin probar con equipo real** |
+| `cisco`: Cisco IOS / IOS XE (SNMP) | 1.6.0 (15.5) | Muestras sintéticas y un cliente falso para los contextos; **sin probar con equipo real** |
+| `mikrotik`: MikroTik RouterOS (SNMP) | 1.6.0 (15.5) | Muestras sintéticas; **sin probar con equipo real** |
+
+Las muestras se armaron a mano con la forma que documentan las MIB de cada fabricante. No se capturaron de un equipo real (N-D8). Los OID se verificaron contra las MIB publicadas por cada fabricante, en la copia del repositorio de LibreNMS.
+
+### 11.1 Qué lee cada uno
+
+Todos leen además lo estándar, como el genérico. Lo que dice `sysDescr` es siempre probable.
+
+| Adaptador | Elige con | Lee además | Da |
+| --- | --- | --- | --- |
+| `juniper` | Empresa 2636 (80); `sysDescr` con «Juniper Networks» (40) | JUNIPER-MIB (2024-02-06): `jnxBoxDescr`, `jnxBoxSerialNo`, `jnxBoxRevision` | Número de serie confirmado. Modelo probable (`jnxBoxDescr` puede ser una descripción, no el modelo exacto, y el de `sysDescr`). Junos probable, de `sysDescr`. Clase de las interfaces por el nombre de Junos. `vendorDetails`: descripción y revisión del chasis |
+| `fortinet` | Empresa 12356 (80) | FORTINET-CORE-MIB: `fnSysSerial`. FORTINET-FORTIGATE-MIB (2025-04-04): `fgSysVersion`, `fgVdNumber`, `fgHaSystemMode` | Número de serie y FortiOS confirmados. `vendorDetails`: modo de alta disponibilidad y cantidad de VDOM. El modelo sale de ENTITY-MIB, no de `fgModel` (un OID por modelo) |
+| `cisco` | Empresa 9 (80); `sysDescr` con «Cisco IOS» o «Cisco NX-OS» (40) | CISCO-VTP-MIB: `vtpVlanTable` y `vlanTrunkPortTable`. CISCO-VLAN-MEMBERSHIP-MIB: `vmVlan`. BRIDGE-MIB por VLAN (§4.1) | VLAN configuradas y su estado (solo las Ethernet; una suspendida no es activa). Modo de cada interfaz: troncal con VLAN nativa y permitidas, o acceso. Tabla de reenvío de cada VLAN operativa, con su VLAN e interfaz. Sistema (IOS, IOS XE, IOS XR, NX-OS) probable, de `sysDescr` |
+| `mikrotik` | Empresa 14988 (80); `sysDescr` que empieza con «RouterOS» (40) | MIKROTIK-MIB (2026-07-07): `mtxrLicVersion`, `mtxrSerialNumber`, `mtxrFirmwareVersion` y la tabla de vecinos | RouterOS, número de serie y firmware confirmados. Modelo probable, de `sysDescr`. Vecinos de RouterOS (MNDP, CDP y LLDP juntos), sin interfaz local |
+
+Precisiones:
+
+- **Cisco:**
+  - si el equipo también tiene Q-BRIDGE-MIB, valen sus VLAN y no se hacen lecturas por VLAN;
+  - un troncal suele permitir de 1 a 4094: se guardan solo las VLAN permitidas que existen en VTP. Sin la tabla de VTP, las permitidas quedan sin determinar;
+  - el número de puerto de bridge puede cambiar entre VLAN, así que cada entrada guarda su `ifIndex`.
+- **MikroTik:** la interfaz local de cada vecino (`mtxrNeighborInterfaceID`) es un índice propio de RouterOS. No está verificado que coincida con `ifIndex`, así que el vecino queda sin interfaz local. `mtxrNeighborSoftwareID` (el identificador de licencia del vecino) no se lee.
+
+### 11.2 Fabricantes sin adaptador
+
+TP-Link, HPE/Aruba y Ubiquiti no tienen adaptador. Se identifican por el número de empresa de IANA y por ENTITY-MIB (§7), y se leen con el genérico.
+
+Límites de la identificación:
+
+- **Muchos equipos no informan su empresa en `sysObjectID`.** Algunos Ubiquiti y otros informan el OID de net-snmp (8072), y varios switches informan el de Broadcom (4413), el fabricante del chip. En esos casos el fabricante queda sin identificar, salvo que ENTITY-MIB lo diga. Ninguno de los dos números está en la tabla de empresas a propósito.
+- Con el OID de net-snmp, Juniper, Cisco y MikroTik todavía se pueden elegir por `sysDescr`, con puntaje 40.
+- **El modelo y la versión** salen solo de ENTITY-MIB. Si el equipo no la tiene, quedan vacíos.

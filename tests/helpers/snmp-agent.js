@@ -9,6 +9,11 @@ import dgram from 'node:dgram';
 import snmp from 'net-snmp';
 
 export const COMMUNITY = 'vraptor-prueba-2c';
+/**
+ * Comunidad que el agente acepta solo con índice (`comunidad@20`, bloque 15.5): sin el índice, el
+ * agente no responde. Comprueba que el cliente envía de verdad la comunidad indexada.
+ */
+export const INDEXED = Object.freeze({ community: 'vraptor-solo-indexada', vlan: 20 });
 
 /** Usuarios SNMPv3 de prueba: uno por combinación que interesa verificar. */
 export const USERS = Object.freeze({
@@ -194,12 +199,17 @@ async function startContextTarget() {
   return { port, agent };
 }
 
-/** @param {{ withContext?: boolean }} [o] con `withContext`, el agente atiende además el contexto de prueba */
-export async function startAgent({ withContext = false } = {}) {
+/**
+ * @param {{ withContext?: boolean, objectId?: string }} [o] con `withContext`, el agente atiende además el
+ *   contexto de prueba; `objectId`, el sysObjectID que responde (15.5: uno sintético bajo la empresa
+ *   de un fabricante, para elegir su adaptador)
+ */
+export async function startAgent({ withContext = false, objectId = '1.3.6.1.4.1.99999.1' } = {}) {
   const port = await freeUdpPort();
   const agent = snmp.createAgent({ port, address: '127.0.0.1', transport: 'udp4' }, () => {});
   const auth = agent.getAuthorizer();
   auth.addCommunity(COMMUNITY);
+  auth.addCommunity(`${INDEXED.community}@${INDEXED.vlan}`);
   for (const u of Object.values(USERS)) {
     const user = { name: u.user, level: snmp.SecurityLevel[u.level] };
     if (u.authProtocol) Object.assign(user, { authProtocol: snmp.AuthProtocols[u.authProtocol], authKey: u.authKey });
@@ -228,7 +238,7 @@ export async function startAgent({ withContext = false } = {}) {
   agent.registerProvider({ name: 'counter64Muestra', type: snmp.MibProviderType.Scalar, oid: COUNTER64_OID.replace(/\.0$/, ''), scalarType: snmp.ObjectType.Counter64, maxAccess: ro });
   const mib = agent.getMib();
   mib.setScalarValue('sysDescr', SYS_DESCR);
-  mib.setScalarValue('sysObjectID', '1.3.6.1.4.1.99999.1');
+  mib.setScalarValue('sysObjectID', objectId);
   mib.setScalarValue('sysUpTime', 123456);
   mib.setScalarValue('sysName', 'agente-prueba');
   mib.setScalarValue('counter64Muestra', Buffer.from('0100000000000000', 'hex'));

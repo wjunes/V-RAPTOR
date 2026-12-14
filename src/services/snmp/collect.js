@@ -22,9 +22,15 @@
  * Desde 15.4 las rutas se leen al final, después de las tablas del adaptador. Si el equipo informa
  * más rutas que `MAX_ROUTES` (mibs.js), la tabla no se lee: queda `skipped` con el motivo
  * `too-large` y la cantidad informada (§6.4).
+ *
+ * Desde 15.5, si el adaptador declara `snmp.contexts`, después de sus tablas se hacen las lecturas
+ * por VLAN (contexto SNMPv3 `vlan-<id>` o comunidad v2c `comunidad@<id>`), con el mismo ritmo y el
+ * mismo límite de valores. El resultado queda en `tables.vlanContexts` y lo leído se le pasa a
+ * `normalize` en `raw.contexts` (`[{ vlan, walks }]`).
  */
 import { ErrorCode } from '../../core/errors.js';
 import { adapterLabel, createRegistry } from '../intel/registry.js';
+import { contextPlan } from '../intel/contract.js';
 import { Reason, isException } from './client.js';
 import { SCALARS, TABLES, interpret } from './mibs.js';
 
@@ -88,44 +94,29 @@ export async function collectDevice(client, { progress = () => {}, now = () => p
     }
   }
 
-  // 3. Tablas, una columna a la vez: las estándar, las del adaptador y, al final, las marcadas
-  // `last` (rutas), para que una tabla grande no deje sin leer a las demás.
+  // 3. Tablas, una columna a la vez: las estándar, las del adaptador, las lecturas por contexto de
+  // VLAN del adaptador y, al final, las marcadas `last` (rutas), para que una tabla grande no deje
+  // sin leer a las demás.
   const walks = {};
+  const contexts = [];
   let timeouts = 0;
   let stop = null;
   const scalarValue = (name) => {
     const v = scalars.find((x) => x.oid === SCALARS[name]);
     return v && (v.type === 'gauge' || v.type === 'integer') && Number.isInteger(v.value) ? v.value : null;
   };
-  const order = [...TABLES.filter((t) => !t.last), ...selected.snmp.tables, ...TABLES.filter((t) => t.last)];
-  for (const table of order) {
-    if (stop) {
-      tables[table.key] = { status: 'skipped', values: 0, reason: stop };
-      continue;
-    }
-    // El respaldo no se lee si la tabla principal tuvo datos, ni si se salteó por grande.
-    const main = table.fallbackFor ? tables[table.fallbackFor] : null;
-    if (main && (main.status === 'ok' || main.reason === 'too-large')) {
-      tables[table.key] = { status: 'skipped', values: 0, reason: 'not-needed' };
-      continue;
-    }
-    const rowCount = table.rowCountScalar ? scalarValue(table.rowCountScalar) : null;
-    if (rowCount !== null && rowCount > table.maxRows) {
-      tables[table.key] = { status: 'skipped', values: 0, reason: 'too-large', rows: rowCount };
-      continue;
-    }
-    if (table.skipIfData && tables[table.skipIfData]?.status === 'ok') {
-      tables[table.key] = { status: 'skipped', values: 0, reason: 'not-needed' };
-      continue;
-    }
-    progress({ step: table.key, values: client.stats().values });
+  /**
+   * Lee las columnas de una tabla y guarda lo leído en `into`. En un contexto (`opts`), un rechazo
+   * de la credencial no detiene la lectura del equipo: es un permiso que falta solo en ese contexto.
+   */
+  async function readColumns(table, into, opts) {
     let count = 0;
     let status = 'ok';
     let reason;
     for (const oid of Object.values(table.columns)) {
       try {
-        const r = await client.walk(oid);
-        walks[oid] = r;
+        const r = await client.walk(oid, opts);
+        into[oid] = r;
         count += r.values.length;
         timeouts = 0;
         if (r.truncated) {
@@ -138,20 +129,105 @@ export async function collectDevice(client, { progress = () => {}, now = () => p
         status = 'error';
         reason = err.reason ?? 'protocol';
         if (err.reason === Reason.TIMEOUT) timeouts++;
-        if (err.reason === Reason.AUTH) stop = 'auth';
+        if (err.reason === Reason.AUTH && !opts) stop = 'auth';
         else if (timeouts >= MAX_CONSECUTIVE_TIMEOUTS) stop = 'unresponsive';
         break;
       }
     }
     if (status === 'ok' && count === 0) status = 'unavailable';
-    tables[table.key] = { status, values: count, ...(reason ? { reason } : {}) };
+    return { status, values: count, ...(reason ? { reason } : {}) };
   }
+
+  async function readTable(table) {
+    if (stop) {
+      tables[table.key] = { status: 'skipped', values: 0, reason: stop };
+      return;
+    }
+    // El respaldo no se lee si la tabla principal tuvo datos, ni si se salteó por grande.
+    const main = table.fallbackFor ? tables[table.fallbackFor] : null;
+    if (main && (main.status === 'ok' || main.reason === 'too-large')) {
+      tables[table.key] = { status: 'skipped', values: 0, reason: 'not-needed' };
+      return;
+    }
+    const rowCount = table.rowCountScalar ? scalarValue(table.rowCountScalar) : null;
+    if (rowCount !== null && rowCount > table.maxRows) {
+      tables[table.key] = { status: 'skipped', values: 0, reason: 'too-large', rows: rowCount };
+      return;
+    }
+    if (table.skipIfData && tables[table.skipIfData]?.status === 'ok') {
+      tables[table.key] = { status: 'skipped', values: 0, reason: 'not-needed' };
+      return;
+    }
+    progress({ step: table.key, values: client.stats().values });
+    tables[table.key] = { ...(await readColumns(table, walks)), ...(table.mib ? { mib: table.mib } : {}) };
+  }
+
+  /**
+   * Lecturas por contexto de VLAN (15.5): el adaptador dice qué leer en cada VLAN a partir de la
+   * lectura ya interpretada. Con SNMPv3 se usa el contexto `vlan-<id>`; con v2c, la comunidad
+   * `comunidad@<id>`. Se detiene ante un rechazo de la credencial (los demás contextos fallarían
+   * igual) o después de tres contextos seguidos con error.
+   */
+  async function readContexts() {
+    if (typeof selected.snmp.contexts !== 'function') return;
+    let planned;
+    try {
+      planned = contextPlan(selected.snmp.contexts(selected.normalize({ scalars, walks })));
+    } catch {
+      tables.vlanContexts = { status: 'error', values: 0, reason: 'contexts-failed' };
+      return;
+    }
+    if (planned.plan.length === 0) return;
+    const summary = { contexts: planned.plan.length, read: 0, failed: 0, ...(planned.dropped ? { dropped: planned.dropped } : {}) };
+    if (stop) {
+      tables.vlanContexts = { status: 'skipped', values: 0, reason: stop, ...summary };
+      return;
+    }
+    let values = 0;
+    let lastReason = null;
+    let failedInRow = 0;
+    let truncated = false;
+    for (const c of planned.plan) {
+      if (stop || lastReason === Reason.AUTH || failedInRow >= 3) break;
+      progress({ step: 'vlanContexts', values: client.stats().values });
+      const opts = client.version === '3' ? { context: `vlan-${c.vlan}` } : { communityIndex: c.vlan };
+      const w = {};
+      let error = null;
+      for (const t of c.tables) {
+        const r = await readColumns(t, w, opts);
+        values += r.values;
+        if (r.status === 'truncated') truncated = true;
+        if (r.status === 'error') error = r.reason;
+        if (error || stop) break;
+      }
+      contexts.push({ vlan: c.vlan, walks: w });
+      if (error) {
+        summary.failed++;
+        failedInRow++;
+        lastReason = error;
+      } else {
+        summary.read++;
+        failedInRow = 0;
+      }
+    }
+    let status;
+    if (summary.read === 0 && summary.failed === 0) status = 'skipped';
+    else if (values > 0) status = truncated ? 'truncated' : 'ok';
+    else if (summary.read > 0) status = 'unavailable';
+    else status = 'error';
+    const reason = status === 'skipped' ? stop : summary.failed ? lastReason : null;
+    tables.vlanContexts = { status, values, ...(reason ? { reason } : {}), ...summary, mib: 'BRIDGE-MIB' };
+  }
+
+  for (const table of [...TABLES.filter((t) => !t.last), ...selected.snmp.tables]) await readTable(table);
+  await readContexts();
+  for (const table of TABLES.filter((t) => t.last)) await readTable(table);
 
   // 4. Interpretación por el adaptador; si falla, la genérica (los datos estándar se leyeron igual).
   let data;
   let fallback = null;
   try {
-    data = selected === reg.generic ? interpret({ scalars, walks }) : selected.normalize({ scalars, walks });
+    data = selected === reg.generic ? interpret({ scalars, walks }) : selected.normalize({ scalars, walks, contexts });
     if (!data || typeof data !== 'object' || !data.system) throw new Error('resultado sin la forma esperada');
   } catch {
     fallback = { from: selected.id, reason: 'normalize-failed' };

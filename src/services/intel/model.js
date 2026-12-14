@@ -24,10 +24,10 @@ import { capabilityProfile } from './capabilities.js';
 import { deviceFindings } from './findings.js';
 import { fdbStatus, forwardingAge, locates } from './forwarding.js';
 import { identify } from './identify.js';
-import { classOfType, refineClass, stackRelations } from './interfaces.js';
+import { INTERFACE_CLASSES, classOfType, refineClass, stackRelations } from './interfaces.js';
 import { createRegistry } from './registry.js';
 import { routingSummary } from './routes.js';
-import { portMembership, portMode, vlanClasses } from './vlans.js';
+import { PORT_MODES, portMembership, portMode, vlanClasses } from './vlans.js';
 
 export { INTERFACE_CLASSES } from './interfaces.js';
 
@@ -90,6 +90,16 @@ function blockStatus(tables, keys) {
   return 'unavailable';
 }
 
+/**
+ * Tablas del adaptador que dieron un campo de la lectura (15.5): `reading.sources` =
+ * `{ vlans, vlanCurrent, portVlans, fdb, neighbors: [claves de tabla] }`. Por ejemplo, en Cisco las
+ * VLAN salen de CISCO-VTP-MIB y no de Q-BRIDGE.
+ */
+const sourceKeys = (reading, field) => (Array.isArray(reading?.sources?.[field]) ? reading.sources[field].filter((k) => typeof k === 'string') : []);
+const BLOCK_SOURCES = Object.freeze({ vlans: ['vlans', 'vlanCurrent', 'portVlans'], fdb: ['fdb'], neighbors: ['neighbors'] });
+/** Estados de VLAN activas que en realidad no reenvían (CISCO-VTP-MIB `vtpVlanState`). */
+const INACTIVE_VLAN = new Set(['suspended', 'mtuTooBigForDevice', 'mtuTooBigForTrunk']);
+
 function provenance(reading, adapterId) {
   const tables = reading.tables ?? {};
   const entity = tables.entPhysicalTable?.status;
@@ -101,8 +111,10 @@ function provenance(reading, adapterId) {
       entity: entity ? blockStatus(tables, ['entPhysicalTable']) : 'not-read',
     },
   };
-  for (const [block, keys] of Object.entries(BLOCK_TABLES)) {
-    const sources = [...new Set(keys.filter((k) => tables[k]?.status === 'ok' || tables[k]?.status === 'truncated').map((k) => `snmp:${TABLE_MIB[k]}`))];
+  for (const [block, standard] of Object.entries(BLOCK_TABLES)) {
+    // Más las tablas del adaptador que aportan a ese bloque (`sources` de la lectura, 15.5).
+    const keys = [...standard, ...(BLOCK_SOURCES[block] ?? []).flatMap((f) => sourceKeys(reading, f))];
+    const sources = [...new Set(keys.filter((k) => tables[k]?.status === 'ok' || tables[k]?.status === 'truncated').map((k) => `snmp:${TABLE_MIB[k] ?? tables[k].mib ?? k}`))];
     out[block] = { status: blockStatus(tables, keys), sources };
   }
   // Tablas propias del adaptador (las que no son estándar): se informan aparte.
@@ -139,25 +151,41 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
 
   // Si una tabla se leyó con datos (para decir «no» en vez de «no se sabe»). Las lecturas anteriores
   // a 1.6.0 no tienen estado por tabla: cuenta que haya datos.
-  const hasData = (keys, list) => (r.tables ? keys.some((k) => r.tables[k]?.status === 'ok') : (list?.length ?? 0) > 0);
+  // Con las tablas del adaptador que aportan el mismo dato (15.5).
+  const hasData = (keys, list, field) => {
+    const all = [...keys, ...(field ? sourceKeys(r, field) : [])];
+    return r.tables ? all.some((k) => r.tables[k]?.status === 'ok') : (list?.length ?? 0) > 0;
+  };
 
-  // Interfaces: clase por ifType y por la pila (§6.1).
-  const base = new Map((r.interfaces ?? []).map((i) => [i.index, { class: classOfType(i.type) }]));
+  // Interfaces: clase por ifType y por la pila (§6.1); el adaptador puede precisarla (`classHint`).
+  const base = new Map((r.interfaces ?? []).map((i) => [i.index, { class: INTERFACE_CLASSES.includes(i.classHint) ? i.classHint : classOfType(i.type) }]));
   const stack = stackRelations(r.ifStack ?? [], base);
 
-  // VLAN por puerto de bridge y modo de cada puerto (§6.2).
+  // Modo de cada interfaz (§6.2): por las VLAN de cada puerto de bridge (Q-BRIDGE) o por lo que da el
+  // adaptador por interfaz (`portVlans`, por ejemplo CISCO-VTP-MIB), que tiene prioridad.
   const pvidOf = new Map((r.pvids ?? []).filter((p) => Number.isInteger(p.vlan)).map((p) => [p.port, p.vlan]));
   const membership = portMembership(r);
+  const UNKNOWN_MODE = { mode: 'unknown', nativeVlan: null, allowedVlans: null };
   const modes = new Map();
-  for (const p of bridgePorts) modes.set(p.port, membership.source ? portMode(membership.ports.get(p.port), pvidOf.get(p.port) ?? null) : { mode: 'unknown', nativeVlan: null, allowedVlans: null });
+  for (const p of bridgePorts) {
+    if (!Number.isInteger(p.ifIndex)) continue;
+    modes.set(p.ifIndex, membership.source ? portMode(membership.ports.get(p.port), pvidOf.get(p.port) ?? null) : UNKNOWN_MODE);
+  }
+  for (const pv of Array.isArray(r.portVlans) ? r.portVlans : []) {
+    if (!Number.isInteger(pv?.ifIndex) || !PORT_MODES.includes(pv.mode)) continue;
+    const allowed = Array.isArray(pv.allowedVlans) ? pv.allowedVlans.filter((v) => Number.isInteger(v) && v >= 1 && v <= 4094) : null;
+    modes.set(pv.ifIndex, { mode: pv.mode, nativeVlan: Number.isInteger(pv.nativeVlan) && pv.nativeVlan > 0 ? pv.nativeVlan : null, allowedVlans: allowed });
+  }
   const routedIfs = new Set((r.addresses ?? []).map((a) => a.ifIndex).filter(Number.isInteger));
 
   const interfaces = (r.interfaces ?? []).map((i) => {
     const s = stack.get(i.index) ?? { parentIndex: null, members: [], aggregateIndex: null };
-    const cls = refineClass(base.get(i.index).class, s.parentIndex, base);
+    const hinted = INTERFACE_CLASSES.includes(i.classHint);
+    const cls = hinted ? i.classHint : refineClass(base.get(i.index).class, s.parentIndex, base);
     const bridgePort = ifToPort.get(i.index) ?? null;
     let mode = null;
-    if (bridgePort !== null) mode = modes.get(bridgePort) ?? { mode: 'unknown', nativeVlan: null, allowedVlans: null };
+    if (modes.has(i.index)) mode = modes.get(i.index);
+    else if (bridgePort !== null) mode = UNKNOWN_MODE;
     else if ((cls === 'physical' || cls === 'aggregate' || cls === 'logical') && routedIfs.has(i.index)) mode = { mode: 'routed', nativeVlan: null, allowedVlans: null };
     return {
       index: i.index,
@@ -189,7 +217,9 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
   const fdb = (r.fdb ?? [])
     .map((f) => {
       const status = fdbStatus(f.status ?? null);
-      return { mac: f.mac, vlan: f.vlan ?? null, fdbId: f.fdbId ?? null, port: f.port ?? null, ifIndex: portToIf.get(f.port) ?? null, status, locates: locates(status) };
+      // El adaptador puede dar la interfaz directamente (por ejemplo, la de cada contexto de VLAN).
+      const ifIndex = Number.isInteger(f.ifIndex) ? f.ifIndex : (portToIf.get(f.port) ?? null);
+      return { mac: f.mac, vlan: f.vlan ?? null, fdbId: f.fdbId ?? null, port: f.port ?? null, ifIndex, status, locates: locates(status) };
     })
     .filter((f) => f.status !== 'invalid');
 
@@ -206,10 +236,11 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
     fdb,
     modes,
     read: {
-      static: hasData(['dot1qVlanStaticTable'], r.vlans),
-      current: hasData(['dot1qVlanCurrentTable'], r.vlanCurrent),
-      fdb: hasData(['dot1qTpFdbTable', 'dot1dTpFdbTable'], r.fdb),
+      static: hasData(['dot1qVlanStaticTable'], r.vlans, 'vlans'),
+      current: hasData(['dot1qVlanCurrentTable'], r.vlanCurrent, 'vlanCurrent'),
+      fdb: hasData(['dot1qTpFdbTable', 'dot1dTpFdbTable'], r.fdb, 'fdb'),
     },
+    inactive: INACTIVE_VLAN,
   });
   const vlans = classes.map((c) => {
     // Puertos: los configurados; si la VLAN no está configurada, los activos.
@@ -224,7 +255,7 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
       configured: c.configured,
       active: c.active,
       status: c.status,
-      trunkPorts: c.trunkPorts,
+      trunkInterfaces: c.trunkInterfaces,
       macCount: c.macCount,
       trafficObserved: c.trafficObserved,
     };
@@ -278,6 +309,29 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
       managementAddresses: c.address ? [c.address] : [],
     })),
   ];
+  // Vecinos de una tabla propia del fabricante (15.5, por ejemplo la de RouterOS). Si el mismo
+  // vecino ya está por LLDP (misma MAC de chasis), no se repite.
+  const lldpChassis = new Set(neighbors.filter((n) => n.protocol === 'lldp' && n.remoteChassisIdSubtype === 'macAddress').map((n) => n.remoteChassisId));
+  for (const n of Array.isArray(r.vendorNeighbors) ? r.vendorNeighbors : []) {
+    if (!n || typeof n.protocol !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(n.protocol)) continue;
+    if (n.remoteChassisId && lldpChassis.has(n.remoteChassisId)) continue;
+    neighbors.push({
+      protocol: n.protocol,
+      localPort: null,
+      localPortName: n.localIfIndex !== undefined && ifByIndex.has(n.localIfIndex) ? (ifByIndex.get(n.localIfIndex).name ?? ifByIndex.get(n.localIfIndex).descr) : null,
+      localIfIndex: Number.isInteger(n.localIfIndex) && ifByIndex.has(n.localIfIndex) ? n.localIfIndex : null,
+      remoteChassisId: n.remoteChassisId ?? null,
+      remoteChassisIdSubtype: n.remoteChassisId ? 'macAddress' : null,
+      remoteName: n.remoteName ?? null,
+      remotePortId: null,
+      remotePortIdSubtype: null,
+      remotePortDesc: null,
+      remoteDescr: n.remoteDescr ?? null,
+      capabilities: [],
+      platform: n.platform ?? null,
+      managementAddresses: Array.isArray(n.managementAddresses) ? n.managementAddresses : [],
+    });
+  }
 
   const identity = identify(r);
   const value = (f) => identity[f]?.value ?? null;
@@ -304,6 +358,9 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
       serial: value('serial'),
       identity,
       functions: uniq(functions),
+      // Datos propios del fabricante que no tienen lugar en el modelo común (15.5): por ejemplo, el
+      // modo de alta disponibilidad y la cantidad de VDOM de un FortiGate.
+      vendorDetails: r.vendorDetails && typeof r.vendorDetails === 'object' ? r.vendorDetails : null,
       chassisMac: r.bridge?.address ?? (r.lldp?.local?.chassisIdSubtype === 'macAddress' ? r.lldp.local.chassisId : null),
       lldpChassisId: r.lldp?.local?.chassisId ?? null,
     },

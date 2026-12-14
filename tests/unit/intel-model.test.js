@@ -98,7 +98,7 @@ test('VLAN: puertos sin etiqueta, con etiqueta y por PVID, y las cuatro clases',
   const [v] = toUnified(reading()).vlans;
   assert.deepEqual(v, {
     id: 20, name: 'camaras', untaggedPorts: [2], taggedPorts: [1], pvidPorts: [2],
-    configured: true, active: true, status: 'permanent', trunkPorts: [1], macCount: 1, trafficObserved: true,
+    configured: true, active: true, status: 'permanent', trunkInterfaces: [1], macCount: 1, trafficObserved: true,
   });
 });
 

@@ -219,8 +219,8 @@ test('VLAN: clases con «no» solo si la tabla se leyó; sin VLAN en el reenvío
   const fdb = [{ vlan: 30, locates: true }, { vlan: 30, locates: false }];
   const c = vlanClasses({ vlans: [{ id: 10, name: 'datos' }], vlanCurrent: [{ id: 30, status: 'other' }], fdb, modes, read: { static: true, current: true, fdb: true } });
   assert.deepEqual(c, [
-    { id: 10, name: 'datos', configured: true, active: false, status: null, trunkPorts: [1], macCount: 0, trafficObserved: false },
-    { id: 30, name: null, configured: false, active: true, status: 'other', trunkPorts: [1], macCount: 1, trafficObserved: true },
+    { id: 10, name: 'datos', configured: true, active: false, status: null, trunkInterfaces: [1], macCount: 0, trafficObserved: false },
+    { id: 30, name: null, configured: false, active: true, status: 'other', trunkInterfaces: [1], macCount: 1, trafficObserved: true },
   ]);
   const unread = vlanClasses({ vlans: [{ id: 10, name: null }], fdb: [{ vlan: null, locates: true }], read: { static: true, current: false, fdb: true } });
   assert.deepEqual([unread[0].active, unread[0].macCount, unread[0].trafficObserved], [null, null, null]);
