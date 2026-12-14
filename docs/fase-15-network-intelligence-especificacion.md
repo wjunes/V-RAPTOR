@@ -514,7 +514,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | 15.3 ✔ | **Hecho** (2026-12-13), ver §17. Identificación (empresas, ENTITY-MIB) y perfil de capacidades; contexto SNMPv3 en el cliente | 3 | 1.6.0 |
 | 15.4 ✔ | **Hecho** (2026-12-14), ver §17. Analizadores de interfaces, VLAN (cuatro clases, modo de puerto), tabla MAC con antigüedad y rutas | 7, 8, 9 | 1.6.0 |
 | 15.5 ✔ | **Hecho** (2026-12-14), ver §17. Adaptadores SNMP de Juniper, Fortinet y Cisco (VTP, contextos), e identificación de MikroTik, TP-Link, HPE/Aruba y Ubiquiti | 4, 5, 6 (SNMP) | 1.6.0 |
-| 15.6 | Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
+| 15.6 | **En curso**, en cuatro sub-bloques (ver §17): 15.6.1 ✔ (motor de correlación y discrepancias), 15.6.2 (inventario y mapa), 15.6.3 (Seguridad, discrepancias y antigüedad de la tabla MAC), 15.6.4 (comparación, informe y exportaciones). Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
 | 15.7 | Validación final, documentación y matriz de compatibilidad; versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
 | 15.8 | Cliente HTTPS de solo lectura, credenciales de API, huellas TLS, servidor de prueba | 4, 5 (API) | 1.7.0 |
 | 15.9 | API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
@@ -756,3 +756,34 @@ Los 18 criterios del pedido original, con estas precisiones:
   - unitarias, `tests/unit/snmp-collect-contexts.test.js` (4 pruebas), con un cliente falso: comunidad indexada y contexto, rechazo de la credencial, errores seguidos y un plan que falla;
   - de integración con el agente local: la comunidad indexada se envía de verdad (el agente acepta `comunidad@20` y no la comunidad sola), índices inválidos, y la elección del adaptador por un `sysObjectID` sintético de Juniper, Cisco y MikroTik, con lo estándar leído igual.
 - **Resultado:** `npm test` con 584 pruebas: 579 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa.
+
+### 15.6: sub-bloques
+
+El bloque toca el motor y casi todas las pantallas de Topología. Se divide en cuatro sub-bloques, cada uno con sus pruebas y la validación del usuario antes del siguiente:
+
+| Sub-bloque | Contenido |
+| --- | --- |
+| 15.6.1 ✔ | Motor de correlación `intel/correlate.js` (§8): asociación con el inventario, enlaces con su clase de evidencia, tipo de enlace y troncal, capa lógica y discrepancias. Estado de las discrepancias por huella (`intel_discrepancies`) y canales `topo:getIntel` y `topo:setDiscrepancyStatus` |
+| 15.6.2 | Inventario (fabricante, modelo, firmware, capacidades e interfaces) y mapa (clase de evidencia de cada enlace con la marca de «corroborada», evidencias y discrepancias al elegirlo, filtros por VLAN y por capa) |
+| 15.6.3 | Seguridad: los hallazgos de 15.4, la velocidad distinta en las dos puntas de un enlace y la lista de discrepancias con su estado. Antigüedad de la tabla MAC en la pantalla y en el plan (una ubicación histórica no se usa), y el umbral de días en la Configuración (N-D7) |
+| 15.6.4 | Comparación (firmware o modelo, estado y modo de las interfaces, VLAN permitidas en troncales, rutas), informe para el cliente y exportaciones (fabricante, modelo y firmware; capacidades, interfaces y discrepancias; anonimización de números de serie y descripciones de interfaz) |
+
+### 15.6.1 (2026-12-14)
+
+- **Motor** `services/intel/correlate.js`, puro y calculado al leer, detalle en `adaptadores.md` §9.7:
+  - asocia cada equipo leído con el inventario por IP, MAC de chasis o MAC de interfaz, y reconoce dos lecturas del mismo equipo por el número de serie confirmado o la MAC de chasis;
+  - arma los enlaces de LLDP, CDP y la tabla de vecinos del fabricante, deduplicados entre los dos extremos y los dos protocolos, con su lista de evidencias;
+  - clase de evidencia: corroborada, confirmada o desconocida; las inferidas siguen saliendo de `applySnmp`;
+  - tipo de enlace, troncal con sus VLAN permitidas, capa lógica (gateways por interfaz de VLAN o subinterfaz, subredes enrutadas) y puertos con MAC desconocidas;
+  - seis tipos de discrepancia: vecino y tabla de reenvío en puertos distintos, identidad entre fuentes confirmadas, velocidad, VLAN nativa y VLAN permitidas entre las puntas de un troncal, y nombre anunciado distinto del del inventario.
+- **Precisiones:**
+  - **cambio respecto de §8.2:** el motor no reemplaza a `applySnmp`, que sigue alimentando el mapa, la segmentación y la seguridad como en 1.3.0. Se calcula al lado y su resultado se suma a esas pantallas en 15.6.2 a 15.6.4. Así no cambian los resultados de lo que ya está validado;
+  - LLDP y CDP del mismo extremo no son fuentes independientes: el enlace queda confirmado, no corroborado;
+  - la MAC del otro extremo en la tabla de reenvío de ese puerto corrobora también un enlace hacia un equipo no leído (por la MAC del inventario o la de chasis que anuncia);
+  - una pista probable distinta de un valor confirmado no es discrepancia.
+- **Estado de las discrepancias:** `topo:setDiscrepancyStatus` guarda `reviewed`, `expected` o `false-positive` (o vuelve a `open`) con una nota, solo para una discrepancia que existe en los datos actuales. Eliminar la red lo borra.
+- **Pruebas:**
+  - unitarias, `tests/unit/intel-correlate.test.js` (8 pruebas), con una red sintética de dos switches leídos, un AP y un PC: asociación, enlace corroborado y deduplicado, enlace de AP y vecino desconocido, las seis discrepancias y su estado por huella, capa lógica, puertos desconocidos y antigüedad, y los auxiliares;
+  - de integración, en `tests/integration/topology.test.js`: el servicio con la base en memoria, el estado guardado y reemplazado, una huella inexistente y el borrado con la red;
+  - el esquema del canal nuevo en `tests/unit/topology-map.test.js`.
+- **Resultado:** `npm test` con 593 pruebas: 588 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa.

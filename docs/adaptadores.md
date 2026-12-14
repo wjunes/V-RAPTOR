@@ -258,6 +258,33 @@ Las rutas `reject` y `blackhole` no cuentan.
 - Los contadores son acumulados desde el arranque del equipo, así que una lectura sola no dice si los errores son recientes. La limitación del hallazgo lo aclara.
 - El hallazgo de velocidades distintas en las dos puntas de un enlace necesita los dos equipos: se agrega con la correlación (15.6).
 
+### 9.7 Correlación entre equipos (desde 15.6)
+
+`services/intel/correlate.js` (`correlate`) cruza la última lectura de cada equipo, ya en el modelo unificado. Es pura y se calcula al leer.
+
+- **Asociación con el inventario:** por IP de administración, MAC de chasis o MAC de una interfaz (`matchedBy`). Dos lecturas del mismo equipo por IP distintas se reconocen por el número de serie confirmado o la MAC de chasis (`sameAs`).
+- **Enlaces:** los que informan LLDP, CDP o la tabla de vecinos del fabricante. Se agrupan por pareja de equipos e interfaces, así que el informe de los dos extremos o de los dos protocolos queda en un solo enlace con todas sus evidencias (`{ source, method, origin, runId, observedAt, detail }`).
+- **Clase de evidencia:**
+  - **corroborada:** un protocolo de vecinos más otra fuente independiente: el otro extremo, o la MAC del otro extremo aprendida en ese mismo puerto (o en su agregado). LLDP y CDP del mismo extremo no son independientes: el enlace queda confirmado;
+  - **confirmada:** una sola fuente directa;
+  - **desconocida:** hay un vecino, pero sin nombre, MAC ni dirección;
+  - **inferida:** los enlaces que salen solo de la tabla de reenvío. Los sigue armando `applySnmp` (1.3.0), con su certeza.
+  - Los puertos con MAC aprendidas que ningún equipo del inventario ni ningún equipo leído reconoce, y sin vecino, van a `unknownPorts` como desconocidos.
+- **Tipo de enlace:** `switch-switch`, `router`, `firewall`, `access-point`, `end-device` u `other`. Sale del tipo del inventario, de las funciones de la lectura o de las capacidades que anuncia el vecino. Si alguna punta es troncal, el enlace lleva sus VLAN permitidas: las de las dos puntas, o las de la que se conoce.
+- **Capa lógica:** gateways por interfaz de VLAN o subinterfaz (la VLAN es confirmada en una SVI como `Vlan20` y probable en `irb.20` o `ge-0/0/1.20`) y las subredes que enruta cada equipo.
+- **Discrepancias:** cada una con su huella, las dos versiones y su fuente. Su estado (`open`, `reviewed`, `expected`, `false-positive`) lo da el usuario y se guarda por huella en `intel_discrepancies`.
+
+| Tipo | Cuándo |
+| --- | --- |
+| `neighbor-port-mismatch` | Un vecino por LLDP o CDP en un puerto y la MAC de su chasis aprendida en otro puerto que no es del mismo agregado ni de otro enlace con ese vecino |
+| `identity-mismatch` | Dos fuentes **confirmadas** dan distinto fabricante, modelo, firmware, sistema o número de serie. Una fuente probable distinta no es discrepancia |
+| `link-speed-mismatch` | Las dos puntas activas de un enlace con velocidades distintas |
+| `native-vlan-mismatch` | Dos troncales enfrentados con distinta VLAN nativa |
+| `allowed-vlans-mismatch` | Una VLAN permitida en una punta de un troncal y no en la otra |
+| `neighbor-name-mismatch` | El nombre que anuncia un vecino no leído no es el nombre DNS o NetBIOS del inventario (se compara sin el dominio) |
+
+La diferencia entre la VLAN que declaró el usuario y la observada sigue en la segmentación (`vlan-mismatch`, fase 12).
+
 ## 10. Cómo agregar un fabricante
 
 1. Si el fabricante no está en `enterprises.js`, agregar su número copiado del registro de IANA y actualizar la fecha.

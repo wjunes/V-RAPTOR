@@ -383,3 +383,45 @@ test('programación (fase 13, 13.4): corridas con un reloj falso, postergación,
   const actions = repo.listActivity(net.id, { limit: 200 }).map((a) => a.action);
   for (const a of ['schedule-created', 'schedule-updated', 'schedule-deleted', 'run-skipped']) assert.ok(actions.includes(a), `${a}: ${actions.join(',')}`);
 });
+
+test('correlación (fase 15, 15.6): discrepancias derivadas al leer y su estado guardado por huella', () => {
+  const { repo, service } = setup();
+  const net = service.createNetwork({ name: 'Correlación', client: null, location: null, notes: null });
+  // Dos switches de muestra (sintéticos) que se ven por LLDP, con velocidades distintas en el enlace.
+  const sw = (name, mac, otherMac, otherPort, speedMbps) => ({
+    status: 'ok',
+    tables: { ifTable: { status: 'ok', values: 3 }, lldpRemTable: { status: 'ok', values: 3 } },
+    system: { name, descr: 'Switch de muestra', objectId: '1.3.6.1.4.1.99999.1', enterprise: 99999 },
+    interfaces: [{ index: 1, name: `${name}-p1`, descr: null, alias: null, type: 6, adminStatus: 'up', operStatus: 'up', speedMbps, mac: null }],
+    bridge: { address: mac, numPorts: 1, ports: [{ port: 1, ifIndex: 1 }] },
+    lldp: {
+      local: { chassisIdSubtype: 'macAddress', chassisId: mac, sysName: name },
+      ports: [{ num: 1, id: `${name}-p1`, desc: null }],
+      neighbors: [{ localPort: 1, remIndex: 1, chassisIdSubtype: 'macAddress', chassisId: otherMac, portIdSubtype: 'interfaceName', portId: otherPort, portDesc: null, sysName: null, sysDesc: null, capsSupported: [], capsEnabled: [], managementAddresses: [] }],
+    },
+  });
+  repo.saveRun(
+    { networkId: net.id, kind: 'snmp', startedAt: '2026-12-14T10:00:00.000Z', durationMs: 1000, status: 'completed', scope: [], addressCount: 2, methods: ['snmp'], authorizedBy: 'Prueba', details: { targets: [] } },
+    { observations: [
+      { observedAt: '2026-12-14T10:00:01.000Z', method: 'snmp', ip: '10.0.0.2', mac: null, hostname: null, data: sw('sw1', 'AA:00:00:00:01:00', 'AA:00:00:00:02:00', 'sw2-p1', 1000) },
+      { observedAt: '2026-12-14T10:00:02.000Z', method: 'snmp', ip: '10.0.0.3', mac: null, hostname: null, data: sw('sw2', 'AA:00:00:00:02:00', 'AA:00:00:00:01:00', 'sw1-p1', 100) },
+    ] },
+  );
+  const intel = service.getIntel({ networkId: net.id });
+  assert.equal(intel.links.length, 1);
+  assert.equal(intel.links[0].evidenceClass, 'corroborated', 'informado por los dos extremos');
+  const [d] = intel.discrepancies;
+  assert.equal(d.kind, 'link-speed-mismatch');
+  assert.equal(d.status, 'open');
+
+  const saved = service.setDiscrepancyStatus({ networkId: net.id, fingerprint: d.fingerprint, status: 'expected', note: '  enlace de respaldo  ' });
+  assert.deepEqual([saved.status, saved.note], ['expected', 'enlace de respaldo']);
+  assert.deepEqual([service.getIntel({ networkId: net.id }).discrepancies[0].status, service.getIntel({ networkId: net.id }).discrepancies[0].note], ['expected', 'enlace de respaldo']);
+  service.setDiscrepancyStatus({ networkId: net.id, fingerprint: d.fingerprint, status: 'reviewed', note: null });
+  assert.equal(service.getIntel({ networkId: net.id }).discrepancies[0].status, 'reviewed', 'se reemplaza, no se duplica');
+  assert.throws(() => service.setDiscrepancyStatus({ networkId: net.id, fingerprint: 'link-speed-mismatch:inventada', status: 'reviewed', note: null }), /no existe/);
+  assert.throws(() => service.getIntel({ networkId: 999 }), /no existe/);
+
+  service.deleteNetwork({ id: net.id });
+  assert.equal(repo.listDiscrepancyStatuses(net.id).size, 0, 'eliminar la red borra el estado de sus discrepancias');
+});

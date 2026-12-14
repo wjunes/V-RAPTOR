@@ -108,6 +108,8 @@ const api = Object.freeze({
     exportArchitecture: invoke('topo:exportArchitecture'),
     exportTable: invoke('topo:exportTable'),
     setFindingStatus: invoke('topo:setFindingStatus'),
+    getIntel: invoke('topo:getIntel'),
+    setDiscrepancyStatus: invoke('topo:setDiscrepancyStatus'),
     startIsolation: invoke('topo:startIsolation'),
     startSnmp: invoke('topo:startSnmp'),
     listSnmpRuns: invoke('topo:listSnmpRuns'),

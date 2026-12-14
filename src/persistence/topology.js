@@ -740,6 +740,28 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
       return this.getFinding(id);
     },
 
+    /* ---------- Discrepancias (fase 15, bloque 15.6) ---------- */
+
+    /**
+     * Estado que el usuario dio a cada discrepancia de la red, por huella. La discrepancia misma se
+     * recalcula al leer (services/intel/correlate.js); aquí solo se guarda la decisión.
+     * @returns {Map<string, { status: string, note: string|null, updatedAt: string }>}
+     */
+    listDiscrepancyStatuses(networkId) {
+      const rows = db.prepare('SELECT fingerprint, status, note, updated_at FROM intel_discrepancies WHERE network_id = ?').all(networkId);
+      return new Map(rows.map((r) => [r.fingerprint, { status: r.status, note: r.note, updatedAt: r.updated_at }]));
+    },
+
+    /** Guarda (o reemplaza) el estado de una discrepancia. */
+    setDiscrepancyStatus(networkId, fingerprint, status, note) {
+      const at = ts();
+      db.prepare(
+        `INSERT INTO intel_discrepancies (network_id, fingerprint, status, note, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (network_id, fingerprint) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = excluded.updated_at`,
+      ).run(networkId, fingerprint, status, note, at);
+      return { fingerprint, status, note, updatedAt: at };
+    },
+
     /** Id de una versión de propuesta (para asociarle hallazgos). */
     versionId(proposalId, version) {
       return db.prepare('SELECT id FROM proposal_versions WHERE proposal_id = ? AND version = ?').get(proposalId, version)?.id ?? null;

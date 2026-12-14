@@ -33,6 +33,9 @@
  *  topo:exportTable { networkId, kind, proposalId, version, format, anonymize }
  *  topo:exportComparison { networkId, beforeRunId, afterRunId, format, anonymize } (fase 13.5)
  *  topo:setFindingStatus { findingId, status, note } → estado que asigna el usuario
+ *  Network Intelligence (fase 15, bloque 15.6), derivado al leer:
+ *  topo:getIntel { networkId } → enlaces con su clase de evidencia, capa lógica y discrepancias
+ *  topo:setDiscrepancyStatus { networkId, fingerprint, status, note } → estado que asigna el usuario
  *  topo:startIsolation { networkId, origin, targets, icmp, authorization } → { jobId } (se cancela con topo:cancel)
  *  SNMP (bloque 11.3), de solo lectura; se cancela con topo:cancel:
  *  topo:startSnmp { networkId, targets: [{ ip, credentialId|null }], credential|null, authorization } → { jobId }
@@ -54,6 +57,7 @@ import { TABLE_KINDS } from '../../../reports/topology.js';
 import { MAX_ENTRIES } from '../../../services/topology/scope.js';
 import { SNMP_LIMITS } from '../../../services/snmp/run.js';
 import { CREDENTIAL } from './snmp.js';
+import { DISCREPANCY_STATUSES } from '../../../services/intel/correlate.js';
 
 const id = integer({ min: 1 });
 const jobId = string({ minLength: 36, maxLength: 36, pattern: /^[0-9a-f-]{36}$/ });
@@ -118,6 +122,7 @@ export const SCHEMAS = Object.freeze({
   exportTable: object({ networkId: id, kind: oneOf(TABLE_KINDS), proposalId: nullable(id), version: nullable(integer({ min: 1 })), format: oneOf(['csv', 'csv-es', 'json', 'pdf']), anonymize: boolean() }),
   exportComparison: object({ networkId: id, beforeRunId: nullable(id), afterRunId: nullable(id), format: oneOf(['csv', 'csv-es', 'json', 'pdf', 'markdown']), anonymize: boolean() }),
   setFindingStatus: object({ findingId: id, status: oneOf(FINDING_STATUS), note: nullable(string({ maxLength: 500 })) }),
+  setDiscrepancyStatus: object({ networkId: id, fingerprint: string({ minLength: 3, maxLength: 300, pattern: /^[a-z-]+:[\x21-\x7e]+$/ }), status: oneOf(DISCREPANCY_STATUSES), note: nullable(string({ maxLength: 500 })) }),
   startIsolation: object({
     networkId: id,
     origin: object({ label: string({ minLength: 1, maxLength: 80, pattern: /\S/ }), trust: oneOf(['untrusted', 'restricted', 'internal']) }),
@@ -190,6 +195,8 @@ export function registerTopologyHandlers(router, service) {
   router.register('topo:exportArchitecture', { validate: SCHEMAS.exportArchitecture, handler: (input) => service.exportArchitecture(input) });
   router.register('topo:exportTable', { validate: SCHEMAS.exportTable, handler: (input) => service.exportTable(input) });
   router.register('topo:exportComparison', { validate: SCHEMAS.exportComparison, handler: (input) => service.exportComparison(input) });
+  router.register('topo:getIntel', { validate: SCHEMAS.byNetwork, handler: (input) => service.getIntel(input) });
+  router.register('topo:setDiscrepancyStatus', { validate: SCHEMAS.setDiscrepancyStatus, handler: (input) => service.setDiscrepancyStatus(input) });
   router.register('topo:setFindingStatus', { validate: SCHEMAS.setFindingStatus, handler: (input) => service.setFindingStatus(input) });
   router.register('topo:startIsolation', { validate: SCHEMAS.startIsolation, handler: (input) => service.startIsolation(input) });
   router.register('topo:startSnmp', { validate: SCHEMAS.startSnmp, handler: (input) => service.startSnmp(input) });

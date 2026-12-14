@@ -237,4 +237,13 @@ test('IPC (fase 13.3): comparación, línea base y avisos con esquema cerrado', 
   assert.throws(() => SCHEMAS.listEvents({ networkId: 1, status: 'borrado' }));
   assert.doesNotThrow(() => SCHEMAS.setEventStatus({ eventId: 1, status: 'expected', note: 'ok' }));
   assert.throws(() => SCHEMAS.setEventStatus({ eventId: 1, status: 'open', note: null }));
+  // Discrepancias (fase 15, 15.6): huella con tipo y texto imprimible, y los cuatro estados.
+  const fp = 'link-speed-mismatch:10.0.0.2:1|10.0.0.3:1';
+  assert.doesNotThrow(() => SCHEMAS.setDiscrepancyStatus({ networkId: 1, fingerprint: fp, status: 'false-positive', note: null }));
+  for (const bad of [
+    { networkId: 1, fingerprint: fp, status: 'resolved', note: null },
+    { networkId: 1, fingerprint: 'sin-tipo', status: 'reviewed', note: null },
+    { networkId: 1, fingerprint: 'tipo:con espacio', status: 'reviewed', note: null },
+    { networkId: 1, fingerprint: `tipo:${'x'.repeat(300)}`, status: 'reviewed', note: null },
+  ]) assert.throws(() => SCHEMAS.setDiscrepancyStatus(bad), undefined, JSON.stringify(bad));
 });

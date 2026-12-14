@@ -35,6 +35,7 @@ import { localDay } from '../core/dates.js';
 import { createClient as defaultSnmpClient } from '../services/snmp/client.js';
 import { SNMP_LIMITS, runSnmp, runStatus, validateSnmpTargets } from '../services/snmp/run.js';
 import { applySnmp } from '../services/snmp/model.js';
+import { correlate } from '../services/intel/correlate.js';
 import { compareRuns as compareSnapshots, eventsFromComparison, snapshotRun } from '../services/topology/compare.js';
 import { checkNetwork, decideSchedule, nextRunAt, referenceGatewayMac, validateScheduleTiming } from '../services/topology/schedule.js';
 
@@ -271,6 +272,28 @@ export function createTopologyService({
    */
   function currentDevices(networkId) {
     return applySnmp({ devices: repo.listDevices(networkId), readings: repo.listSnmpReadings(networkId) });
+  }
+
+  /**
+   * Correlación entre equipos (fase 15, bloque 15.6): enlaces con su clase de evidencia, capa
+   * lógica y discrepancias, con el estado que el usuario les dio. Se calcula al leer.
+   */
+  function intelOf(networkId, devices) {
+    return correlate({ devices, readings: repo.listSnmpReadings(networkId), now: now().getTime(), statuses: repo.listDiscrepancyStatuses(networkId) });
+  }
+
+  function getIntel({ networkId }) {
+    requireNetwork(networkId);
+    return intelOf(networkId, currentDevices(networkId).devices);
+  }
+
+  /** Estado que el usuario da a una discrepancia: solo a una que existe en la correlación actual. */
+  function setDiscrepancyStatus({ networkId, fingerprint, status, note = null }) {
+    requireNetwork(networkId);
+    const current = getIntel({ networkId }).discrepancies.find((d) => d.fingerprint === fingerprint);
+    if (!current) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La discrepancia indicada no existe en los datos actuales.', detail: 'discrepancy' });
+    const text = typeof note === 'string' && note.trim() ? note.trim() : null;
+    return repo.setDiscrepancyStatus(networkId, fingerprint, status, text);
   }
 
   function buildMap(networkId, filter) {
@@ -1307,6 +1330,8 @@ export function createTopologyService({
     exportArchitecture,
     exportTable: exportTopologyTable,
     getSecurity,
+    getIntel,
+    setDiscrepancyStatus,
     getProposalSecurity,
     setFindingStatus,
     startIsolation,
