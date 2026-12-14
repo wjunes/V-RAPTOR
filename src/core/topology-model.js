@@ -26,7 +26,8 @@ export const RUN_KINDS = Object.freeze(['discovery', 'isolation', 'snmp']);
 export const RUN_STATUS = Object.freeze(['completed', 'partial', 'failed', 'cancelled', 'timeout']);
 
 /** Métodos de observación (de menor a mayor impacto). */
-export const OBSERVATION_METHODS = Object.freeze(['interface', 'route', 'neighbor', 'icmp', 'tcp', 'dns', 'snmp']);
+/** `api` desde la migración v8 (fase 15): lecturas por la API de solo lectura de un fabricante. */
+export const OBSERVATION_METHODS = Object.freeze(['interface', 'route', 'neighbor', 'icmp', 'tcp', 'dns', 'snmp', 'api']);
 
 export const SEVERITIES = Object.freeze(['critical', 'high', 'medium', 'low', 'info']);
 export const FINDING_SCOPES = Object.freeze(['current', 'proposal']);
@@ -51,6 +52,12 @@ export const ACTIVITY_ACTIONS = Object.freeze([
   'schedule-updated',
   'schedule-deleted',
   'run-skipped',
+  // Fase 15 (migración v8): credenciales de API y huellas TLS aceptadas.
+  'api-credential-created',
+  'api-credential-updated',
+  'api-credential-deleted',
+  'tls-pin-accepted',
+  'tls-pin-changed',
 ]);
 
 /**
@@ -93,3 +100,10 @@ export const BUILTIN_PROFILE_KEYS = Object.freeze(['management', 'critical-serve
 
 /** Límites del alcance del relevamiento (T-D4). */
 export const SCOPE_LIMITS = Object.freeze({ warnAbove: 256, maxAddresses: 1024 });
+
+/**
+ * Network Intelligence (fase 15, migración v8). Tipo de credencial de API (solo lectura) y estado
+ * que el usuario da a una discrepancia entre fuentes (§8.3).
+ */
+export const API_AUTH_KINDS = Object.freeze(['token', 'basic']);
+export const DISCREPANCY_STATUS = Object.freeze(['open', 'reviewed', 'expected', 'false-positive']);

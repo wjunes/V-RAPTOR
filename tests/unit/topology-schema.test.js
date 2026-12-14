@@ -52,6 +52,20 @@ function insertCredential(db, networkId, c, name = 'c') {
     .run(networkId, name, c.version, c.user_name ?? null, c.level ?? null, c.auth_protocol ?? null, c.priv_protocol ?? null, c.secret_blob ?? Buffer.from([1, 2, 3]), NOW, NOW).lastInsertRowid;
 }
 
+let apiSeq = 0;
+function insertApiCredential(db, networkId, c = {}) {
+  return db
+    .prepare('INSERT INTO api_credentials (network_id, name, adapter, auth_kind, user_name, port, secret_blob, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(networkId, c.name ?? `api-${++apiSeq}`, c.adapter ?? 'juniper', c.auth_kind ?? 'token', c.user_name ?? null, c.port ?? null, c.secret_blob ?? Buffer.from([1, 2, 3]), NOW, NOW).lastInsertRowid;
+}
+
+let discrepancySeq = 0;
+function insertDiscrepancy(db, networkId, d = {}) {
+  return db
+    .prepare('INSERT INTO intel_discrepancies (network_id, fingerprint, status, note, updated_at) VALUES (?, ?, ?, ?, ?)')
+    .run(networkId, d.fingerprint ?? `d-${++discrepancySeq}`, d.status ?? 'open', null, NOW).lastInsertRowid;
+}
+
 let eventSeq = 0;
 function insertEvent(db, networkId, e = {}) {
   return db
@@ -89,9 +103,9 @@ test('actualiza una base 1.1.0 (v3) a la versión actual sin perder datos', (t) 
   db.close();
 
   db = openDatabase(file);
-  assert.equal(currentSchemaVersion(db), 7);
+  assert.equal(currentSchemaVersion(db), 8);
   assert.equal(count(db, 'diagnostics'), 1);
-  for (const table of ['networks', 'discovery_runs', 'observations', 'segments', 'devices', 'device_evidence', 'links', 'segment_profiles', 'proposals', 'proposal_versions', 'findings', 'plans', 'activity_log', 'snmp_credentials', 'baseline_devices', 'monitor_events', 'monitor_schedules', 'wifi_scans', 'wifi_bss', 'network_ssids', 'wifi_bssid_approvals', 'client_reports']) {
+  for (const table of ['networks', 'discovery_runs', 'observations', 'segments', 'devices', 'device_evidence', 'links', 'segment_profiles', 'proposals', 'proposal_versions', 'findings', 'plans', 'activity_log', 'snmp_credentials', 'baseline_devices', 'monitor_events', 'monitor_schedules', 'wifi_scans', 'wifi_bss', 'network_ssids', 'wifi_bssid_approvals', 'client_reports', 'api_credentials', 'tls_pins', 'intel_discrepancies']) {
     assert.equal(count(db, table), 0, table);
   }
   db.close();
@@ -121,6 +135,8 @@ test('las restricciones CHECK admiten exactamente los valores de topology-model.
     ['monitor_events', 'status', M.EVENT_STATUS, (v) => insertEvent(db, ids.net, { status: v })],
     ['monitor_events', 'certainty', M.CERTAINTY, (v) => insertEvent(db, ids.net, { certainty: v })],
     ['monitor_schedules', 'status', M.SCHEDULE_STATUS, (v) => insertSchedule(db, ids.net, { status: v })],
+    ['api_credentials', 'auth_kind', M.API_AUTH_KINDS, (v) => insertApiCredential(db, ids.net, { auth_kind: v, user_name: v === 'basic' ? 'lector' : null })],
+    ['intel_discrepancies', 'status', M.DISCREPANCY_STATUS, (v) => insertDiscrepancy(db, ids.net, { status: v })],
     ['snmp_credentials', 'priv_protocol', M.SNMP_PRIV_PROTOCOLS, (v) => insertCredential(db, ids.net, { version: '3', user_name: 'u', level: 'authPriv', auth_protocol: 'sha', priv_protocol: v })],
   ];
   for (const [table, column, values, apply] of cases) {
@@ -258,7 +274,7 @@ test('migración v6: actualiza una base 1.3.0 (v5) con datos; línea base, event
   db.close();
 
   db = openDatabase(file);
-  assert.equal(currentSchemaVersion(db), 7);
+  assert.equal(currentSchemaVersion(db), 8);
   assert.deepEqual(Object.fromEntries(tables.map((x) => [x, count(db, x)])), before);
   assert.deepEqual(db.prepare('SELECT * FROM activity_log ORDER BY id').all().map((r) => ({ ...r })), logRows);
   assert.equal(db.prepare('SELECT schedule_id FROM discovery_runs WHERE id = ?').get(ids.runId).schedule_id, null, 'los relevamientos anteriores son manuales');
@@ -288,5 +304,68 @@ test('migración v6: actualiza una base 1.3.0 (v5) con datos; línea base, event
   insertSchedule(db, ids.net);
   db.prepare('DELETE FROM networks WHERE id = ?').run(ids.net);
   for (const table of ['baseline_devices', 'monitor_events', 'monitor_schedules']) assert.equal(count(db, table), 0, table);
+  db.close();
+});
+
+test('migración v8: actualiza una base 1.5.0 (v7) con datos; credenciales de API, huellas TLS y discrepancias', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'vraptor-topo-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'v.db');
+  let db = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 7) });
+  const ids = seed(db);
+  insertCredential(db, ids.net, { version: '2c' });
+  db.prepare(`INSERT INTO observations (run_id, observed_at, method, ip, data_json) VALUES (?, ?, 'snmp', '10.0.0.2', '{"system":{"name":"sw"}}')`).run(ids.runId, NOW);
+  db.prepare(`INSERT INTO activity_log (at, network_id, action, detail_json) VALUES (?, ?, 'report-generated', '{}')`).run(NOW, ids.net);
+  const tables = ['networks', 'discovery_runs', 'observations', 'devices', 'device_evidence', 'findings', 'plans', 'activity_log', 'snmp_credentials'];
+  const before = Object.fromEntries(tables.map((x) => [x, count(db, x)]));
+  const obsRows = db.prepare('SELECT * FROM observations ORDER BY id').all().map((r) => ({ ...r }));
+  const logRows = db.prepare('SELECT * FROM activity_log ORDER BY id').all().map((r) => ({ ...r }));
+  db.close();
+
+  db = openDatabase(file);
+  assert.equal(currentSchemaVersion(db), 8);
+  assert.deepEqual(Object.fromEntries(tables.map((x) => [x, count(db, x)])), before);
+  assert.deepEqual(db.prepare('SELECT * FROM observations ORDER BY id').all().map((r) => ({ ...r })), obsRows, 'las observaciones quedan iguales');
+  assert.deepEqual(db.prepare('SELECT * FROM activity_log ORDER BY id').all().map((r) => ({ ...r })), logRows);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  const names = db.prepare(`SELECT name FROM sqlite_schema WHERE type IN ('index', 'trigger')`).all().map((r) => r.name);
+  for (const n of ['idx_observations_run', 'idx_observations_ip', 'observations_immutable', 'idx_activity_log_at', 'activity_log_immutable', 'idx_api_credentials_network']) assert.ok(names.includes(n), n);
+  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM sqlite_schema WHERE name GLOB '*_v8'`).get().n, 0, 'sin tablas temporales');
+  assert.throws(() => db.prepare(`UPDATE observations SET ip = '1.1.1.1'`).run(), /no se modifican/);
+  assert.ok(attempt(db, () => db.prepare(`INSERT INTO observations (run_id, observed_at, method, data_json) VALUES (?, ?, 'api', '{}')`).run(ids.runId, NOW)), 'método api');
+
+  // api_credentials: usuario solo con «basic», nombre único por red, secreto obligatorio, adaptador con id válido.
+  const apiOk = (c) => attempt(db, () => insertApiCredential(db, ids.net, c));
+  assert.ok(apiOk({ auth_kind: 'token' }));
+  assert.ok(apiOk({ auth_kind: 'basic', user_name: 'lector', port: 3443 }));
+  assert.ok(!apiOk({ auth_kind: 'basic' }), 'basic sin usuario');
+  assert.ok(!apiOk({ auth_kind: 'basic', user_name: '  ' }), 'basic con usuario vacío');
+  assert.ok(!apiOk({ auth_kind: 'token', user_name: 'lector' }), 'token con usuario');
+  assert.ok(!apiOk({ port: 0 }));
+  assert.ok(!apiOk({ port: 70000 }));
+  assert.ok(!apiOk({ adapter: 'Juniper SRX' }), 'id de adaptador inválido');
+  assert.ok(!apiOk({ secret_blob: Buffer.alloc(0) }), 'sin secreto');
+  insertApiCredential(db, ids.net, { name: 'SRX lectura' });
+  assert.ok(!apiOk({ name: 'srx LECTURA' }), 'nombre único por red, sin distinguir mayúsculas');
+
+  // tls_pins: huella SHA-256 en hexadecimal (minúsculas), única por red, IP y puerto.
+  const pin = (sha256, port = 443) => attempt(db, () => db.prepare('INSERT INTO tls_pins (network_id, ip, port, sha256, accepted_at) VALUES (?, ?, ?, ?, ?)').run(ids.net, '10.0.0.1', port, sha256, NOW));
+  const good = 'a'.repeat(64);
+  assert.ok(pin(good));
+  assert.ok(!pin('A'.repeat(64)), 'mayúsculas');
+  assert.ok(!pin('g'.repeat(64)), 'no hexadecimal');
+  assert.ok(!pin('a'.repeat(63)), 'largo');
+  assert.ok(!pin(good, 0), 'puerto');
+  db.prepare('INSERT INTO tls_pins (network_id, ip, port, sha256, accepted_at) VALUES (?, ?, ?, ?, ?)').run(ids.net, '10.0.0.1', 443, good, NOW);
+  assert.ok(!pin('b'.repeat(64)), 'una huella por red, IP y puerto');
+
+  // intel_discrepancies: huella única por red.
+  insertDiscrepancy(db, ids.net, { fingerprint: 'unica' });
+  assert.ok(!attempt(db, () => insertDiscrepancy(db, ids.net, { fingerprint: 'unica' })), 'huella única por red');
+
+  // Borrar la red borra sus credenciales de API, huellas y discrepancias.
+  db.prepare('DELETE FROM networks WHERE id = ?').run(ids.net);
+  for (const table of ['api_credentials', 'tls_pins', 'intel_discrepancies']) assert.equal(count(db, table), 0, table);
   db.close();
 });

@@ -556,4 +556,87 @@ export const MIGRATIONS = Object.freeze([
       BEGIN SELECT RAISE(ABORT, 'el registro de actividad no se modifica'); END;
     `,
   },
+  {
+    // Fase 15 (Network Intelligence), bloque 15.2. Valores permitidos: src/core/topology-model.js.
+    // observations admite el método 'api' y activity_log las acciones de credenciales de API y de
+    // huellas TLS (se reconstruyen, como en v5 a v7). Tablas nuevas:
+    // - api_credentials: credenciales de API de solo lectura; el secreto solo cifrado por
+    //   safeStorage (secret_blob), como snmp_credentials. Se usan desde el bloque 15.8.
+    // - tls_pins: huella SHA-256 del certificado de un equipo, aceptada por el usuario (N-D5).
+    // - intel_discrepancies: solo el estado que el usuario da a una discrepancia; la discrepancia
+    //   misma se recalcula al leer (desde 15.6).
+    version: 8,
+    name: 'network-intelligence',
+    rebuildsTables: true,
+    sql: `
+      CREATE TABLE observations_v8 (
+        id           INTEGER PRIMARY KEY,
+        run_id       INTEGER NOT NULL REFERENCES discovery_runs (id) ON DELETE CASCADE,
+        observed_at  TEXT    NOT NULL,
+        method       TEXT    NOT NULL CHECK (method IN ('interface', 'route', 'neighbor', 'icmp', 'tcp', 'dns', 'snmp', 'api')),
+        ip           TEXT,
+        mac          TEXT,
+        hostname     TEXT,
+        data_json    TEXT    NOT NULL
+      ) STRICT;
+      INSERT INTO observations_v8 SELECT * FROM observations;
+      DROP TABLE observations;
+      ALTER TABLE observations_v8 RENAME TO observations;
+      CREATE INDEX idx_observations_run ON observations (run_id);
+      CREATE INDEX idx_observations_ip ON observations (ip);
+      CREATE TRIGGER observations_immutable BEFORE UPDATE ON observations
+      BEGIN SELECT RAISE(ABORT, 'las observaciones no se modifican'); END;
+
+      CREATE TABLE activity_log_v8 (
+        id           INTEGER PRIMARY KEY,
+        at           TEXT    NOT NULL,
+        network_id   INTEGER REFERENCES networks (id) ON DELETE SET NULL,
+        action       TEXT    NOT NULL CHECK (action IN ('network-created', 'network-updated', 'network-deleted', 'run-authorized', 'run-finished', 'proposal-version-created', 'proposal-accepted', 'plan-generated', 'export', 'credential-created', 'credential-updated', 'credential-deleted', 'baseline-approved', 'baseline-removed', 'schedule-created', 'schedule-updated', 'schedule-deleted', 'run-skipped', 'wifi-scan-finished', 'wifi-scan-deleted', 'ssid-added', 'ssid-updated', 'ssid-removed', 'bssid-approved', 'bssid-removed', 'report-generated', 'api-credential-created', 'api-credential-updated', 'api-credential-deleted', 'tls-pin-accepted', 'tls-pin-changed')),
+        detail_json  TEXT    NOT NULL
+      ) STRICT;
+      INSERT INTO activity_log_v8 SELECT * FROM activity_log;
+      DROP TABLE activity_log;
+      ALTER TABLE activity_log_v8 RENAME TO activity_log;
+      CREATE INDEX idx_activity_log_at ON activity_log (at);
+      CREATE TRIGGER activity_log_immutable BEFORE UPDATE OF at, action, detail_json ON activity_log
+      BEGIN SELECT RAISE(ABORT, 'el registro de actividad no se modifica'); END;
+
+      CREATE TABLE api_credentials (
+        id           INTEGER PRIMARY KEY,
+        network_id   INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        name         TEXT    NOT NULL COLLATE NOCASE CHECK (length(trim(name)) > 0),
+        adapter      TEXT    NOT NULL CHECK (length(adapter) BETWEEN 2 AND 40 AND adapter NOT GLOB '*[^a-z0-9-]*'),
+        auth_kind    TEXT    NOT NULL CHECK (auth_kind IN ('token', 'basic')),
+        user_name    TEXT,
+        port         INTEGER CHECK (port IS NULL OR port BETWEEN 1 AND 65535),
+        secret_blob  BLOB    NOT NULL CHECK (length(secret_blob) > 0),
+        created_at   TEXT    NOT NULL,
+        updated_at   TEXT    NOT NULL,
+        UNIQUE (network_id, name),
+        CHECK ((auth_kind = 'basic') = (user_name IS NOT NULL AND length(trim(user_name)) > 0))
+      ) STRICT;
+      CREATE INDEX idx_api_credentials_network ON api_credentials (network_id);
+
+      CREATE TABLE tls_pins (
+        id           INTEGER PRIMARY KEY,
+        network_id   INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        ip           TEXT    NOT NULL CHECK (length(ip) > 0),
+        port         INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
+        sha256       TEXT    NOT NULL CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+        note         TEXT,
+        accepted_at  TEXT    NOT NULL,
+        UNIQUE (network_id, ip, port)
+      ) STRICT;
+
+      CREATE TABLE intel_discrepancies (
+        id           INTEGER PRIMARY KEY,
+        network_id   INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        fingerprint  TEXT    NOT NULL CHECK (length(fingerprint) > 0),
+        status       TEXT    NOT NULL CHECK (status IN ('open', 'reviewed', 'expected', 'false-positive')),
+        note         TEXT,
+        updated_at   TEXT    NOT NULL,
+        UNIQUE (network_id, fingerprint)
+      ) STRICT;
+    `,
+  },
 ]);

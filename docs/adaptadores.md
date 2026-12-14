@@ -35,7 +35,7 @@ Un adaptador es un objeto plano con estos campos. Cualquier otro campo se rechaz
 | `match(identity)` | Sí | Recibe `{ objectId, enterprise, descr }` (de `sysObjectID` y `sysDescr`). Devuelve `{ score, reason }`, con `score` entero de 1 a 100, o `null` si no aplica |
 | `snmp.scalars` | Sí | `{ nombre: OID }`, escalares propios. Pueden estar vacíos. No pueden repetir los escalares estándar |
 | `snmp.tables` | Sí | Lista de tablas propias, con la forma de `TABLES` en `mibs.js` (detalle abajo). Las claves no pueden repetir las estándar ni las de otro adaptador |
-| `normalize(raw)` | Sí | Función **pura**: recibe `{ scalars, walks }` y devuelve los datos normalizados, con al menos `system` |
+| `normalize(raw)` | Sí | Función **pura**: recibe `{ scalars, walks }` y devuelve la lectura interpretada, con la forma de la de 1.3.0 (`interpret` de `mibs.js`, con al menos `system`), más los campos propios del fabricante. El núcleo la convierte al modelo unificado (§5) |
 | `snmp.contexts(reading)` | No | Lecturas adicionales por contexto SNMPv3. Por ejemplo, la tabla de reenvío de cada VLAN en Cisco. **Se ejecuta desde 15.3** |
 | `capabilities(raw)` | No | Estado de cada capacidad. **Desde 15.3** |
 | `limits` | No | Solo `pauseMs`, `maxRepetitions` y `maxValues`, y solo más estrictos que los globales. **Se aplican desde 15.5** |
@@ -75,14 +75,26 @@ La pantalla **Consultas anteriores** del panel SNMP muestra el adaptador de cada
 
 Las consultas hechas antes de 1.6.0 no tienen ese campo: se leen igual y se interpretan con el genérico.
 
-## 6. Cómo agregar un fabricante
+## 6. Modelo unificado
+
+`services/intel/model.js` (`toUnified`, desde 15.2) convierte cada lectura guardada al modelo unificado. Es igual para todos los fabricantes y está descrito en la §4 de la especificación.
+
+- **Se calcula al leer**, no se guarda. Las lecturas anteriores a 1.6.0 se convierten igual: quedan con el adaptador genérico, marcado `legacy`.
+- **Un dato que no se leyó queda en `null`.** El motivo está en `provenance` de su bloque:
+  - `ok`, `partial`, `error`, `truncated`;
+  - `skipped`, si se salteó por la credencial, el límite o la falta de respuesta;
+  - `unavailable`, si el equipo no lo tiene;
+  - `not-read`, si V-RAPTOR todavía no lo lee.
+- **Fuentes:** van con el nombre de la MIB (`snmp:IF-MIB`, …). Las tablas propias del adaptador aparecen en `provenance.adapterTables`.
+
+## 7. Cómo agregar un fabricante
 
 1. Crear `src/services/intel/adapters/<id>.js` con el objeto del contrato. No puede importar `net-snmp`, `electron`, `node:net`, `node:dgram`, `node:http(s)`, `node:tls`, `node:fs`, `node:child_process` ni nada de `persistence/`, `main/` o `platform/`. Lo verifica una prueba.
 2. Agregarlo a `VENDOR_ADAPTERS` en `registry.js`.
 3. Pruebas unitarias de `match()` y `normalize()` con muestras. Las muestras armadas desde documentación se marcan como **sintéticas**.
 4. Anotarlo en la matriz de compatibilidad (desde 15.7) como «sin probar con equipo real» hasta que se pruebe uno.
 
-## 7. Adaptadores incluidos
+## 8. Adaptadores incluidos
 
 | Adaptador | Desde | Estado |
 | --- | --- | --- |

@@ -297,3 +297,24 @@ test('15.1: si el adaptador falla al interpretar, se usa el genérico y se infor
   const bad = await collectWith(createRegistry([testAdapter({ normalize: () => ({ sinSystem: true }) })]));
   assert.equal(bad.adapter.fallback.from, 'agente-prueba', 'un resultado sin la forma esperada también cae al genérico');
 });
+
+/* ---------- Modelo unificado (fase 15, bloque 15.2) ---------- */
+
+import { toUnified } from '../../src/services/intel/model.js';
+
+test('15.2: la lectura del agente de prueba pasa al modelo unificado sin perder datos', async () => {
+  const r = await collectWith(undefined);
+  const u = toUnified({ status: r.status, tables: r.tables, truncated: r.truncated, adapter: r.adapter, ...r.data }, { ip: '127.0.0.1' });
+  assert.equal(u.adapter.id, 'generic-snmp');
+  assert.equal(u.device.name, 'agente-prueba');
+  assert.deepEqual(u.device.functions, ['switch', 'router']);
+  assert.equal(u.interfaces.length, IF_ROWS);
+  assert.ok(u.interfaces.every((i) => i.bridgePort === null || Number.isInteger(i.bridgePort)));
+  assert.deepEqual(u.vlans.map((v) => [v.id, v.untaggedPorts, v.taggedPorts]), [[1, [1, 2], [3, 4]], [20, [3], [4]]]);
+  assert.equal(u.fdb.length, SWITCH.hosts.length);
+  assert.equal(u.neighbors.filter((n) => n.protocol === 'lldp').length, 1);
+  assert.equal(u.neighbors[0].remoteName, 'router-prueba');
+  assert.equal(u.provenance.interfaces.status, 'ok');
+  assert.equal(u.provenance.neighbors.status, 'ok', 'LLDP con datos; CDP vacía no es error');
+  assert.equal(u.provenance.routes.status, 'not-read');
+});

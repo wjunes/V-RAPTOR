@@ -109,7 +109,7 @@ Cada adaptador es un módulo de `src/services/intel/adapters/` que exporta un ob
 | `snmp.tables` | Tablas propias del fabricante: OID, columnas y su interpretación (MIB propietarias). Se suman a las estándar |
 | `snmp.contexts(reading)` | Lecturas adicionales por contexto. Por ejemplo, Cisco: la tabla de reenvío de cada VLAN con el contexto SNMPv3 `vlan-<id>` |
 | `api` (opcional) | Esquema de credencial, puerto por defecto, lista cerrada de rutas GET, prueba de autenticación y de versión, y normalización de cada respuesta |
-| `normalize(raw)` | Convierte lo leído (estándar más propio) al **modelo unificado** (§4). Es una función pura |
+| `normalize(raw)` | Interpreta lo leído (estándar más propio). Devuelve la lectura con la forma de la de 1.3.0 (`mibs.js`), más los campos propios que sume el fabricante; el núcleo la convierte al **modelo unificado** (§4). Es una función pura |
 | `capabilities(raw)` | Estado de cada capacidad (§5) según lo que se pudo leer y por qué no se pudo |
 | `limits` | Ritmo y límites propios si el equipo los necesita (nunca más permisivos que los globales) |
 
@@ -122,7 +122,7 @@ Cada adaptador es un módulo de `src/services/intel/adapters/` que exporta un ob
 
 ## 4. Modelo unificado
 
-Es el resultado normalizado de un equipo, con la misma forma para todos los fabricantes. Se guarda en la observación como `data.intel`, con su versión de esquema.
+Es el resultado normalizado de un equipo, con la misma forma para todos los fabricantes y con su versión de esquema. **Se calcula al leer** desde la observación (`services/intel/model.js`, `toUnified`) y no se guarda. Así lo guardado sigue siendo solo lo leído y una mejora del modelo no obliga a migrar datos. Se decidió al implementar 15.2; la idea inicial era guardarlo en `data.intel`, pero eso habría duplicado cada lectura en la base.
 
 - **Equipo:**
   - fabricante;
@@ -435,7 +435,7 @@ Una discrepancia es una diferencia entre fuentes que **no se resuelve sola**. Se
 
 - **Observaciones:**
   - `observations.method` admite `api`;
-  - las lecturas SNMP nuevas guardan `data.intel` (§4);
+  - las lecturas SNMP guardan lo leído y el adaptador usado (`data.adapter`); el modelo unificado se calcula al leer (§4);
   - las de antes se normalizan al vuelo.
 - **Credenciales de API:** tabla `api_credentials` (red, nombre, adaptador, tipo `token` o `basic`, usuario, `secret_blob` cifrado, puerto). No hay ninguna columna con un secreto en claro.
 - **Huellas TLS aceptadas:** tabla `tls_pins` (red, IP, puerto, huella SHA-256, fecha y nota). Al cambiar la huella, se pide aceptarla de nuevo y queda registrado en `activity_log`.
@@ -510,7 +510,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | Bloque | Contenido | Pedido original | Versión |
 | --- | --- | --- | --- |
 | 15.1 ✔ | **Hecho** (2026-12-13), ver §17. Núcleo y contrato de adaptadores; el SNMP de 1.3.0 pasa a ser el adaptador genérico **sin cambiar resultados** (las pruebas actuales siguen pasando igual); documento `adaptadores.md` | 1 | 1.6.0 |
-| 15.2 | Modelo unificado (§4), normalización de las lecturas viejas, migración v8 (las tablas de §10.1, aunque las de API se usen desde 15.8) | 2 | 1.6.0 |
+| 15.2 ✔ | **Hecho** (2026-12-13), ver §17. Modelo unificado (§4), normalización de las lecturas viejas, migración v8 (las tablas de §10.1, aunque las de API se usen desde 15.8) | 2 | 1.6.0 |
 | 15.3 | Identificación (empresas, ENTITY-MIB) y perfil de capacidades; contexto SNMPv3 en el cliente | 3 | 1.6.0 |
 | 15.4 | Analizadores de interfaces, VLAN (cuatro clases, modo de puerto), tabla MAC con antigüedad y rutas | 7, 8, 9 | 1.6.0 |
 | 15.5 | Adaptadores SNMP de Juniper, Fortinet y Cisco (VTP, contextos), e identificación de MikroTik, TP-Link, HPE/Aruba y Ubiquiti | 4, 5, 6 (SNMP) | 1.6.0 |
@@ -586,3 +586,50 @@ Los 18 criterios del pedido original, con estas precisiones:
   - autoverificación de Electron: el adaptador genérico queda en la corrida y en la pantalla.
 - **Resultado:** `npm test` con 518 pruebas: 513 pasan, 0 fallan y 5 se omiten (las mismas de 1.5.0); la autoverificación de Electron pasa.
   - En la primera corrida, la prueba que compara la información de red con el sistema en vivo falló una vez, mientras PowerShell preparaba sus módulos por primera vez. Al repetirla pasó, y la corrida completa siguiente también. No tiene relación con este bloque.
+
+### 15.2 (2026-12-13)
+
+- **Modelo unificado** (`services/intel/model.js`, `toUnified`, puro, esquema 1):
+  - **Qué entra:** la lectura de una observación SNMP. Las anteriores a 1.6.0 también entran, sin adaptador ni estado por tabla: quedan como el genérico, marcadas `legacy`.
+  - **Bloques:**
+    - **equipo:** nombre, descripción, empresa, funciones (switch por BRIDGE-MIB, router por `ipForwarding`) y MAC de chasis;
+    - **interfaces:** clase por `ifType` (física, VLAN, agregado, túnel, *loopback*, virtual, bridge u otra) y puerto de bridge;
+    - **direcciones** y **ARP**;
+    - **VLAN:** puertos sin etiqueta, con etiqueta y por PVID;
+    - **reenvío:** con la interfaz que sale del puerto de bridge;
+    - **vecinos:** LLDP y CDP en una sola lista. El puerto local de LLDP se asocia a una interfaz solo si su identificador o descripción coincide con el nombre de una;
+    - **rutas** y **firewall**.
+  - **Lo que todavía no se lee queda en `null`, nunca supuesto:**
+    - fabricante, modelo, firmware y número de serie (15.3);
+    - MTU, dúplex, contadores, modo del puerto y VLAN activa (15.4);
+    - rutas (15.4);
+    - firewall (15.9).
+  - **Procedencia por bloque:**
+    - el estado combinado de sus tablas: `ok`, `partial`, `error`, `truncated`, `skipped` (salteada por la credencial, el límite o la falta de respuesta), `unavailable` o `not-read` (V-RAPTOR todavía no lo lee);
+    - las fuentes leídas, con el nombre de la MIB (`snmp:IF-MIB`, `snmp:LLDP-MIB`, …);
+    - aparte, las tablas propias del adaptador.
+- **Cambio respecto de la especificación (§4):** el modelo no se guarda en `data.intel`, se calcula al leer, como el resto del modelo desde 1.3.0. Así la base no duplica cada lectura y las lecturas viejas se leen igual. `normalize()` devuelve la lectura con la forma de 1.3.0 más los campos propios del fabricante.
+- **Migración v8** (`network-intelligence`):
+  - `observations.method` admite `api`;
+  - `activity_log` suma `api-credential-created/updated/deleted`, `tls-pin-accepted` y `tls-pin-changed`. Las dos tablas se reconstruyen sin cambiar filas, índices ni disparadores;
+  - **`api_credentials`:**
+    - el secreto solo cifrado;
+    - el usuario si y solo si el tipo es `basic`;
+    - el id del adaptador válido y el puerto de 1 a 65535;
+    - el nombre único por red;
+  - **`tls_pins`:** SHA-256 en hexadecimal en minúsculas, una por red, IP y puerto;
+  - **`intel_discrepancies`:** estado `open`, `reviewed`, `expected` o `false-positive`, con la huella única por red.
+  - Borrar la red borra todo lo suyo.
+  - Constantes nuevas en `core/topology-model.js`: `API_AUTH_KINDS`, `DISCREPANCY_STATUS`, `OBSERVATION_METHODS` con `api` y las acciones nuevas.
+  - Las tablas nuevas todavía no se usan: credenciales y huellas desde 15.8, discrepancias desde 15.6.
+- **Pruebas:**
+  - unitarias, en `tests/unit/intel-model.test.js`, con 11 pruebas y lecturas de muestra sintéticas:
+    - clases de interfaz;
+    - VLAN, reenvío y vecinos;
+    - cada estado de procedencia;
+    - las tablas del adaptador y el genérico usado como respaldo;
+    - una lectura anterior a 1.6.0 y una lectura vacía;
+    - que la función no modifica la lectura;
+  - de integración: la lectura del agente local pasa al modelo unificado sin perder interfaces, VLAN, reenvío ni vecinos;
+  - esquema: la migración v8 sobre una base 1.5.0 con datos (mismas filas en observaciones y registro), las restricciones nuevas y el borrado en cascada. Los CHECK coinciden con `topology-model.js`.
+- **Resultado:** `npm test` con 531 pruebas: 526 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa, con la base nueva en el esquema v8.
