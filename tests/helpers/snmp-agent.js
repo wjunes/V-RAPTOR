@@ -25,6 +25,35 @@ const PRIV = { des: 'des', aes128: 'aes', aes256b: 'aes256b', aes256r: 'aes256r'
 
 export const SYS_DESCR = 'Agente de prueba de V-RAPTOR (datos de muestra)';
 export const IF_ROWS = 60;
+/** Columnas de ifTable que tiene el agente (bloque 15.4: tipo, MTU, estados, contadores, errores). */
+export const IF_COLUMNS = 18;
+/** Counter64 de muestra, en un OID de la empresa de prueba (no en ifXTable, que el agente no tiene). */
+export const COUNTER64_OID = '1.3.6.1.4.1.99999.2.0';
+
+/**
+ * Interfaces 1 a 4 (bloque 15.4, inventadas): velocidad, dúplex y contadores de 32 bits.
+ * - 1: 1 Gb/s, dúplex completo, sin errores;
+ * - 2: 100 Mb/s en dúplex medio (hallazgo);
+ * - 3: 1 Gb/s con 3 % de errores de entrada (hallazgo); es troncal y no tiene vecino (hallazgo);
+ * - 4: troncal hacia el router, con vecino LLDP.
+ * Las 5 a 60: sin velocidad, apagadas y con contadores en cero.
+ */
+export const PORTS = Object.freeze({
+  1: { speed: 1e9, duplex: 3, inUcast: 200000, inNUcast: 1000, inErrors: 0, outUcast: 150000, outNUcast: 500, outErrors: 0 },
+  2: { speed: 1e8, duplex: 2, inUcast: 50000, inNUcast: 100, inErrors: 0, outUcast: 40000, outNUcast: 100, outErrors: 0 },
+  3: { speed: 1e9, duplex: 3, inUcast: 95000, inNUcast: 5000, inErrors: 3000, outUcast: 80000, outNUcast: 0, outErrors: 0 },
+  4: { speed: 1e9, duplex: 3, inUcast: 900000, inNUcast: 2000, inErrors: 2, outUcast: 800000, outNUcast: 1000, outErrors: 0 },
+});
+
+/**
+ * Rutas de muestra (bloque 15.4, inventadas): la red conectada, la ruta por omisión estática y una
+ * red aprendida por OSPF, las dos por 10.0.0.1 (el router de prueba).
+ */
+export const ROUTES = Object.freeze([
+  { dest: '10.0.0.0', prefix: 24, nextHop: null, ifIndex: 1, type: 3, proto: 2, metric: 0 },
+  { dest: '0.0.0.0', prefix: 0, nextHop: '10.0.0.1', ifIndex: 4, type: 4, proto: 3, metric: 1 },
+  { dest: '192.168.50.0', prefix: 24, nextHop: '10.0.0.1', ifIndex: 4, type: 4, proto: 13, metric: 20 },
+]);
 
 /** Puerto UDP libre en 127.0.0.1 (el agente no acepta 0: lo convierte en 161). */
 export async function freeUdpPort() {
@@ -84,7 +113,17 @@ function addSwitchTables(agent) {
   scalar('lldpLocSysName', '1.0.8802.1.1.2.1.3.3', T.OctetString);
   table('dot1dBasePortTable', '1.3.6.1.2.1.17.1.4.1', [[1, 'dot1dBasePort', T.Integer], [2, 'dot1dBasePortIfIndex', T.Integer]], [{ columnName: 'dot1dBasePort' }]);
   table('dot1qVlanStaticTable', '1.3.6.1.2.1.17.7.1.4.3.1', [[1, 'dot1qVlanStaticName', T.OctetString], [2, 'dot1qVlanStaticEgressPorts', T.OctetString], [4, 'dot1qVlanStaticUntaggedPorts', T.OctetString], [99, 'dot1qVlanIndex', T.Integer, na]], [{ columnName: 'dot1qVlanIndex' }]);
-  table('dot1qVlanCurrentTable', '1.3.6.1.2.1.17.7.1.4.2.1', [[1, 'dot1qVlanTimeMark', T.TimeTicks, na], [2, 'dot1qVlanIndexC', T.Integer, na], [4, 'dot1qVlanFdbId', T.Gauge]], [{ columnName: 'dot1qVlanTimeMark' }, { columnName: 'dot1qVlanIndexC' }]);
+  table('dot1qVlanCurrentTable', '1.3.6.1.2.1.17.7.1.4.2.1', [
+    [1, 'dot1qVlanTimeMark', T.TimeTicks, na], [2, 'dot1qVlanIndexC', T.Integer, na], [3, 'dot1qVlanFdbId', T.Gauge],
+    [4, 'dot1qVlanCurrentEgressPorts', T.OctetString], [5, 'dot1qVlanCurrentUntaggedPorts', T.OctetString], [6, 'dot1qVlanStatus', T.Integer],
+  ], [{ columnName: 'dot1qVlanTimeMark' }, { columnName: 'dot1qVlanIndexC' }]);
+  table('dot3StatsTable', '1.3.6.1.2.1.10.7.2.1', [[1, 'dot3StatsIndex', T.Integer, na], [19, 'dot3StatsDuplexStatus', T.Integer]], [{ columnName: 'dot3StatsIndex' }]);
+  scalar('inetCidrRouteNumber', '1.3.6.1.2.1.4.24.6', T.Gauge);
+  table('inetCidrRouteTable', '1.3.6.1.2.1.4.24.7.1', [
+    [1, 'inetCidrRouteDestType', T.Integer, na], [2, 'inetCidrRouteDest', T.OctetString, na], [3, 'inetCidrRoutePfxLen', T.Gauge, na],
+    [4, 'inetCidrRoutePolicy', T.OID, na], [5, 'inetCidrRouteNextHopType', T.Integer, na], [6, 'inetCidrRouteNextHop', T.OctetString, na],
+    [7, 'inetCidrRouteIfIndex', T.Integer], [8, 'inetCidrRouteType', T.Integer], [9, 'inetCidrRouteProto', T.Integer], [12, 'inetCidrRouteMetric1', T.Integer],
+  ], ['inetCidrRouteDestType', 'inetCidrRouteDest', 'inetCidrRoutePfxLen', 'inetCidrRoutePolicy', 'inetCidrRouteNextHopType', 'inetCidrRouteNextHop'].map((columnName) => ({ columnName })));
   table('dot1qPortVlanTable', '1.3.6.1.2.1.17.7.1.4.5.1', [[1, 'dot1qPvid', T.Gauge], [99, 'dot1qPortIdx', T.Integer, na]], [{ columnName: 'dot1qPortIdx' }]);
   table('dot1qTpFdbTable', '1.3.6.1.2.1.17.7.1.2.2.1', [[1, 'dot1qTpFdbAddress', T.OctetString, na], [2, 'dot1qTpFdbPort', T.Integer], [3, 'dot1qTpFdbStatus', T.Integer], [99, 'dot1qFdbId', T.Gauge, na]], [{ columnName: 'dot1qFdbId' }, { columnName: 'dot1qTpFdbAddress', length: 6 }]);
   table('lldpLocPortTable', '1.0.8802.1.1.2.1.3.7.1', [[1, 'lldpLocPortNum', T.Integer, na], [2, 'lldpLocPortIdSubtype', T.Integer], [3, 'lldpLocPortId', T.OctetString], [4, 'lldpLocPortDesc', T.OctetString]], [{ columnName: 'lldpLocPortNum' }]);
@@ -120,8 +159,15 @@ function addSwitchTables(agent) {
   }
   mib.addTableRow('dot1qVlanStaticTable', ['default', Buffer.from([0xf0]), Buffer.from([0xc0]), 1]);
   mib.addTableRow('dot1qVlanStaticTable', ['camaras', Buffer.from([0x30]), Buffer.from([0x20]), 20]);
-  mib.addTableRow('dot1qVlanCurrentTable', [0, 1, 1]);
-  mib.addTableRow('dot1qVlanCurrentTable', [0, 20, 20]);
+  // VLAN activas, con los mismos puertos que las configuradas (permanent = 2).
+  mib.addTableRow('dot1qVlanCurrentTable', [0, 1, 1, Buffer.from([0xf0]), Buffer.from([0xc0]), 2]);
+  mib.addTableRow('dot1qVlanCurrentTable', [0, 20, 20, Buffer.from([0x30]), Buffer.from([0x20]), 2]);
+  for (const [p, x] of Object.entries(PORTS)) mib.addTableRow('dot3StatsTable', [Number(p), x.duplex]);
+  mib.setScalarValue('inetCidrRouteNumber', ROUTES.length);
+  for (const r of ROUTES) {
+    const ip = (t) => Buffer.from(t.split('.').map(Number));
+    mib.addTableRow('inetCidrRouteTable', [1, ip(r.dest), r.prefix, '0.0', r.nextHop ? 1 : 0, r.nextHop ? ip(r.nextHop) : Buffer.alloc(0), r.ifIndex, r.type, r.proto, r.metric]);
+  }
   for (const h of SWITCH.hosts) mib.addTableRow('dot1qTpFdbTable', [mac(h.mac), h.port, 3, h.vlan]);
   mib.addTableRow('lldpRemTable', [0, 4, 1, 4, mac(SWITCH.routerMac), 5, 'ge-0/0/1', 'enlace al switch', 'router-prueba', 'Router de prueba (datos de muestra)', Buffer.from([0x28, 0]), Buffer.from([0x08, 0])]);
   mib.addTableRow('lldpRemManAddrTable', [1, Buffer.from([10, 0, 0, 1]), 2, 0, 4, 1]);
@@ -171,22 +217,25 @@ export async function startAgent({ withContext = false } = {}) {
     oid: '1.3.6.1.2.1.2.2.1',
     maxAccess: snmp.MaxAccess['not-accessible'],
     tableColumns: [
-      { number: 1, name: 'ifIndex', type: snmp.ObjectType.Integer, maxAccess: ro },
-      { number: 2, name: 'ifDescr', type: snmp.ObjectType.OctetString, maxAccess: ro },
-      { number: 6, name: 'ifPhysAddress', type: snmp.ObjectType.OctetString, maxAccess: ro },
-      { number: 10, name: 'ifInOctets', type: snmp.ObjectType.Counter, maxAccess: ro },
-    ],
+      [1, 'ifIndex', snmp.ObjectType.Integer], [2, 'ifDescr', snmp.ObjectType.OctetString], [3, 'ifType', snmp.ObjectType.Integer], [4, 'ifMtu', snmp.ObjectType.Integer],
+      [5, 'ifSpeed', snmp.ObjectType.Gauge], [6, 'ifPhysAddress', snmp.ObjectType.OctetString], [7, 'ifAdminStatus', snmp.ObjectType.Integer], [8, 'ifOperStatus', snmp.ObjectType.Integer],
+      [10, 'ifInOctets', snmp.ObjectType.Counter], [11, 'ifInUcastPkts', snmp.ObjectType.Counter], [12, 'ifInNUcastPkts', snmp.ObjectType.Counter], [13, 'ifInDiscards', snmp.ObjectType.Counter],
+      [14, 'ifInErrors', snmp.ObjectType.Counter], [16, 'ifOutOctets', snmp.ObjectType.Counter], [17, 'ifOutUcastPkts', snmp.ObjectType.Counter], [18, 'ifOutNUcastPkts', snmp.ObjectType.Counter],
+      [19, 'ifOutDiscards', snmp.ObjectType.Counter], [20, 'ifOutErrors', snmp.ObjectType.Counter],
+    ].map(([number, name, type]) => ({ number, name, type, maxAccess: ro })),
     tableIndex: [{ columnName: 'ifIndex' }],
   });
-  agent.registerProvider({ name: 'ifHCInOctets', type: snmp.MibProviderType.Scalar, oid: '1.3.6.1.2.1.31.1.1.1.6.1', scalarType: snmp.ObjectType.Counter64, maxAccess: ro });
+  agent.registerProvider({ name: 'counter64Muestra', type: snmp.MibProviderType.Scalar, oid: COUNTER64_OID.replace(/\.0$/, ''), scalarType: snmp.ObjectType.Counter64, maxAccess: ro });
   const mib = agent.getMib();
   mib.setScalarValue('sysDescr', SYS_DESCR);
   mib.setScalarValue('sysObjectID', '1.3.6.1.4.1.99999.1');
   mib.setScalarValue('sysUpTime', 123456);
   mib.setScalarValue('sysName', 'agente-prueba');
-  mib.setScalarValue('ifHCInOctets', Buffer.from('0100000000000000', 'hex'));
+  mib.setScalarValue('counter64Muestra', Buffer.from('0100000000000000', 'hex'));
   for (let i = 1; i <= IF_ROWS; i++) {
-    mib.addTableRow('ifTable', [i, `puerto-${i}`, Buffer.from([0x02, 0, 0, 0, 0, i]), i * 10]);
+    const p = PORTS[i] ?? { speed: 0, inUcast: 0, inNUcast: 0, inErrors: 0, outUcast: 0, outNUcast: 0, outErrors: 0 };
+    const up = PORTS[i] ? 1 : 2;
+    mib.addTableRow('ifTable', [i, `puerto-${i}`, 6, 1500, p.speed, Buffer.from([0x02, 0, 0, 0, 0, i]), 1, up, i * 10, p.inUcast, p.inNUcast, 0, p.inErrors, i * 20, p.outUcast, p.outNUcast, 0, p.outErrors]);
   }
   addSwitchTables(agent);
   let target = null;

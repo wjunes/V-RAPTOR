@@ -14,10 +14,22 @@
  * Desde 15.3: el equipo lleva la identificación (identify.js: fabricante, modelo, firmware, sistema
  * y número de serie, cada uno con su fuente) y el modelo suma el perfil de capacidades
  * (capabilities.js).
+ *
+ * Desde 15.4 suma los analizadores (§6): interfaces con MTU, dúplex, contadores, pila y modo
+ * (interfaces.js, vlans.js); las cuatro clases de cada VLAN (vlans.js); el estado y la antigüedad
+ * de la tabla de reenvío (forwarding.js); las rutas y su resumen (routes.js); y los hallazgos del
+ * equipo (findings.js).
  */
 import { capabilityProfile } from './capabilities.js';
+import { deviceFindings } from './findings.js';
+import { fdbStatus, forwardingAge, locates } from './forwarding.js';
 import { identify } from './identify.js';
+import { classOfType, refineClass, stackRelations } from './interfaces.js';
 import { createRegistry } from './registry.js';
+import { routingSummary } from './routes.js';
+import { portMembership, portMode, vlanClasses } from './vlans.js';
+
+export { INTERFACE_CLASSES } from './interfaces.js';
 
 let defaultRegistry = null;
 
@@ -25,19 +37,26 @@ export const UNIFIED_SCHEMA = 1;
 
 /** Bloques del modelo y las tablas de las que sale cada uno. */
 const BLOCK_TABLES = Object.freeze({
-  interfaces: ['ifTable', 'ifXTable'],
+  interfaces: ['ifTable', 'ifXTable', 'ifHCCounters', 'ifCounters', 'ifStackTable', 'dot3StatsTable'],
   addresses: ['ipAddressTable', 'ipAddrTable'],
   arp: ['ipNetToPhysicalTable', 'ipNetToMediaTable'],
   vlans: ['dot1qVlanStaticTable', 'dot1qVlanCurrentTable', 'dot1qPortVlanTable'],
   fdb: ['dot1dBasePortTable', 'dot1qTpFdbTable', 'dot1dTpFdbTable'],
   neighbors: ['lldpLocPortTable', 'lldpPortConfigTable', 'lldpRemTable', 'lldpRemManAddrTable', 'cdpCacheTable'],
+  routes: ['inetCidrRouteTable', 'ipCidrRouteTable'],
 });
-export const UNIFIED_BLOCKS = Object.freeze(['device', ...Object.keys(BLOCK_TABLES), 'routes', 'firewall']);
+export const UNIFIED_BLOCKS = Object.freeze(['device', ...Object.keys(BLOCK_TABLES), 'firewall']);
 
 /** MIB de cada tabla estándar (para la procedencia). */
 const TABLE_MIB = Object.freeze({
   ifTable: 'IF-MIB',
   ifXTable: 'IF-MIB',
+  ifHCCounters: 'IF-MIB',
+  ifCounters: 'IF-MIB',
+  ifStackTable: 'IF-MIB',
+  dot3StatsTable: 'EtherLike-MIB',
+  inetCidrRouteTable: 'IP-FORWARD-MIB',
+  ipCidrRouteTable: 'IP-FORWARD-MIB',
   ipAddressTable: 'IP-MIB',
   ipAddrTable: 'IP-MIB',
   ipNetToPhysicalTable: 'IP-MIB',
@@ -55,28 +74,6 @@ const TABLE_MIB = Object.freeze({
   cdpCacheTable: 'CISCO-CDP-MIB',
   entPhysicalTable: 'ENTITY-MIB',
 });
-
-/**
- * Clase de una interfaz según `ifType` (IANAifType-MIB). Es una inferencia por el tipo: un
- * adaptador puede precisarla (por ejemplo, las unidades lógicas de Junos) desde 15.5.
- */
-const IF_CLASS = Object.freeze({
-  6: 'physical', // ethernetCsmacd
-  62: 'physical', // fastEther
-  69: 'physical', // fastEtherFX
-  117: 'physical', // gigabitEthernet
-  71: 'physical', // ieee80211 (radio)
-  24: 'loopback', // softwareLoopback
-  53: 'virtual', // propVirtual
-  135: 'vlan', // l2vlan
-  136: 'vlan', // l3ipvlan
-  161: 'aggregate', // ieee8023adLag
-  131: 'tunnel', // tunnel
-  150: 'tunnel', // mplsTunnel
-  23: 'virtual', // ppp
-  209: 'bridge', // bridge
-});
-export const INTERFACE_CLASSES = Object.freeze(['physical', 'loopback', 'virtual', 'vlan', 'aggregate', 'tunnel', 'bridge', 'other']);
 
 /** Estado combinado de las tablas de un bloque. */
 function blockStatus(tables, keys) {
@@ -111,7 +108,6 @@ function provenance(reading, adapterId) {
   // Tablas propias del adaptador (las que no son estándar): se informan aparte.
   const own = Object.entries(tables).filter(([k]) => !TABLE_MIB[k] && k !== 'adapterScalars');
   if (own.length) out.adapterTables = { adapter: adapterId, tables: Object.fromEntries(own.map(([k, t]) => [k, t.status])) };
-  out.routes = { status: 'not-read', sources: [] };
   out.firewall = { status: 'not-read', sources: [] };
   return out;
 }
@@ -120,9 +116,11 @@ const uniq = (list) => [...new Set(list)];
 
 /**
  * @param {object} reading  `data` de una observación SNMP
- * @param {{ ip?: string|null, observedAt?: string|null, registry?: object, apiCredential?: boolean }} [o]
+ * @param {{ ip?: string|null, observedAt?: string|null, registry?: object, apiCredential?: boolean,
+ *   now?: number|null, staleDays?: number }} [o]  `now` (milisegundos) y `staleDays` (N-D7) para la
+ *   antigüedad de la tabla de reenvío; sin `now` no se calcula
  */
-export function toUnified(reading, { ip = null, observedAt = null, registry = null, apiCredential = false } = {}) {
+export function toUnified(reading, { ip = null, observedAt = null, registry = null, apiCredential = false, now = null, staleDays } = {}) {
   const r = reading ?? {};
   const reg = registry ?? (defaultRegistry ??= createRegistry());
   const adapter = r.adapter
@@ -139,56 +137,102 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
   if ((r.bridge?.numPorts ?? 0) > 0 || bridgePorts.length > 0) functions.push('switch');
   if (r.ipForwarding === true) functions.push('router');
 
-  const interfaces = (r.interfaces ?? []).map((i) => ({
-    index: i.index,
-    name: i.name ?? null,
-    descr: i.descr ?? null,
-    alias: i.alias ?? null,
-    ifType: i.type ?? null,
-    class: i.type === null || i.type === undefined ? null : (IF_CLASS[i.type] ?? 'other'),
-    parentIndex: null,
-    adminStatus: i.adminStatus ?? null,
-    operStatus: i.operStatus ?? null,
-    speedMbps: i.speedMbps ?? null,
-    duplex: null,
-    mtu: null,
-    mac: i.mac ?? null,
-    counters: null,
-    bridgePort: ifToPort.get(i.index) ?? null,
-    mode: null,
-    nativeVlan: null,
-    allowedVlans: null,
-    zone: null,
-  }));
+  // Si una tabla se leyó con datos (para decir «no» en vez de «no se sabe»). Las lecturas anteriores
+  // a 1.6.0 no tienen estado por tabla: cuenta que haya datos.
+  const hasData = (keys, list) => (r.tables ? keys.some((k) => r.tables[k]?.status === 'ok') : (list?.length ?? 0) > 0);
+
+  // Interfaces: clase por ifType y por la pila (§6.1).
+  const base = new Map((r.interfaces ?? []).map((i) => [i.index, { class: classOfType(i.type) }]));
+  const stack = stackRelations(r.ifStack ?? [], base);
+
+  // VLAN por puerto de bridge y modo de cada puerto (§6.2).
+  const pvidOf = new Map((r.pvids ?? []).filter((p) => Number.isInteger(p.vlan)).map((p) => [p.port, p.vlan]));
+  const membership = portMembership(r);
+  const modes = new Map();
+  for (const p of bridgePorts) modes.set(p.port, membership.source ? portMode(membership.ports.get(p.port), pvidOf.get(p.port) ?? null) : { mode: 'unknown', nativeVlan: null, allowedVlans: null });
+  const routedIfs = new Set((r.addresses ?? []).map((a) => a.ifIndex).filter(Number.isInteger));
+
+  const interfaces = (r.interfaces ?? []).map((i) => {
+    const s = stack.get(i.index) ?? { parentIndex: null, members: [], aggregateIndex: null };
+    const cls = refineClass(base.get(i.index).class, s.parentIndex, base);
+    const bridgePort = ifToPort.get(i.index) ?? null;
+    let mode = null;
+    if (bridgePort !== null) mode = modes.get(bridgePort) ?? { mode: 'unknown', nativeVlan: null, allowedVlans: null };
+    else if ((cls === 'physical' || cls === 'aggregate' || cls === 'logical') && routedIfs.has(i.index)) mode = { mode: 'routed', nativeVlan: null, allowedVlans: null };
+    return {
+      index: i.index,
+      name: i.name ?? null,
+      descr: i.descr ?? null,
+      alias: i.alias ?? null,
+      ifType: i.type ?? null,
+      class: cls,
+      parentIndex: s.parentIndex,
+      members: s.members,
+      aggregateIndex: s.aggregateIndex,
+      adminStatus: i.adminStatus ?? null,
+      operStatus: i.operStatus ?? null,
+      speedMbps: i.speedMbps ?? null,
+      duplex: i.duplex ?? null,
+      mtu: i.mtu ?? null,
+      mac: i.mac ?? null,
+      counters: i.counters ?? null,
+      bridgePort,
+      // null: no aplica (interfaz que no es puerto de bridge ni tiene dirección propia).
+      mode: mode?.mode ?? null,
+      nativeVlan: mode?.nativeVlan ?? null,
+      allowedVlans: mode?.allowedVlans ?? null,
+      zone: null,
+    };
+  });
   const ifByIndex = new Map(interfaces.map((i) => [i.index, i]));
 
+  const fdb = (r.fdb ?? [])
+    .map((f) => {
+      const status = fdbStatus(f.status ?? null);
+      return { mac: f.mac, vlan: f.vlan ?? null, fdbId: f.fdbId ?? null, port: f.port ?? null, ifIndex: portToIf.get(f.port) ?? null, status, locates: locates(status) };
+    })
+    .filter((f) => f.status !== 'invalid');
+
   const pvidPorts = new Map();
-  for (const p of r.pvids ?? []) {
-    if (!Number.isInteger(p.vlan)) continue;
-    if (!pvidPorts.has(p.vlan)) pvidPorts.set(p.vlan, []);
-    pvidPorts.get(p.vlan).push(p.port);
+  for (const [port, vlan] of pvidOf) {
+    if (!pvidPorts.has(vlan)) pvidPorts.set(vlan, []);
+    pvidPorts.get(vlan).push(port);
   }
-  const vlans = (r.vlans ?? []).map((v) => {
-    const untagged = new Set(v.untaggedPorts ?? []);
+  const staticById = new Map((r.vlans ?? []).map((v) => [v.id, v]));
+  const currentById = new Map((r.vlanCurrent ?? []).map((v) => [v.id, v]));
+  const classes = vlanClasses({
+    vlans: r.vlans ?? [],
+    vlanCurrent: r.vlanCurrent ?? [],
+    fdb,
+    modes,
+    read: {
+      static: hasData(['dot1qVlanStaticTable'], r.vlans),
+      current: hasData(['dot1qVlanCurrentTable'], r.vlanCurrent),
+      fdb: hasData(['dot1qTpFdbTable', 'dot1dTpFdbTable'], r.fdb),
+    },
+  });
+  const vlans = classes.map((c) => {
+    // Puertos: los configurados; si la VLAN no está configurada, los activos.
+    const v = staticById.get(c.id) ?? currentById.get(c.id);
+    const untagged = new Set(v?.untaggedPorts ?? []);
     return {
-      id: v.id,
-      name: v.name ?? null,
+      id: c.id,
+      name: c.name,
       untaggedPorts: [...untagged].sort((a, b) => a - b),
-      taggedPorts: (v.egressPorts ?? []).filter((p) => !untagged.has(p)).sort((a, b) => a - b),
-      pvidPorts: (pvidPorts.get(v.id) ?? []).sort((a, b) => a - b),
-      // Las clases de la §6.2 (activa, con tráfico observado) las calcula el analizador (15.4).
-      active: null,
+      taggedPorts: (v?.egressPorts ?? []).filter((p) => !untagged.has(p)).sort((a, b) => a - b),
+      pvidPorts: (pvidPorts.get(c.id) ?? []).sort((a, b) => a - b),
+      configured: c.configured,
+      active: c.active,
+      status: c.status,
+      trunkPorts: c.trunkPorts,
+      macCount: c.macCount,
+      trafficObserved: c.trafficObserved,
     };
   });
 
-  const fdb = (r.fdb ?? []).map((f) => ({
-    mac: f.mac,
-    vlan: f.vlan ?? null,
-    fdbId: f.fdbId ?? null,
-    port: f.port ?? null,
-    ifIndex: portToIf.get(f.port) ?? null,
-    status: f.status ?? null,
-  }));
+  const routes = Array.isArray(r.routes) && hasData(['inetCidrRouteTable', 'ipCidrRouteTable'], r.routes)
+    ? r.routes.map((x) => ({ dest: x.dest, prefix: x.prefix, nextHop: x.nextHop ?? null, ifIndex: x.ifIndex ?? null, type: x.type ?? null, proto: x.proto ?? null, metric: x.metric ?? null }))
+    : null;
 
   // Vecinos LLDP y CDP en una sola lista. El puerto local de LLDP es un número propio de LLDP: se
   // asocia a una interfaz solo si su identificador o descripción coincide con el nombre de una.
@@ -238,7 +282,8 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
   const identity = identify(r);
   const value = (f) => identity[f]?.value ?? null;
 
-  return {
+  const addresses = (r.addresses ?? []).map((a) => ({ ip: a.ip, prefix: a.prefix ?? null, ifIndex: a.ifIndex ?? null }));
+  const unified = {
     schema: UNIFIED_SCHEMA,
     ip,
     observedAt,
@@ -263,14 +308,19 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
       lldpChassisId: r.lldp?.local?.chassisId ?? null,
     },
     interfaces,
-    addresses: (r.addresses ?? []).map((a) => ({ ip: a.ip, prefix: a.prefix ?? null, ifIndex: a.ifIndex ?? null })),
+    addresses,
     arp: (r.arp ?? []).map((a) => ({ ip: a.ip, mac: a.mac, ifIndex: a.ifIndex ?? null, type: a.type ?? null })),
     vlans,
     fdb,
+    // Antigüedad de la tabla de reenvío (§6.3): la fecha de la lectura y si ya es histórica.
+    fdbAge: forwardingAge(observedAt, { now, staleDays }),
     neighbors,
-    routes: null,
+    routes,
+    routing: routingSummary(routes, addresses),
     firewall: null,
     capabilities: capabilityProfile(r, { adapter: reg.get(adapter.id), apiCredential }),
     provenance: provenance(r, adapter.id),
   };
+  unified.findings = deviceFindings(unified);
+  return unified;
 }

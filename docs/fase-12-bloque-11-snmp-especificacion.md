@@ -27,6 +27,8 @@ V-RAPTOR sigue sin modificar ningún equipo: **no se envía ninguna operación d
 - **Probar comunidades o usuarios por defecto** (por ejemplo, `public`) de forma automática: es adivinar credenciales. Solo se usan las que carga el usuario (S-D3).
 - MIB propietarias de fabricantes (salvo la tabla de CDP), ENTITY-MIB (modelo y número de serie) y `sysContact` (puede contener datos personales).
   - **Cambio de la fase 15** (N-D3 y N-D9 de [fase-15-network-intelligence-especificacion.md](fase-15-network-intelligence-especificacion.md)): desde 1.6.0 se leen ENTITY-MIB, con el número de serie, y las MIB propias que declara el adaptador de cada fabricante, y hay una tabla de empresas de IANA solo para los fabricantes con adaptador. `sysContact` sigue excluido.
+  - Desde 1.6.0 (bloque 15.4) también se leen MTU, contadores, errores y descartes, `ifStackTable`, el dúplex (EtherLike-MIB), los puertos de las VLAN activas y las rutas (IP-FORWARD-MIB). Ver [adaptadores.md](adaptadores.md) §9.
+  - **Corrección en 15.4:** `dot1qVlanFdbId` es la columna 3 de `dot1qVlanCurrentTable` (RFC 4363). Hasta 1.5.0 se leía la 4, así que con un equipo real la VLAN de cada MAC quedaba desconocida.
 - Archivo de fabricantes (OUI o números de empresa de IANA): el número de empresa de `sysObjectID` se muestra como número (T-D2).
 
 ## 3. Credenciales

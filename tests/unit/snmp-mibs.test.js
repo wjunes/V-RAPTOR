@@ -76,8 +76,8 @@ test('interfaces: ifHighSpeed tiene prioridad; ifSpeed en bit/s como respaldo', 
     ['ifXTable', 'alias', 1, 'octets', hex('Uplink core')],
     ['ifXTable', 'alias', 2, 'octets', ''],
   ]) });
-  assert.deepEqual(r.interfaces[0], { index: 1, name: 'Gi1/0/1', descr: 'GigabitEthernet1/0/1', alias: 'Uplink core', type: null, adminStatus: 'up', operStatus: 'up', speedMbps: 10000, mac: 'A0:B1:C2:D3:E4:F5' });
-  assert.deepEqual(r.interfaces[1], { index: 2, name: null, descr: 'Fa0/2', alias: null, type: null, adminStatus: null, operStatus: 'down', speedMbps: 100, mac: null });
+  assert.deepEqual(r.interfaces[0], { index: 1, name: 'Gi1/0/1', descr: 'GigabitEthernet1/0/1', alias: 'Uplink core', type: null, adminStatus: 'up', operStatus: 'up', speedMbps: 10000, mac: 'A0:B1:C2:D3:E4:F5', mtu: null, duplex: null, counters: null });
+  assert.deepEqual(r.interfaces[1], { index: 2, name: null, descr: 'Fa0/2', alias: null, type: null, adminStatus: null, operStatus: 'down', speedMbps: 100, mac: null, mtu: null, duplex: null, counters: null });
 });
 
 test('IP-MIB: tablas antiguas (ipAddrTable e ipNetToMediaTable) y entradas inválidas', () => {

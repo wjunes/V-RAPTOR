@@ -44,6 +44,7 @@ const reading = () => ({
   arp: [{ ifIndex: 10, ip: '10.0.0.50', mac: 'BB:00:00:00:00:50', type: 'dynamic' }],
   bridge: { address: 'AA:00:00:00:00:00', numPorts: 2, ports: [{ port: 1, ifIndex: 1 }, { port: 2, ifIndex: 2 }] },
   vlans: [{ id: 20, name: 'camaras', egressPorts: [1, 2], untaggedPorts: [2] }],
+  vlanCurrent: [{ id: 20, fdbId: 20, egressPorts: [1, 2], untaggedPorts: [2], status: 'permanent' }],
   pvids: [{ port: 1, vlan: 1 }, { port: 2, vlan: 20 }],
   fdb: [{ mac: 'BB:00:00:00:00:50', port: 2, status: 'learned', fdbId: 20, vlan: 20 }, { mac: 'CC:00:00:00:00:01', port: 7, status: 'learned', fdbId: 1, vlan: null }],
   lldp: {
@@ -75,7 +76,7 @@ test('equipo: funciones por BRIDGE-MIB e ipForwarding; lo que no se lee todavía
   for (const k of ['vendor', 'model', 'firmware', 'os', 'serial']) assert.equal(u.device[k], null, `${k} no se inventa`);
 });
 
-test('interfaces: clase por ifType, puerto de bridge y campos no leídos en null', () => {
+test('interfaces: clase por ifType, puerto de bridge, modo del puerto y campos no leídos en null', () => {
   const u = toUnified(reading());
   const by = new Map(u.interfaces.map((i) => [i.index, i]));
   assert.equal(by.get(1).class, 'physical');
@@ -85,18 +86,25 @@ test('interfaces: clase por ifType, puerto de bridge y campos no leídos en null
   assert.equal(by.get(1).bridgePort, 1);
   assert.equal(by.get(10).bridgePort, null);
   assert.equal(by.get(2).alias, 'AP sala');
-  for (const k of ['duplex', 'mtu', 'counters', 'mode', 'nativeVlan', 'allowedVlans', 'zone', 'parentIndex']) assert.equal(by.get(1)[k], null, `${k} todavía no se lee`);
+  for (const k of ['duplex', 'mtu', 'counters', 'zone', 'parentIndex', 'aggregateIndex']) assert.equal(by.get(1)[k], null, `${k} no está en la lectura`);
+  // Puerto 1: VLAN 20 con etiqueta y PVID 1 → troncal; puerto 2: solo la 20 sin etiqueta → acceso.
+  assert.deepEqual([by.get(1).mode, by.get(1).nativeVlan, by.get(1).allowedVlans], ['trunk', 1, [20]]);
+  assert.deepEqual([by.get(2).mode, by.get(2).nativeVlan, by.get(2).allowedVlans], ['access', 20, [20]]);
+  assert.equal(by.get(10).mode, null, 'interfaz VLAN: el modo no aplica');
   assert.ok(u.interfaces.every((i) => i.class === null || INTERFACE_CLASSES.includes(i.class)));
 });
 
-test('VLAN: puertos sin etiqueta, con etiqueta y por PVID; la VLAN activa no se supone', () => {
+test('VLAN: puertos sin etiqueta, con etiqueta y por PVID, y las cuatro clases', () => {
   const [v] = toUnified(reading()).vlans;
-  assert.deepEqual(v, { id: 20, name: 'camaras', untaggedPorts: [2], taggedPorts: [1], pvidPorts: [2], active: null });
+  assert.deepEqual(v, {
+    id: 20, name: 'camaras', untaggedPorts: [2], taggedPorts: [1], pvidPorts: [2],
+    configured: true, active: true, status: 'permanent', trunkPorts: [1], macCount: 1, trafficObserved: true,
+  });
 });
 
 test('reenvío: interfaz por el puerto de bridge; un puerto sin interfaz conocida queda en null', () => {
   const { fdb } = toUnified(reading());
-  assert.deepEqual(fdb[0], { mac: 'BB:00:00:00:00:50', vlan: 20, fdbId: 20, port: 2, ifIndex: 2, status: 'learned' });
+  assert.deepEqual(fdb[0], { mac: 'BB:00:00:00:00:50', vlan: 20, fdbId: 20, port: 2, ifIndex: 2, status: 'learned', locates: true });
   assert.equal(fdb[1].ifIndex, null);
   assert.equal(fdb[1].vlan, null, 'VLAN desconocida: no se supone');
 });

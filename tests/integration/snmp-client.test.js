@@ -6,11 +6,10 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient, privAvailable } from '../../src/services/snmp/client.js';
 import { serializeError } from '../../src/core/errors.js';
-import { startAgent, freeUdpPort, COMMUNITY, USERS, SYS_DESCR, IF_ROWS } from '../helpers/snmp-agent.js';
+import { startAgent, freeUdpPort, COMMUNITY, USERS, SYS_DESCR, IF_ROWS, IF_COLUMNS, COUNTER64_OID } from '../helpers/snmp-agent.js';
 
 const SYS_DESCR_OID = '1.3.6.1.2.1.1.1.0';
 const IF_ENTRY = '1.3.6.1.2.1.2.2.1';
-const IF_COLUMNS = 4;
 const fromHex = (h) => Buffer.from(h, 'hex').toString('utf8');
 
 let agent;
@@ -28,12 +27,12 @@ async function withClient(credential, fn, extra) {
 
 test('v2c: GET de escalares, objeto inexistente como noSuchObject y Counter64', async () => {
   await withClient(v2c, async (c) => {
-    const [descr, objectId, upTime, missing, hc] = await c.get([SYS_DESCR_OID, '1.3.6.1.2.1.1.2.0', '1.3.6.1.2.1.1.3.0', '1.3.6.1.2.1.1.9.0', '1.3.6.1.2.1.31.1.1.1.6.1.0']);
+    const [descr, objectId, upTime, missing, hc] = await c.get([SYS_DESCR_OID, '1.3.6.1.2.1.1.2.0', '1.3.6.1.2.1.1.3.0', '1.3.6.1.2.1.1.9.0', COUNTER64_OID]);
     assert.equal(fromHex(descr.value), SYS_DESCR);
     assert.deepEqual(objectId, { oid: '1.3.6.1.2.1.1.2.0', type: 'oid', value: '1.3.6.1.4.1.99999.1' });
     assert.deepEqual(upTime, { oid: '1.3.6.1.2.1.1.3.0', type: 'timeticks', value: 123456 });
     assert.equal(missing.type, 'noSuchObject');
-    assert.deepEqual(hc, { oid: '1.3.6.1.2.1.31.1.1.1.6.1.0', type: 'counter64', value: '72057594037927936' });
+    assert.deepEqual(hc, { oid: COUNTER64_OID, type: 'counter64', value: '72057594037927936' });
   });
 });
 

@@ -18,6 +18,10 @@
  * Desde 15.3 la lectura guarda además `scalarExceptions`: los escalares que el equipo respondió
  * como inexistentes (`noSuchObject`, `noSuchInstance`), por nombre. El perfil de capacidades los
  * usa para distinguir «no soportada» de «desconocida».
+ *
+ * Desde 15.4 las rutas se leen al final, después de las tablas del adaptador. Si el equipo informa
+ * más rutas que `MAX_ROUTES` (mibs.js), la tabla no se lee: queda `skipped` con el motivo
+ * `too-large` y la cantidad informada (§6.4).
  */
 import { ErrorCode } from '../../core/errors.js';
 import { adapterLabel, createRegistry } from '../intel/registry.js';
@@ -84,17 +88,30 @@ export async function collectDevice(client, { progress = () => {}, now = () => p
     }
   }
 
-  // 3. Tablas, una columna a la vez: las estándar y las del adaptador.
+  // 3. Tablas, una columna a la vez: las estándar, las del adaptador y, al final, las marcadas
+  // `last` (rutas), para que una tabla grande no deje sin leer a las demás.
   const walks = {};
   let timeouts = 0;
   let stop = null;
-  for (const table of [...TABLES, ...selected.snmp.tables]) {
+  const scalarValue = (name) => {
+    const v = scalars.find((x) => x.oid === SCALARS[name]);
+    return v && (v.type === 'gauge' || v.type === 'integer') && Number.isInteger(v.value) ? v.value : null;
+  };
+  const order = [...TABLES.filter((t) => !t.last), ...selected.snmp.tables, ...TABLES.filter((t) => t.last)];
+  for (const table of order) {
     if (stop) {
       tables[table.key] = { status: 'skipped', values: 0, reason: stop };
       continue;
     }
-    if (table.fallbackFor && tables[table.fallbackFor]?.status === 'ok') {
+    // El respaldo no se lee si la tabla principal tuvo datos, ni si se salteó por grande.
+    const main = table.fallbackFor ? tables[table.fallbackFor] : null;
+    if (main && (main.status === 'ok' || main.reason === 'too-large')) {
       tables[table.key] = { status: 'skipped', values: 0, reason: 'not-needed' };
+      continue;
+    }
+    const rowCount = table.rowCountScalar ? scalarValue(table.rowCountScalar) : null;
+    if (rowCount !== null && rowCount > table.maxRows) {
+      tables[table.key] = { status: 'skipped', values: 0, reason: 'too-large', rows: rowCount };
       continue;
     }
     if (table.skipIfData && tables[table.skipIfData]?.status === 'ok') {

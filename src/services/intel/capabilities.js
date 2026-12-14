@@ -12,6 +12,9 @@
  * Una tabla vacía no prueba que el equipo no tenga la función (SNMP no distingue una tabla vacía
  * de una que no existe): queda «desconocida». «No soportada» sale solo de un `noSuchObject` en un
  * escalar de la MIB (`scalarExceptions`, desde 1.6.0).
+ *
+ * Rutas (15.4): una tabla que no se leyó por tener más de MAX_ROUTES filas queda verificada igual,
+ * porque el equipo informó cuántas rutas tiene (una lectura real con datos).
  */
 
 export const CAPABILITIES = Object.freeze(['snmp', 'lldp', 'cdp', 'api', 'interfaces', 'vlans', 'fdb', 'arp', 'routes', 'firewall']);
@@ -47,6 +50,7 @@ const CAP_TABLES = Object.freeze({
   arp: [['ipNetToPhysicalTable', 'IP-MIB'], ['ipNetToMediaTable', 'IP-MIB']],
   lldp: [['lldpLocPortTable', 'LLDP-MIB'], ['lldpPortConfigTable', 'LLDP-MIB'], ['lldpRemTable', 'LLDP-MIB']],
   cdp: [['cdpCacheTable', 'CISCO-CDP-MIB']],
+  routes: [['inetCidrRouteTable', 'IP-FORWARD-MIB'], ['ipCidrRouteTable', 'IP-FORWARD-MIB']],
 });
 
 const cap = (id, state, reason, source = null) => ({ id, state, reason, source });
@@ -120,6 +124,16 @@ function fdbState(r) {
   return s;
 }
 
+/**
+ * Rutas (15.4). Una tabla que no se leyó por grande igual prueba que el equipo tiene rutas: lo
+ * informó al dar la cantidad (inetCidrRouteNumber o ipCidrRouteNumber).
+ */
+function routesState(r) {
+  const big = ['inetCidrRouteTable', 'ipCidrRouteTable'].map((k) => r.tables?.[k]).find((t) => t?.status === 'skipped' && t.reason === 'too-large');
+  if (big) return cap('routes', 'verified', `el equipo informa ${big.rows} rutas: supera el máximo que se lee y la tabla no se leyó`, 'snmp:IP-FORWARD-MIB');
+  return fromTables('routes', r.tables);
+}
+
 const isCap = (c) => c && CAPABILITIES.includes(c.id) && CAPABILITY_STATES.includes(c.state);
 
 /**
@@ -141,7 +155,7 @@ export function capabilityProfile(reading, { adapter = null, apiCredential = fal
     vlans: read ? fromTables('vlans', r.tables) : noReading('vlans'),
     fdb: read ? fdbState(r) : noReading('fdb'),
     arp: read ? fromTables('arp', r.tables) : noReading('arp'),
-    routes: cap('routes', 'unknown', 'V-RAPTOR todavía no lee rutas (bloque 15.4)'),
+    routes: read ? routesState(r) : noReading('routes'),
     api: adapter?.api
       ? (apiCredential ? cap('api', 'unknown', 'credencial cargada, sin consulta por API todavía') : cap('api', 'no-credentials', 'el adaptador tiene API y no hay credencial cargada'))
       : cap('api', 'unknown', 'no hay adaptador con API para este equipo'),

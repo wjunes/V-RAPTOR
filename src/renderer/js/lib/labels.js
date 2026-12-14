@@ -260,6 +260,7 @@ export const SNMP_REASON = Object.freeze({
   limit: 'Límite de valores',
   unresponsive: 'Dejó de responder',
   'not-needed': 'No hacía falta',
+  'too-large': 'Demasiadas filas: no se lee',
   internal: 'Error interno',
 });
 
@@ -269,6 +270,10 @@ export const SNMP_STEP = Object.freeze({
   system: 'Sistema (SNMPv2-MIB)',
   ifTable: 'Interfaces',
   ifXTable: 'Interfaces (nombres y velocidad)',
+  ifHCCounters: 'Contadores de 64 bits',
+  ifCounters: 'Contadores de 32 bits',
+  ifStackTable: 'Interfaces lógicas y físicas',
+  dot3StatsTable: 'Dúplex (EtherLike-MIB)',
   ipAddressTable: 'Direcciones IP',
   ipAddrTable: 'Direcciones IP (tabla antigua)',
   ipNetToPhysicalTable: 'Tabla ARP',
@@ -280,9 +285,13 @@ export const SNMP_STEP = Object.freeze({
   dot1qTpFdbTable: 'Tabla de reenvío (Q-BRIDGE)',
   dot1dTpFdbTable: 'Tabla de reenvío (BRIDGE)',
   lldpLocPortTable: 'Puertos LLDP',
+  lldpPortConfigTable: 'Configuración LLDP de los puertos',
   lldpRemTable: 'Vecinos LLDP',
   lldpRemManAddrTable: 'Direcciones de los vecinos LLDP',
   cdpCacheTable: 'Vecinos CDP',
+  entPhysicalTable: 'Modelo y número de serie (ENTITY-MIB)',
+  inetCidrRouteTable: 'Rutas',
+  ipCidrRouteTable: 'Rutas (tabla antigua)',
 });
 
 /** Monitoreo (fase 13): tipo de cambio entre dos relevamientos y estado de un evento. */

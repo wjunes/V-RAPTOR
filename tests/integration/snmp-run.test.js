@@ -14,7 +14,7 @@ import { createTopologyRepository } from '../../src/persistence/topology.js';
 import { createSnmpCredentialRepository } from '../../src/persistence/snmp-credentials.js';
 import { createSecretVault } from '../../src/main/secret-vault.js';
 import { createSnmpCredentialService } from '../../src/main/snmp-credentials.js';
-import { startAgent, COMMUNITY, USERS, SWITCH, IF_ROWS } from '../helpers/snmp-agent.js';
+import { startAgent, COMMUNITY, USERS, SWITCH, IF_ROWS, ROUTES } from '../helpers/snmp-agent.js';
 
 let agent;
 before(async () => { agent = await startAgent(); });
@@ -272,10 +272,11 @@ test('15.1: sin adaptadores de fabricante, el genérico lee las tablas estándar
   assert.equal(r.status, 'ok');
   assert.deepEqual(r.adapter, { id: 'generic-snmp', name: 'SNMP genérico (MIB estándar)', version: 1, score: 0, reason: 'MIB estándar: aplica a cualquier equipo con SNMP.' });
   assert.equal(r.tables.adapterScalars, undefined, 'el genérico no hace pedidos extra');
-  // Las 16 tablas de 1.3.0 más lldpPortConfigTable y entPhysicalTable (15.3).
+  // Las 16 tablas de 1.3.0, lldpPortConfigTable y entPhysicalTable (15.3), y las 6 de 15.4:
+  // contadores de 64 y 32 bits, ifStackTable, dot3StatsTable y las dos de rutas.
   assert.deepEqual(Object.keys(r.tables), TABLES.map((t) => t.key));
-  assert.equal(TABLES.length, 18);
-  assert.deepEqual(r.data.scalarExceptions, { sysLocation: 'noSuchObject', sysServices: 'noSuchObject' }, 'los escalares que el agente no tiene quedan registrados');
+  assert.equal(TABLES.length, 24);
+  assert.deepEqual(r.data.scalarExceptions, { sysLocation: 'noSuchObject', sysServices: 'noSuchObject', ipCidrRouteNumber: 'noSuchObject' }, 'los escalares que el agente no tiene quedan registrados');
 });
 
 test('15.1: un adaptador elegido por sysObjectID suma su escalar y su tabla', async () => {
@@ -297,7 +298,7 @@ test('15.1: si el adaptador falla al interpretar, se usa el genérico y se infor
   assert.deepEqual(r.adapter.fallback, { from: 'agente-prueba', reason: 'normalize-failed' });
   const { scalarExceptions, ...rest } = r.data;
   assert.deepEqual(rest, (({ scalarExceptions: _, ...g }) => g)(generic.data), 'misma interpretación que el genérico');
-  assert.deepEqual(scalarExceptions, { sysLocation: 'noSuchObject', sysServices: 'noSuchObject', propio: 'noSuchObject' }, 'el escalar propio que el equipo no tiene queda registrado');
+  assert.deepEqual(scalarExceptions, { sysLocation: 'noSuchObject', sysServices: 'noSuchObject', ipCidrRouteNumber: 'noSuchObject', propio: 'noSuchObject' },'el escalar propio que el equipo no tiene queda registrado');
   const bad = await collectWith(createRegistry([testAdapter({ normalize: () => ({ sinSystem: true }) })]));
   assert.equal(bad.adapter.fallback.from, 'agente-prueba', 'un resultado sin la forma esperada también cae al genérico');
 });
@@ -320,7 +321,7 @@ test('15.2: la lectura del agente de prueba pasa al modelo unificado sin perder 
   assert.equal(u.neighbors[0].remoteName, 'router-prueba');
   assert.equal(u.provenance.interfaces.status, 'ok');
   assert.equal(u.provenance.neighbors.status, 'ok', 'LLDP con datos; CDP vacía no es error');
-  assert.equal(u.provenance.routes.status, 'not-read');
+  assert.equal(u.provenance.routes.status, 'ok', 'rutas desde 15.4');
 });
 
 /* ---------- Identificación y capacidades (fase 15, bloque 15.3) ---------- */
@@ -341,6 +342,50 @@ test('15.3: identificación por ENTITY-MIB y perfil de capacidades del agente de
   const caps = Object.fromEntries(u.capabilities.map((c) => [c.id, c.state]));
   assert.deepEqual(caps, {
     snmp: 'verified', lldp: 'verified', cdp: 'unknown', api: 'unknown', interfaces: 'verified',
-    vlans: 'verified', fdb: 'verified', arp: 'verified', routes: 'unknown', firewall: 'unknown',
+    vlans: 'verified', fdb: 'verified', arp: 'verified', routes: 'verified', firewall: 'unknown',
   });
+});
+
+/* ---------- Analizadores (fase 15, bloque 15.4) ---------- */
+
+test('15.4: interfaces, VLAN, reenvío, rutas y hallazgos del agente de prueba', async () => {
+  const r = await collectWith(undefined);
+  assert.equal(r.tables.ifHCCounters.status, 'unavailable', 'el agente no tiene contadores de 64 bits');
+  assert.equal(r.tables.ifCounters.status, 'ok', 'se leen los de 32 bits como respaldo');
+  assert.equal(r.tables.dot3StatsTable.status, 'ok');
+  assert.equal(r.tables.inetCidrRouteTable.status, 'ok');
+  assert.deepEqual(r.tables.ipCidrRouteTable, { status: 'skipped', values: 0, reason: 'not-needed' });
+  // Orden: las rutas se leen al final.
+  assert.deepEqual(Object.keys(r.tables).slice(-2), ['inetCidrRouteTable', 'ipCidrRouteTable']);
+
+  const observedAt = '2026-12-01T12:00:00.000Z';
+  const u = toUnified({ status: r.status, tables: r.tables, truncated: r.truncated, adapter: r.adapter, ...r.data }, { ip: '127.0.0.1', observedAt, now: Date.parse('2026-12-14T12:00:00.000Z') });
+  const ifs = new Map(u.interfaces.map((i) => [i.index, i]));
+  // Interfaces: MTU, dúplex, contadores de 32 bits y modo del puerto.
+  assert.deepEqual([ifs.get(1).mtu, ifs.get(1).duplex, ifs.get(1).speedMbps, ifs.get(1).class], [1500, 'full', 1000, 'physical']);
+  assert.equal(ifs.get(2).duplex, 'half');
+  assert.equal(ifs.get(5).duplex, null, 'sin fila en EtherLike-MIB: no se supone');
+  assert.deepEqual(ifs.get(3).counters, { bits: 32, inOctets: '30', outOctets: '60', inPackets: '100000', outPackets: '80000', inErrors: '3000', outErrors: '0', inDiscards: '0', outDiscards: '0' });
+  assert.deepEqual([1, 2, 3, 4].map((i) => [ifs.get(i).mode, ifs.get(i).nativeVlan, ifs.get(i).allowedVlans]), [
+    ['access', 1, [1]], ['access', 1, [1]], ['trunk', 20, [1, 20]], ['trunk', 1, [1, 20]],
+  ]);
+  assert.equal(ifs.get(5).mode, null, 'no es puerto de bridge ni tiene dirección propia');
+  // VLAN: las cuatro clases.
+  assert.deepEqual(u.vlans.map((v) => [v.id, v.configured, v.active, v.status, v.trunkPorts, v.macCount, v.trafficObserved]), [
+    [1, true, true, 'permanent', [3, 4], 4, true],
+    [20, true, true, 'permanent', [3, 4], 1, true], // en el 3 va como nativa del troncal
+  ]);
+  // Reenvío: la VLAN de cada MAC sale de dot1qVlanFdbId (columna 3, corregida en 15.4).
+  assert.deepEqual(u.fdb.map((f) => [f.mac, f.vlan, f.status, f.locates]).sort(), SWITCH.hosts.map((h) => [h.mac, h.vlan, 'learned', true]).sort());
+  assert.deepEqual(u.fdbAge, { observedAt, ageDays: 13, historical: true, staleDays: 7 });
+  // Rutas y resumen.
+  assert.deepEqual(u.routes.map((x) => [x.dest, x.prefix, x.nextHop, x.ifIndex, x.type, x.proto, x.metric]).sort(), ROUTES.map((x) => [x.dest, x.prefix, x.nextHop, x.ifIndex, ['', '', '', 'local', 'remote'][x.type], { 2: 'connected', 3: 'static', 13: 'ospf' }[x.proto], x.metric]).sort());
+  assert.deepEqual(u.routing.connected, [{ network: '10.0.0.0/24', ifIndex: 1, source: 'route' }]);
+  assert.deepEqual(u.routing.defaultGateways, [{ nextHop: '10.0.0.1', ifIndex: 4, proto: 'static' }]);
+  assert.deepEqual(u.routing.routed, [{ network: '192.168.50.0/24', nextHop: '10.0.0.1', ifIndex: 4, proto: 'ospf', metric: 20 }]);
+  // Hallazgos: errores en el puerto 3, dúplex medio en el 2 y troncal sin vecino en el 3.
+  assert.deepEqual(u.findings.map((f) => f.fingerprint).sort(), [
+    'interface-errors:127.0.0.1:3', 'interface-half-duplex:127.0.0.1:2', 'trunk-without-neighbor:127.0.0.1:3',
+  ]);
+  assert.ok(u.findings.every((f) => f.certainty === 'confirmed'));
 });

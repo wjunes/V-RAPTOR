@@ -26,6 +26,11 @@ Las lecturas las ejecuta el núcleo con los clientes de solo lectura (`services/
 | `src/services/intel/enterprises.js` | Números de empresa de IANA de los fabricantes con adaptador o identificación (§7) |
 | `src/services/intel/identify.js` | `identify`: fabricante, modelo, firmware, sistema y número de serie, con su fuente (§7) |
 | `src/services/intel/capabilities.js` | `capabilityProfile`: el perfil de capacidades (§8) |
+| `src/services/intel/interfaces.js` | Clase y pila de las interfaces, proporción de errores (§9) |
+| `src/services/intel/vlans.js` | Modo de cada puerto y las cuatro clases de cada VLAN (§9) |
+| `src/services/intel/forwarding.js` | Estado y antigüedad de la tabla de reenvío, ubicación más reciente (§9) |
+| `src/services/intel/routes.js` | Redes conectadas, gateways y subredes enrutadas (§9) |
+| `src/services/intel/findings.js` | Hallazgos de un equipo: errores, dúplex medio, troncales sin vecino (§9) |
 
 ## 3. Contrato
 
@@ -94,6 +99,13 @@ Las consultas hechas antes de 1.6.0 no tienen ese campo: se leen igual y se inte
   - el equipo lleva fabricante, modelo, firmware, sistema y número de serie, y su detalle en `device.identity` (§7);
   - `provenance.device.entity` indica si se leyó ENTITY-MIB;
   - el modelo suma `capabilities`, el perfil de capacidades (§8).
+- **Desde 15.4** (§9):
+  - cada interfaz suma MTU, dúplex, contadores, `parentIndex`, `members` y `aggregateIndex` (pila), modo, VLAN nativa y VLAN permitidas;
+  - cada VLAN suma sus cuatro clases y los troncales que la llevan;
+  - cada entrada de reenvío suma `locates` (si ubica un equipo), y el modelo suma `fdbAge`;
+  - `routes` y `routing` (resumen de rutas);
+  - `findings`: los hallazgos del equipo.
+  - `toUnified` acepta `now` (milisegundos) y `staleDays` (N-D7) para la antigüedad. Sin `now`, la antigüedad no se calcula.
 
 ## 7. Identificación
 
@@ -134,7 +146,7 @@ Las consultas hechas antes de 1.6.0 no tienen ese campo: se leen igual y se inte
 | `unreachable` | Sin respuesta, credencial rechazada o sin permiso para la tabla |
 | `unknown` | Todo lo demás. **Una tabla vacía es desconocida:** SNMP no distingue una tabla vacía de una que el equipo no tiene |
 
-- **Rutas:** desconocidas hasta 15.4.
+- **Rutas** (desde 15.4): como las demás tablas. Si el equipo informa más de 2000 rutas, la tabla no se lee, pero la capacidad queda `verified`: la cantidad informada prueba que tiene rutas.
 - **Firewall:** se lee solo por API.
 - **Lecturas anteriores a 1.6.0:** no tienen el estado de cada tabla; el SNMP queda verificado y el resto desconocido.
 - **`capabilities()` del adaptador:**
@@ -143,7 +155,78 @@ Las consultas hechas antes de 1.6.0 no tienen ese campo: se leen igual y se inte
   - un `unverified` sin `source` se ignora;
   - si la función lanza un error, se ignora y el perfil queda igual.
 
-## 9. Cómo agregar un fabricante
+## 9. Analizadores
+
+Desde 15.4 (§6 de la especificación). Son funciones puras sobre la lectura y el modelo unificado los usa al leer.
+
+### 9.1 Lecturas que agregan
+
+| Tabla (clave) | MIB | Qué da |
+| --- | --- | --- |
+| `ifTable` (columnas nuevas) | IF-MIB | MTU, errores y descartes de entrada y de salida |
+| `ifHCCounters` | IF-MIB (`ifXTable`) | Contadores de 64 bits: octetos y paquetes (unicast, multicast y broadcast) |
+| `ifCounters` | IF-MIB (`ifTable`) | Contadores de 32 bits; se leen solo si no hay de 64 |
+| `ifStackTable` | IF-MIB | Qué interfaz va sobre cuál (solo las filas activas) |
+| `dot3StatsTable` | EtherLike-MIB | Dúplex (`dot3StatsDuplexStatus`) |
+| `dot1qVlanCurrentTable` (columnas nuevas) | Q-BRIDGE-MIB | Puertos de salida y sin etiqueta de cada VLAN activa, y su estado |
+| `inetCidrRouteTable` | IP-FORWARD-MIB | Rutas IPv4 e IPv6: destino, prefijo, siguiente salto, interfaz, tipo, protocolo y métrica |
+| `ipCidrRouteTable` | IP-FORWARD-MIB | Rutas IPv4, la tabla anterior; solo si la actual no tiene datos |
+
+- **Corrección:** `dot1qVlanFdbId` es la columna 3 de `dot1qVlanCurrentTable` (RFC 4363). Hasta 1.5.0 se leía la 4, que es la lista de puertos. Por eso, con un equipo real, la VLAN de cada MAC quedaba desconocida. El agente de prueba tenía el mismo error, así que las pruebas no lo detectaban.
+- **Contadores:** se guardan como texto decimal, porque un Counter64 no entra exacto en un número de JavaScript. Los paquetes son la suma de unicast, multicast y broadcast; si falta alguno, quedan en `null`.
+- **Rutas:** se leen al final, después de las tablas del adaptador. Si `inetCidrRouteNumber` (o `ipCidrRouteNumber`) informa más de `MAX_ROUTES` (2000), la tabla no se lee: queda `skipped` con el motivo `too-large` y la cantidad. El protocolo se guarda con el nombre del registro de IANA, salvo `local`, que queda como `connected`, y `netmgmt`, que queda como `static`.
+
+### 9.2 Interfaces
+
+- **Clase:** primero por `ifType`. Una interfaz que va sobre una física o sobre un agregado pasa a ser `logical`, salvo que sea una VLAN.
+- **Pila:** `parentIndex` es la interfaz de la que depende (si es una sola). Un agregado lista sus miembros en `members`, y cada miembro lo indica en `aggregateIndex`.
+- **Modo:**
+  - un puerto de bridge es `access`, `trunk` o `unknown`, según §9.3;
+  - una interfaz física, lógica o agregada con dirección IP y que no es puerto de bridge es `routed`;
+  - en las demás, el modo no aplica (`null`).
+- **Proporción de errores:** errores o descartes sobre los paquetes de la misma dirección. Solo con al menos 1000 paquetes: con menos, un error suelto daría un porcentaje alto sin significado.
+
+### 9.3 VLAN
+
+- **Pertenencia de cada puerto:** sale de las VLAN activas si esa tabla trae puertos; si no, de las configuradas.
+- **Modo del puerto:**
+  - troncal si lleva alguna VLAN con etiqueta. Su VLAN nativa es el PVID; sin PVID, la única VLAN sin etiqueta;
+  - acceso si lleva una sola VLAN y sin etiqueta;
+  - desconocido en cualquier otro caso. Por ejemplo, si lleva varias VLAN sin etiqueta o si no hay datos de Q-BRIDGE.
+- **Clases:** `configured`, `active`, `trunkPorts` (los troncales que la llevan, con etiqueta o como nativa) y `trafficObserved` con `macCount`. Cada una es `true`, `false` o `null`. Queda en `false` solo si la tabla de esa clase se leyó con datos. Si ninguna entrada de reenvío tiene VLAN (por ejemplo, con solo BRIDGE-MIB), el tráfico por VLAN es `null`.
+
+### 9.4 Tabla de reenvío
+
+- **Estado:** `learned`, `static` (`mgmt` en la MIB), `self` u `other`. Las entradas `invalid` se descartan.
+- **`locates`:** solo las entradas `learned`, `other` o sin estado ubican equipos, como en 1.3.0.
+- **Antigüedad:** `forwardingAge` da la edad en días y si la lectura ya es histórica. El umbral es de 7 días, configurable de 1 a 90 (N-D7).
+- **Varias lecturas del mismo switch:** `latestLocations` da la ubicación más reciente de cada MAC, y la anterior si estaba en otro puerto. La pantalla, el plan y la comparación las usan desde 15.6.
+
+### 9.5 Rutas
+
+`routingSummary` da:
+
+- las redes conectadas, por la tabla de rutas y por las direcciones del equipo;
+- los gateways por omisión;
+- las subredes que el equipo enruta hacia otro, con su protocolo.
+
+Las rutas `reject` y `blackhole` no cuentan.
+
+### 9.6 Hallazgos
+
+`deviceFindings` usa la forma de los hallazgos de Seguridad. Se suman a esa pestaña en 15.6.
+
+| Regla | Cuándo | Severidad |
+| --- | --- | --- |
+| `interface-errors` | Interfaz activa con más del 1 % de errores o descartes (con al menos 1000 paquetes) | Media con errores; baja con solo descartes |
+| `interface-half-duplex` | Interfaz activa en dúplex medio a 100 Mb/s o más | Media |
+| `trunk-without-neighbor` | Troncal activo sin vecino. Solo si LLDP o CDP se leyeron; es probable si algún vecino no se pudo asociar a una interfaz | Baja |
+
+- La huella de cada hallazgo es `<regla>:<IP>:<ifIndex>`.
+- Los contadores son acumulados desde el arranque del equipo, así que una lectura sola no dice si los errores son recientes. La limitación del hallazgo lo aclara.
+- El hallazgo de velocidades distintas en las dos puntas de un enlace necesita los dos equipos: se agrega con la correlación (15.6).
+
+## 10. Cómo agregar un fabricante
 
 1. Si el fabricante no está en `enterprises.js`, agregar su número copiado del registro de IANA y actualizar la fecha.
 2. Crear `src/services/intel/adapters/<id>.js` con el objeto del contrato. No puede importar `net-snmp`, `electron`, `node:net`, `node:dgram`, `node:http(s)`, `node:tls`, `node:fs`, `node:child_process` ni nada de `persistence/`, `main/` o `platform/`. Lo verifica una prueba.
@@ -151,7 +234,7 @@ Las consultas hechas antes de 1.6.0 no tienen ese campo: se leen igual y se inte
 4. Pruebas unitarias de `match()`, `normalize()` y `capabilities()` con muestras. Las muestras armadas desde documentación se marcan como **sintéticas**.
 5. Anotarlo en la matriz de compatibilidad (desde 15.7) como «sin probar con equipo real» hasta que se pruebe uno.
 
-## 10. Adaptadores incluidos
+## 11. Adaptadores incluidos
 
 | Adaptador | Desde | Estado |
 | --- | --- | --- |

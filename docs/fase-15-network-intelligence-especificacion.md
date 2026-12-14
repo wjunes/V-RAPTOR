@@ -512,7 +512,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | 15.1 ✔ | **Hecho** (2026-12-13), ver §17. Núcleo y contrato de adaptadores; el SNMP de 1.3.0 pasa a ser el adaptador genérico **sin cambiar resultados** (las pruebas actuales siguen pasando igual); documento `adaptadores.md` | 1 | 1.6.0 |
 | 15.2 ✔ | **Hecho** (2026-12-13), ver §17. Modelo unificado (§4), normalización de las lecturas viejas, migración v8 (las tablas de §10.1, aunque las de API se usen desde 15.8) | 2 | 1.6.0 |
 | 15.3 ✔ | **Hecho** (2026-12-13), ver §17. Identificación (empresas, ENTITY-MIB) y perfil de capacidades; contexto SNMPv3 en el cliente | 3 | 1.6.0 |
-| 15.4 | Analizadores de interfaces, VLAN (cuatro clases, modo de puerto), tabla MAC con antigüedad y rutas | 7, 8, 9 | 1.6.0 |
+| 15.4 ✔ | **Hecho** (2026-12-14), ver §17. Analizadores de interfaces, VLAN (cuatro clases, modo de puerto), tabla MAC con antigüedad y rutas | 7, 8, 9 | 1.6.0 |
 | 15.5 | Adaptadores SNMP de Juniper, Fortinet y Cisco (VTP, contextos), e identificación de MikroTik, TP-Link, HPE/Aruba y Ubiquiti | 4, 5, 6 (SNMP) | 1.6.0 |
 | 15.6 | Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
 | 15.7 | Validación final, documentación y matriz de compatibilidad; versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
@@ -675,3 +675,59 @@ Los 18 criterios del pedido original, con estas precisiones:
     - el contexto SNMPv3 con un segundo agente detrás de un contexto: GET y GETNEXT, vuelta al contexto por defecto, contexto inválido o con v2c.
   - **Limitación del agente de prueba:** el agente de net-snmp no reenvía GETBULK por contexto (lo vuelve a codificar sin sus parámetros). Para `walk` y `getBulk` se verifica que el pedido que sale lleve el contexto, con un socket UDP local.
 - **Resultado:** `npm test` con 550 pruebas: 545 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa, leyendo ya ENTITY-MIB y la configuración de LLDP del agente de prueba.
+
+### 15.4 (2026-12-14)
+
+- **Lecturas nuevas** (`snmp/mibs.js`), verificadas contra las RFC 2863 (IF-MIB), 3635 (EtherLike-MIB), 4363 (Q-BRIDGE-MIB) y 4292 (IP-FORWARD-MIB), y el registro IANAipRouteProtocol:
+  - **interfaces:** MTU, errores y descartes de entrada y de salida, contadores de 64 bits (`ifHCCounters`) con los de 32 como respaldo (`ifCounters`), `ifStackTable` y el dúplex (`dot3StatsTable`);
+  - **VLAN activas:** los puertos de salida y sin etiqueta y el estado de cada una (`dot1qVlanCurrentTable`);
+  - **rutas:** `inetCidrRouteTable` (IPv4 e IPv6), con `ipCidrRouteTable` como respaldo.
+- **Corrección de un error de 1.3.0:** `dot1qVlanFdbId` es la columna 3 de `dot1qVlanCurrentTable`, y se leía la 4 (la lista de puertos). Con un equipo real, la VLAN de cada MAC quedaba siempre desconocida. El agente de prueba tenía la misma columna equivocada, así que las pruebas no lo detectaban. Ahora el agente sigue la RFC y una prueba fija el número de columna.
+- **Contadores:** se guardan como texto decimal, porque un Counter64 no entra exacto en un número de JavaScript. Se muestran acumulados, sin tasas (N-D7).
+- **Rutas:**
+  - se leen al final, después de las tablas del adaptador, para que una tabla grande no deje sin leer a las demás;
+  - **cambio respecto de §6.4:** si el equipo informa más de 2000 rutas (`inetCidrRouteNumber` o `ipCidrRouteNumber`), la tabla no se lee. Queda salteada con el motivo y la cantidad, en lugar de recorrerla hasta el límite de 50 000 valores. Así una tabla de Internet completa no carga el equipo ni deja la lectura parcial;
+  - la capacidad «Rutas» queda verificada igual, con la cantidad como motivo.
+- **Analizadores** (puros; el modelo unificado los usa al leer):
+  - `intel/interfaces.js`:
+    - clase por `ifType` y por la pila: una interfaz sobre una física es lógica;
+    - de qué interfaz depende cada una y los miembros de cada agregado;
+    - proporción de errores y descartes;
+  - `intel/vlans.js`:
+    - modo de cada puerto: acceso, troncal o desconocido; enrutada para una interfaz con dirección IP que no es puerto de bridge;
+    - VLAN nativa y VLAN permitidas;
+    - las cuatro clases de cada VLAN, cada una `true`, `false` o `null` (`false` solo si la tabla se leyó con datos);
+  - `intel/forwarding.js`:
+    - estado de cada entrada: `learned`, `static`, `self` u `other`, sin las inválidas;
+    - si la entrada ubica un equipo;
+    - antigüedad con el umbral de N-D7 (7 días, de 1 a 90);
+    - ubicación más reciente de cada MAC entre varias lecturas del mismo switch;
+  - `intel/routes.js`: redes conectadas, gateways por omisión y subredes enrutadas;
+  - `intel/findings.js`: errores o descartes por encima del 1 %, dúplex medio a 100 Mb/s o más, y troncales activos sin vecino LLDP ni CDP. Tienen la forma de los hallazgos de Seguridad.
+- **Precisiones:**
+  - la proporción de errores se evalúa solo con al menos 1000 paquetes, para que un error suelto no dé un porcentaje alto;
+  - un troncal sin vecino se informa solo si LLDP o CDP se leyeron en ese equipo. Si algún vecino no se pudo asociar a una interfaz, es *probable*, no confirmado;
+  - un troncal también «permite» su VLAN nativa.
+- **Lo que queda para 15.6:**
+  - los hallazgos en la pestaña de Seguridad;
+  - la antigüedad en la pantalla y en el plan, y el umbral en la configuración;
+  - el hallazgo de velocidades distintas en las dos puntas de un enlace, porque necesita la correlación entre equipos;
+  - los cambios de modo, VLAN y rutas en la comparación.
+- **Pantalla SNMP:** suma los nombres de las tablas nuevas y de las de 15.3, que faltaban, y el motivo «Demasiadas filas: no se lee».
+- **Pruebas:**
+  - unitarias, en `tests/unit/intel-analyzers.test.js`, 16 pruebas con muestras sintéticas:
+    - columna corregida y VLAN activas;
+    - contadores de 64 bits exactos y respaldo de 32;
+    - MTU, dúplex y pila;
+    - índices de rutas IPv4 e IPv6, la tabla anterior y protocolos;
+    - tabla de rutas demasiado grande, con un cliente falso;
+    - clases y agregados;
+    - proporción de errores;
+    - modo del puerto y clases de VLAN;
+    - antigüedad y ubicación más reciente;
+    - resumen de rutas;
+    - cada hallazgo y sus límites;
+    - una lectura anterior a 1.6.0;
+  - de integración con el agente local, que ahora tiene datos sintéticos de tipo, MTU, velocidad, estado, contadores de 32 bits, dúplex, VLAN activas con puertos y tres rutas: interfaces, modos, clases de VLAN, VLAN de cada MAC, antigüedad, rutas y los tres hallazgos esperados.
+  - La muestra de Counter64 del agente pasó a un OID de la empresa de prueba, para no mezclarse con `ifXTable`.
+- **Resultado:** `npm test` con 567 pruebas: 562 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa.

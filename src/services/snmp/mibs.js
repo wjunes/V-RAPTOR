@@ -4,8 +4,10 @@
  *
  * Qué se lee: SNMPv2-MIB (sin sysContact), IF-MIB, IP-MIB, BRIDGE-MIB, Q-BRIDGE-MIB, LLDP-MIB y
  * la tabla de CDP. Desde la fase 15 (bloque 15.3, N-D3) también ENTITY-MIB (modelo, versiones y
- * número de serie) y la configuración de LLDP por puerto. Las MIB propias de cada fabricante las
- * suma su adaptador (services/intel/adapters).
+ * número de serie) y la configuración de LLDP por puerto. Desde 15.4: MTU, contadores (64 bits con
+ * respaldo de 32), errores y descartes, `ifStackTable`, dúplex (EtherLike-MIB), las VLAN activas
+ * con sus puertos y las rutas (IP-FORWARD-MIB). Las MIB propias de cada fabricante las suma su
+ * adaptador (services/intel/adapters).
  *
  * Cada objeto que el equipo no tiene se informa como "no disponible", no como error: los
  * agentes de equipos de gama baja suelen tener tablas vacías o incompletas (riesgo 1).
@@ -29,10 +31,21 @@ export const SCALARS = Object.freeze({
   lldpLocChassisIdSubtype: '1.0.8802.1.1.2.1.3.1.0',
   lldpLocChassisId: '1.0.8802.1.1.2.1.3.2.0',
   lldpLocSysName: '1.0.8802.1.1.2.1.3.3.0',
+  // Cantidad de rutas (IP-FORWARD-MIB): si supera MAX_ROUTES, la tabla no se lee (§6.4).
+  inetCidrRouteNumber: '1.3.6.1.2.1.4.24.6.0',
+  ipCidrRouteNumber: '1.3.6.1.2.1.4.24.3.0',
 });
+
+/**
+ * Máximo de rutas que se leen de un equipo. Una tabla más grande (por ejemplo, la de Internet
+ * completa por BGP) no se lee: queda salteada, con la cantidad que informó el equipo (§6.4).
+ */
+export const MAX_ROUTES = 2000;
 
 const IF_ENTRY = '1.3.6.1.2.1.2.2.1';
 const IFX_ENTRY = '1.3.6.1.2.1.31.1.1.1';
+const IF_STACK_ENTRY = '1.3.6.1.2.1.31.1.2.1';
+const DOT3_STATS_ENTRY = '1.3.6.1.2.1.10.7.2.1';
 const IP_ADDRESS_ENTRY = '1.3.6.1.2.1.4.34.1';
 const IP_ADDR_ENTRY = '1.3.6.1.2.1.4.20.1';
 const IP_NET_TO_PHYSICAL_ENTRY = '1.3.6.1.2.1.4.35.1';
@@ -49,6 +62,8 @@ const LLDP_REM_ENTRY = '1.0.8802.1.1.2.1.4.1.1';
 const LLDP_REM_MAN_ADDR_ENTRY = '1.0.8802.1.1.2.1.4.2.1';
 const CDP_CACHE_ENTRY = '1.3.6.1.4.1.9.9.23.1.2.1.1';
 const ENT_PHYSICAL_ENTRY = '1.3.6.1.2.1.47.1.1.1.1';
+const INET_CIDR_ROUTE_ENTRY = '1.3.6.1.2.1.4.24.7.1';
+const IP_CIDR_ROUTE_ENTRY = '1.3.6.1.2.1.4.24.4.1';
 
 const cols = (entry, map) => Object.freeze(Object.fromEntries(Object.entries(map).map(([k, n]) => [k, `${entry}.${n}`])));
 
@@ -57,17 +72,26 @@ const cols = (entry, map) => Object.freeze(Object.fromEntries(Object.entries(map
  * `fallbackFor`: se lee solo si la tabla indicada quedó vacía (tablas antiguas de IP-MIB).
  * `skipIfData`: no se lee si la tabla indicada tiene datos (la de reenvío de Q-BRIDGE ya
  * incluye la de BRIDGE con la VLAN).
+ * `last`: se lee al final, después de las tablas del adaptador (las rutas pueden ser muchas y
+ * agotar el límite de valores). `rowCountScalar`: escalar con la cantidad de filas; si supera
+ * `maxRows`, la tabla no se lee.
  */
 export const TABLES = Object.freeze([
-  { key: 'ifTable', columns: cols(IF_ENTRY, { descr: 2, type: 3, speed: 5, physAddress: 6, adminStatus: 7, operStatus: 8 }) },
+  { key: 'ifTable', columns: cols(IF_ENTRY, { descr: 2, type: 3, mtu: 4, speed: 5, physAddress: 6, adminStatus: 7, operStatus: 8, inDiscards: 13, inErrors: 14, outDiscards: 19, outErrors: 20 }) },
   { key: 'ifXTable', columns: cols(IFX_ENTRY, { name: 1, highSpeed: 15, alias: 18 }) },
+  // Contadores de 64 bits (ifXTable) y, si el equipo no los tiene, los de 32 bits (ifTable).
+  { key: 'ifHCCounters', columns: cols(IFX_ENTRY, { inOctets: 6, inUcast: 7, inMcast: 8, inBcast: 9, outOctets: 10, outUcast: 11, outMcast: 12, outBcast: 13 }) },
+  { key: 'ifCounters', fallbackFor: 'ifHCCounters', columns: cols(IF_ENTRY, { inOctets: 10, inUcast: 11, inNUcast: 12, outOctets: 16, outUcast: 17, outNUcast: 18 }) },
+  { key: 'ifStackTable', columns: cols(IF_STACK_ENTRY, { status: 3 }) },
+  { key: 'dot3StatsTable', columns: cols(DOT3_STATS_ENTRY, { duplex: 19 }) },
   { key: 'ipAddressTable', columns: cols(IP_ADDRESS_ENTRY, { ifIndex: 3, type: 4, prefix: 5 }) },
   { key: 'ipAddrTable', fallbackFor: 'ipAddressTable', columns: cols(IP_ADDR_ENTRY, { ifIndex: 2, netMask: 3 }) },
   { key: 'ipNetToPhysicalTable', columns: cols(IP_NET_TO_PHYSICAL_ENTRY, { physAddress: 4, type: 6 }) },
   { key: 'ipNetToMediaTable', fallbackFor: 'ipNetToPhysicalTable', columns: cols(IP_NET_TO_MEDIA_ENTRY, { physAddress: 2, type: 4 }) },
   { key: 'dot1dBasePortTable', columns: cols(BASE_PORT_ENTRY, { ifIndex: 2 }) },
   { key: 'dot1qVlanStaticTable', columns: cols(Q_VLAN_STATIC_ENTRY, { name: 1, egressPorts: 2, untaggedPorts: 4 }) },
-  { key: 'dot1qVlanCurrentTable', columns: cols(Q_VLAN_CURRENT_ENTRY, { fdbId: 4 }) },
+  // RFC 4363: dot1qVlanFdbId es la columna 3 (hasta 1.5.0 se leía por error la 4).
+  { key: 'dot1qVlanCurrentTable', columns: cols(Q_VLAN_CURRENT_ENTRY, { fdbId: 3, egressPorts: 4, untaggedPorts: 5, status: 6 }) },
   { key: 'dot1qPortVlanTable', columns: cols(Q_PORT_VLAN_ENTRY, { pvid: 1 }) },
   { key: 'dot1qTpFdbTable', columns: cols(Q_TP_FDB_ENTRY, { port: 2, status: 3 }) },
   { key: 'dot1dTpFdbTable', skipIfData: 'dot1qTpFdbTable', columns: cols(TP_FDB_ENTRY, { port: 2, status: 3 }) },
@@ -78,6 +102,9 @@ export const TABLES = Object.freeze([
   { key: 'cdpCacheTable', columns: cols(CDP_CACHE_ENTRY, { addressType: 3, address: 4, deviceId: 6, devicePort: 7, platform: 8, capabilities: 9 }) },
   // ENTITY-MIB (N-D3): sin entPhysicalAlias ni entPhysicalAssetID, que escribe el administrador.
   { key: 'entPhysicalTable', columns: cols(ENT_PHYSICAL_ENTRY, { descr: 2, containedIn: 4, class: 5, name: 7, hardwareRev: 8, firmwareRev: 9, softwareRev: 10, serial: 11, mfgName: 12, model: 13 }) },
+  // Rutas (IP-FORWARD-MIB, RFC 4292): la tabla actual y, si no tiene datos, la anterior (solo IPv4).
+  { key: 'inetCidrRouteTable', last: true, rowCountScalar: 'inetCidrRouteNumber', maxRows: MAX_ROUTES, columns: cols(INET_CIDR_ROUTE_ENTRY, { ifIndex: 7, type: 8, proto: 9, metric1: 12 }) },
+  { key: 'ipCidrRouteTable', last: true, fallbackFor: 'inetCidrRouteTable', rowCountScalar: 'ipCidrRouteNumber', maxRows: MAX_ROUTES, columns: cols(IP_CIDR_ROUTE_ENTRY, { ifIndex: 5, type: 6, proto: 7, metric1: 11 }) },
 ]);
 
 /* ---------------------------------------------------------------- valores */
@@ -121,6 +148,10 @@ export function portListToPorts(hex) {
 }
 
 const num = (v) => (v && (v.type === 'integer' || v.type === 'gauge' || v.type === 'counter' || v.type === 'timeticks') ? v.value : null);
+/** Contador (32 o 64 bits) como texto decimal: un Counter64 no entra exacto en un número de JS. */
+const counter = (v) => (v && (v.type === 'counter' || v.type === 'counter64') && /^\d+$/.test(String(v.value)) ? String(v.value) : null);
+/** Suma de contadores en texto decimal; null si falta alguno. */
+const sumCounters = (...list) => (list.every((x) => x !== null) ? list.reduce((a, x) => a + BigInt(x), 0n).toString() : null);
 const present = (v) => v && v.type !== 'noSuchObject' && v.type !== 'noSuchInstance' && v.type !== 'endOfMibView';
 
 /** Índice de una fila: los componentes del OID que siguen a la columna. */
@@ -155,6 +186,21 @@ const CHASSIS_SUBTYPE = { 1: 'chassisComponent', 2: 'interfaceAlias', 3: 'portCo
 const PORT_SUBTYPE = { 1: 'interfaceAlias', 2: 'portComponent', 3: 'macAddress', 4: 'networkAddress', 5: 'interfaceName', 6: 'agentCircuitId', 7: 'local' };
 /** Capacidades LLDP (LldpSystemCapabilitiesMap, BITS): bit 0 = other … bit 7 = station. */
 const LLDP_CAPS = ['other', 'repeater', 'bridge', 'wlanAccessPoint', 'router', 'telephone', 'docsisCableDevice', 'stationOnly'];
+
+/** dot3StatsDuplexStatus (EtherLike-MIB, RFC 3635). */
+const DUPLEX = { 1: 'unknown', 2: 'half', 3: 'full' };
+/** dot1qVlanStatus (Q-BRIDGE-MIB, RFC 4363). */
+const VLAN_STATUS = { 1: 'other', 2: 'permanent', 3: 'dynamicGvrp' };
+/** inetCidrRouteType / ipCidrRouteType (RFC 4292). */
+const ROUTE_TYPE = { 1: 'other', 2: 'reject', 3: 'local', 4: 'remote', 5: 'blackhole' };
+/**
+ * IANAipRouteProtocol (registro de IANA, revisión del 2016-04-25). `local` es la red de una
+ * interfaz y `netmgmt` una ruta estática: se guardan como `connected` y `static` (§4).
+ */
+const ROUTE_PROTO = {
+  1: 'other', 2: 'connected', 3: 'static', 4: 'icmp', 5: 'egp', 6: 'ggp', 7: 'hello', 8: 'rip', 9: 'isis', 10: 'esis',
+  11: 'igrp', 12: 'bbnSpfIgp', 13: 'ospf', 14: 'bgp', 15: 'idpr', 16: 'eigrp', 17: 'dvmrp', 18: 'rpl', 19: 'dhcp',
+};
 
 /** lldpPortConfigAdminStatus: si el puerto envía o recibe LLDP. */
 const LLDP_ADMIN = { 1: 'txOnly', 2: 'rxOnly', 3: 'txAndRx', 4: 'disabled' };
@@ -219,10 +265,40 @@ export function interpret({ scalars = [], walks = {} }) {
 
   // Interfaces (IF-MIB). Velocidad: ifHighSpeed (Mbps) si existe; si no, ifSpeed (bit/s).
   const ifx = new Map(rows('ifXTable').map((r) => [r.index[0], r]));
+  const hc = new Map(rows('ifHCCounters').map((r) => [r.index[0], r]));
+  const c32 = new Map(rows('ifCounters').map((r) => [r.index[0], r]));
+  const duplex = new Map(rows('dot3StatsTable').map((r) => [r.index[0], DUPLEX[num(r.duplex)] ?? null]));
+  // Contadores acumulados desde el arranque del equipo (N-D7): 64 bits si los hay; si no, 32.
+  const countersOf = (r) => {
+    const h = hc.get(r.index[0]);
+    const l = c32.get(r.index[0]);
+    const base = { inErrors: counter(r.inErrors), outErrors: counter(r.outErrors), inDiscards: counter(r.inDiscards), outDiscards: counter(r.outDiscards) };
+    let traffic = null;
+    if (h && Object.keys(h).some((k) => k !== 'index' && counter(h[k]) !== null)) {
+      traffic = {
+        bits: 64,
+        inOctets: counter(h.inOctets),
+        outOctets: counter(h.outOctets),
+        inPackets: sumCounters(counter(h.inUcast), counter(h.inMcast), counter(h.inBcast)),
+        outPackets: sumCounters(counter(h.outUcast), counter(h.outMcast), counter(h.outBcast)),
+      };
+    } else if (l) {
+      traffic = {
+        bits: 32,
+        inOctets: counter(l.inOctets),
+        outOctets: counter(l.outOctets),
+        inPackets: sumCounters(counter(l.inUcast), counter(l.inNUcast)),
+        outPackets: sumCounters(counter(l.outUcast), counter(l.outNUcast)),
+      };
+    }
+    if (!traffic && Object.values(base).every((x) => x === null)) return null;
+    return { bits: null, inOctets: null, outOctets: null, inPackets: null, outPackets: null, ...traffic, ...base };
+  };
   const interfaces = rows('ifTable').map((r) => {
     const x = ifx.get(r.index[0]) ?? {};
     const high = num(x.highSpeed);
     const speed = num(r.speed);
+    const mtu = num(r.mtu);
     return {
       index: r.index[0],
       name: textOrHex(x.name?.value) ?? null,
@@ -233,8 +309,18 @@ export function interpret({ scalars = [], walks = {} }) {
       operStatus: IF_STATUS[num(r.operStatus)] ?? null,
       speedMbps: high ? high : speed !== null ? Math.round(speed / 1e6) : null,
       mac: octetsToMac(r.physAddress?.value),
+      mtu: mtu !== null && mtu > 0 ? mtu : null,
+      // null: el equipo no tiene EtherLike-MIB para esa interfaz (no se supone, §6.1).
+      duplex: duplex.get(r.index[0]) ?? null,
+      counters: countersOf(r),
     };
   });
+
+  // ifStackTable: qué interfaz va sobre cuál. Solo las filas activas entre dos interfaces (el 0
+  // marca el tope o la base de la pila).
+  const ifStack = rows('ifStackTable')
+    .filter((r) => num(r.status) === 1 && r.index.length === 2 && r.index[0] > 0 && r.index[1] > 0)
+    .map((r) => ({ higher: r.index[0], lower: r.index[1] }));
 
   // Direcciones del equipo (IP-MIB): ipAddressTable o la antigua ipAddrTable.
   const addresses = [];
@@ -286,13 +372,26 @@ export function interpret({ scalars = [], walks = {} }) {
     egressPorts: portListToPorts(r.egressPorts?.value),
     untaggedPorts: portListToPorts(r.untaggedPorts?.value),
   }));
-  const fdbToVlans = new Map();
+  // VLAN activas (dot1qVlanCurrentTable, índice TimeMark.VlanIndex): si hay más de una fila por
+  // VLAN, vale la última.
+  const current = new Map();
   for (const r of rows('dot1qVlanCurrentTable')) {
     const vlan = r.index[1];
-    const fdbId = num(r.fdbId);
-    if (fdbId === null || !Number.isInteger(vlan)) continue;
-    if (!fdbToVlans.has(fdbId)) fdbToVlans.set(fdbId, new Set());
-    fdbToVlans.get(fdbId).add(vlan);
+    if (!Number.isInteger(vlan)) continue;
+    current.set(vlan, {
+      id: vlan,
+      fdbId: num(r.fdbId),
+      egressPorts: portListToPorts(r.egressPorts?.value),
+      untaggedPorts: portListToPorts(r.untaggedPorts?.value),
+      status: VLAN_STATUS[num(r.status)] ?? null,
+    });
+  }
+  const vlanCurrent = [...current.values()].sort((a, b) => a.id - b.id);
+  const fdbToVlans = new Map();
+  for (const v of vlanCurrent) {
+    if (v.fdbId === null) continue;
+    if (!fdbToVlans.has(v.fdbId)) fdbToVlans.set(v.fdbId, new Set());
+    fdbToVlans.get(v.fdbId).add(v.id);
   }
   const pvids = rows('dot1qPortVlanTable').map((r) => ({ port: r.index[0], vlan: num(r.pvid) }));
 
@@ -398,19 +497,88 @@ export function interpret({ scalars = [], walks = {} }) {
     });
   }
 
+  // Rutas (IP-FORWARD-MIB): inetCidrRouteTable o, si no tiene datos, ipCidrRouteTable (IPv4).
+  const routes = [];
+  for (const r of rows('inetCidrRouteTable')) {
+    const k = inetRouteIndex(r.index);
+    if (k) routes.push(routeOf(k, r));
+  }
+  if (routes.length === 0) {
+    for (const r of rows('ipCidrRouteTable')) {
+      const [d0, d1, d2, d3, m0, m1, m2, m3, , ...nh] = r.index;
+      if (r.index.length !== 13) continue;
+      const prefix = maskToPrefix([m0, m1, m2, m3].join('.'));
+      if (prefix === null || prefix === undefined) continue;
+      routes.push(routeOf({ dest: [d0, d1, d2, d3].join('.'), prefix, nextHop: nh.join('.') }, r));
+    }
+  }
+
   return {
     system,
     ipForwarding,
     interfaces,
+    ifStack,
     addresses,
     arp: usableArp,
     bridge,
     vlans,
+    vlanCurrent,
     pvids,
     fdb,
     lldp: { local: lldpLocal, ports: lldpPorts, portConfig: lldpPortConfig, neighbors },
     cdp,
     entities,
     entitiesOmitted,
+    routes,
+  };
+}
+
+/** Dirección de un índice InetAddress: los bytes de la IP sin la zona (tipos 3 y 4). */
+function inetBytes(type, bytes) {
+  if (type === 1 && bytes.length === 4) return bytes;
+  if (type === 2 && bytes.length === 16) return bytes;
+  if (type === 3 && bytes.length === 8) return bytes.slice(0, 4);
+  if (type === 4 && bytes.length === 20) return bytes.slice(0, 16);
+  return null;
+}
+
+/**
+ * Índice de inetCidrRouteEntry (RFC 4292): DestType, Dest (con su largo), PfxLen, Policy (OID con
+ * su largo), NextHopType y NextHop (con su largo; vacío en las rutas no remotas).
+ */
+export function inetRouteIndex(idx) {
+  let i = 0;
+  const take = (n) => {
+    const out = idx.slice(i, i + n);
+    i += n;
+    return out.length === n ? out : null;
+  };
+  const [destType, destLen] = take(2) ?? [];
+  const dest = Number.isInteger(destLen) ? take(destLen) : null;
+  const [prefix, policyLen] = take(2) ?? [];
+  if (!dest || !Number.isInteger(policyLen) || !take(policyLen)) return null;
+  const [nhType, nhLen] = take(2) ?? [];
+  const nh = Number.isInteger(nhLen) ? take(nhLen) : null;
+  if (!nh || i !== idx.length) return null;
+  const destBytes = inetBytes(destType, dest);
+  const ip = destBytes ? bytesToIp(destBytes) : null;
+  const max = destBytes?.length === 4 ? 32 : 128;
+  if (!ip || !Number.isInteger(prefix) || prefix < 0 || prefix > max) return null;
+  const nhBytes = nh.length ? inetBytes(nhType, nh) : null;
+  return { dest: ip, prefix, nextHop: nhBytes ? bytesToIp(nhBytes) : null };
+}
+
+/** Fila de ruta. Un siguiente salto 0.0.0.0 o :: es «sin siguiente salto» (ruta conectada). */
+function routeOf({ dest, prefix, nextHop }, r) {
+  const ifIndex = num(r.ifIndex);
+  const metric = num(r.metric1);
+  return {
+    dest,
+    prefix,
+    nextHop: nextHop && nextHop !== '0.0.0.0' && nextHop !== '::' ? nextHop : null,
+    ifIndex: ifIndex && ifIndex > 0 ? ifIndex : null,
+    type: ROUTE_TYPE[num(r.type)] ?? null,
+    proto: ROUTE_PROTO[num(r.proto)] ?? (num(r.proto) === null ? null : 'other'),
+    metric: metric !== null && metric >= 0 ? metric : null,
   };
 }
