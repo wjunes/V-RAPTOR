@@ -8,6 +8,8 @@
  * - errores o descartes por encima del 1 % de los paquetes en una interfaz activa;
  * - dúplex medio en un enlace de 100 Mb/s o más;
  * - puertos troncales activos sin vecino LLDP ni CDP.
+ * Solo sobre lo leído por SNMP (15.9.3.1): una interfaz que solo vio la API, o un dato que completó
+ * la API, no da hallazgos todavía (el análisis de lo leído por API es de 15.10).
  * El de dos equipos (velocidades distintas en las dos puntas de un enlace LLDP) necesita la
  * correlación entre equipos: sale de la discrepancia `link-speed-mismatch` (security.js, 15.6.3).
  */
@@ -21,6 +23,8 @@ export const INTEL_RULES = Object.freeze({
 });
 
 const pct = (x) => `${(x * 100).toLocaleString('es-UY', { maximumFractionDigits: 2 })} %`;
+/** Si un dato de la interfaz vino de la API (15.9.3.1). */
+const fromApi = (i, ...fields) => i.source === 'api' || fields.some((f) => i.apiFields?.includes(f));
 const ifLabel = (i) => i.name ?? i.descr ?? `interfaz ${i.index}`;
 
 /** Tiempo encendido en texto (sysUpTime en centésimas de segundo). */
@@ -46,8 +50,8 @@ export function deviceFindings(u, { deviceId = null } = {}) {
   const since = up ? `Los contadores son acumulados desde el último arranque del equipo (hace ${up}).` : 'Los contadores son acumulados desde el último arranque del equipo (no se leyó cuándo fue).';
 
   for (const i of u.interfaces ?? []) {
-    if (i.operStatus !== 'up') continue;
-    const rates = errorRates(i.counters);
+    if (i.operStatus !== 'up' || fromApi(i, 'operStatus')) continue;
+    const rates = fromApi(i, 'counters') ? null : errorRates(i.counters);
     if (rates) {
       const over = Object.entries(rates).filter(([, r]) => r !== null && r > ERROR_RATE_THRESHOLD);
       if (over.length) {
@@ -72,7 +76,7 @@ export function deviceFindings(u, { deviceId = null } = {}) {
         });
       }
     }
-    if (i.duplex === 'half' && Number.isFinite(i.speedMbps) && i.speedMbps >= 100) {
+    if (i.duplex === 'half' && Number.isFinite(i.speedMbps) && i.speedMbps >= 100 && !fromApi(i, 'duplex', 'speedMbps')) {
       out.push({
         rule: 'interface-half-duplex',
         fingerprint: `interface-half-duplex:${key}:${i.index}`,
@@ -96,7 +100,7 @@ export function deviceFindings(u, { deviceId = null } = {}) {
     const withNeighbor = new Set(u.neighbors.map((n) => n.localIfIndex).filter((x) => x !== null));
     const unresolved = u.neighbors.some((n) => n.localIfIndex === null);
     for (const i of u.interfaces ?? []) {
-      if (i.mode !== 'trunk' || i.operStatus !== 'up' || withNeighbor.has(i.index)) continue;
+      if (i.mode !== 'trunk' || i.operStatus !== 'up' || fromApi(i, 'operStatus') || withNeighbor.has(i.index)) continue;
       out.push({
         rule: 'trunk-without-neighbor',
         fingerprint: `trunk-without-neighbor:${key}:${i.index}`,

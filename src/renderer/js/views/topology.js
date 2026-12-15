@@ -142,15 +142,53 @@ function snmpCell(d, onShowReading) {
   return parts.length ? parts : '—';
 }
 
-/** Fabricante y modelo leídos por SNMP (15.6.2), con la certeza del modelo. */
-function vendorCell(d) {
+/** Origen de una interfaz en lo leído (15.9.3.1). */
+function ifSourceText(i) {
+  if (i.source === 'api') return 'solo API';
+  if (i.source === 'snmp+api' && (i.apiFields ?? []).some((f) => f !== 'zone' && f !== 'role' && f !== 'vlan')) return `completada por API: ${i.apiFields.filter((f) => f !== 'zone' && f !== 'role' && f !== 'vlan').join(', ')}`;
+  return null;
+}
+
+/** Celdas de una interfaz de lo leído, desde la zona (15.6.2, zona desde 15.9.3.1). */
+function intelIfCells(i) {
+  return [
+    [i.zone, i.role ? `rol ${i.role}` : null].filter(Boolean).join(' · ') || null,
+    [i.adminStatus, i.operStatus].filter(Boolean).join(' / '),
+    [i.speedMbps != null ? `${i.speedMbps} Mbps` : null, i.duplex && i.duplex !== 'unknown' ? (i.duplex === 'full' ? 'dúplex completo' : 'dúplex medio') : null].filter(Boolean).join(', ') || null,
+    i.mode ? labelOf(PORT_MODE, i.mode) : null,
+    i.nativeVlan != null ? String(i.nativeVlan) : null,
+    vlanRanges(i.allowedVlans) || null,
+    i.errors ? `entrada ${i.errors.inErrors ?? '?'} / ${i.errors.inDiscards ?? '?'} · salida ${i.errors.outErrors ?? '?'} / ${i.errors.outDiscards ?? '?'}` : null,
+  ];
+}
+
+/** De qué lecturas sale lo leído de un equipo (15.9.3.1). */
+function readingsText(x) {
+  const r = x?.readings;
+  if (!r) return null;
+  if (r.snmp && r.api) return 'Leído por SNMP y por API';
+  if (r.api) return 'Leído solo por API';
+  return null;
+}
+
+/** Fabricante y modelo leídos por SNMP o por API (15.6.2, 15.9.3.1), con la certeza del modelo. */
+function vendorCell(d, onShowReading) {
   const x = d.intel;
   if (!x) return '—';
   const name = [x.vendor, x.model].filter(Boolean).join(' ');
   const extra = [x.firmware ? `firmware ${x.firmware}` : null, x.os].filter(Boolean).join(' · ');
+  const via = readingsText(x);
+  // Un equipo leído solo por API no tiene el botón de la lectura SNMP: se abre desde aquí.
+  let btn = null;
+  if (!d.snmp?.reading && x.readings?.api) {
+    btn = el('button', { type: 'button', class: 'btn', text: 'Ver lo leído', 'aria-label': `Ver lo leído por API de ${d.ip ?? d.mac}` });
+    btn.addEventListener('click', () => onShowReading(d, btn));
+  }
   return [
     name ? el('div', {}, name, ' ', x.identity?.model ? certaintyBadge(x.identity.model.certainty) : null) : el('span', { class: 'field-hint', text: 'Sin identificar' }),
     extra ? el('div', { class: 'field-hint', text: extra }) : null,
+    via ? el('div', { class: 'field-hint', text: via }) : null,
+    btn ? el('div', { class: 'cell-actions' }, btn) : null,
   ];
 }
 
@@ -179,7 +217,7 @@ function inventoryTable(devices, ports, onEdit, onShowReading) {
       'table',
       { class: 'data-table', id: 'topo-inventory' },
       el('caption', { class: 'visually-hidden', text: 'Inventario de equipos relevados' }),
-      el('thead', {}, el('tr', {}, ['IP', 'MAC', 'Nombre', 'Tipo y criticidad', 'Línea base', 'Cambios', 'Sistema estimado', 'Fabricante y modelo (SNMP)', 'Segmento', 'Switch y puerto (SNMP)', 'Servicios abiertos', 'Respuesta', 'Evidencias', 'Visto por última vez'].map((h) => el('th', { scope: 'col', text: h })))),
+      el('thead', {}, el('tr', {}, ['IP', 'MAC', 'Nombre', 'Tipo y criticidad', 'Línea base', 'Cambios', 'Sistema estimado', 'Fabricante y modelo (SNMP o API)', 'Segmento', 'Switch y puerto (SNMP)', 'Servicios abiertos', 'Respuesta', 'Evidencias', 'Visto por última vez'].map((h) => el('th', { scope: 'col', text: h })))),
       el(
         'tbody',
         {},
@@ -203,7 +241,7 @@ function inventoryTable(devices, ports, onEdit, onShowReading) {
             el('td', {}, baselineCell(d)),
             el('td', { class: 'wrap' }, changesCell(d)),
             el('td', {}, d.inferredOs ? [d.inferredOs, ' ', certaintyBadge(d.inferredOsCertainty)] : '—'),
-            el('td', { class: 'wrap' }, vendorCell(d)),
+            el('td', { class: 'wrap' }, vendorCell(d, onShowReading)),
             el('td', { class: 'wrap', text: d.segmentLabel ?? '—' }),
             el('td', { class: 'wrap' }, snmpCell(d, onShowReading)),
             el('td', { class: 'wrap', text: portsText(d.openPorts.map((p) => `${p} ${service.get(p) ?? ''}`.trim()), d.tcpProbed) ?? '—' }),
@@ -419,7 +457,8 @@ export async function render({ signal }) {
   /* Lo leído por SNMP de un equipo consultado (interfaces, VLAN y vecinos), desde su corrida. */
   const readingSlot = el('div', { id: 'topo-snmp-reading', 'aria-live': 'polite' });
   const showReading = async (d, opener) => {
-    const r = d.snmp.reading;
+    const r = d.snmp?.reading;
+    if (!r) return showApiOnly(d, opener);
     try {
       const run = await api.topo.getSnmpRun(r.runId);
       if (signal.aborted) return;
@@ -454,16 +493,11 @@ export async function render({ signal }) {
           ),
           ...intelSections(d.intel),
           d.intel
-            ? table('Interfaces', ['Índice', 'Nombre', 'Clase', 'Estado', 'Velocidad y dúplex', 'Modo', 'VLAN nativa', 'VLAN permitidas', 'Errores y descartes'], d.intel.interfaces.slice(0, 200).map((i) => [
-                String(i.index),
-                [i.name, i.alias].filter(Boolean).join(' · '),
+            ? table('Interfaces', ['Índice', 'Nombre', 'Clase', 'Zona', 'Estado', 'Velocidad y dúplex', 'Modo', 'VLAN nativa', 'VLAN permitidas', 'Errores y descartes'], d.intel.interfaces.slice(0, 200).map((i) => [
+                i.index != null ? String(i.index) : null,
+                [i.name, i.alias, ifSourceText(i)].filter(Boolean).join(' · '),
                 i.class ? labelOf(INTERFACE_CLASS, i.class) : null,
-                [i.adminStatus, i.operStatus].filter(Boolean).join(' / '),
-                [i.speedMbps != null ? `${i.speedMbps} Mbps` : null, i.duplex && i.duplex !== 'unknown' ? (i.duplex === 'full' ? 'dúplex completo' : 'dúplex medio') : null].filter(Boolean).join(', ') || null,
-                i.mode ? labelOf(PORT_MODE, i.mode) : null,
-                i.nativeVlan != null ? String(i.nativeVlan) : null,
-                vlanRanges(i.allowedVlans) || null,
-                i.errors ? `entrada ${i.errors.inErrors ?? '?'} / ${i.errors.inDiscards ?? '?'} · salida ${i.errors.outErrors ?? '?'} / ${i.errors.outDiscards ?? '?'}` : null,
+                ...intelIfCells(i),
               ]))
             : table('Interfaces', ['Índice', 'Nombre', 'Alias', 'Estado', 'Velocidad', 'MAC'], (dev.interfaces ?? []).slice(0, 200).map((i) => [String(i.index), i.name ?? i.descr, i.alias, [i.adminStatus, i.operStatus].filter(Boolean).join(' / '), i.speedMbps != null ? `${i.speedMbps} Mbps` : null, i.mac])),
           table('VLAN', ['VLAN', 'Nombre', 'Puertos sin etiqueta', 'Puertos con etiqueta'], (dev.vlans ?? []).map((v) => [String(v.id), v.name, v.untaggedPorts.join(', '), v.egressPorts.filter((p) => !v.untaggedPorts.includes(p)).join(', ')])),
@@ -478,9 +512,36 @@ export async function render({ signal }) {
     }
   };
 
+  /** Un equipo leído solo por API (15.9.3.1): identificación, capacidades, interfaces y firewall. */
+  function showApiOnly(d, opener) {
+    const x = d.intel;
+    if (!x) return;
+    const close = el('button', { type: 'button', class: 'btn', text: 'Cerrar' });
+    close.addEventListener('click', () => {
+      readingSlot.replaceChildren();
+      if (opener.isConnected) opener.focus();
+    });
+    const rows = x.interfaces.slice(0, 200).map((i) => [i.index != null ? String(i.index) : null, [i.name, i.alias].filter(Boolean).join(' · '), i.class ? labelOf(INTERFACE_CLASS, i.class) : null, ...intelIfCells(i)]);
+    readingSlot.replaceChildren(
+      el(
+        'section',
+        { class: 'panel', 'aria-labelledby': 'topo-snmp-reading-title' },
+        el('div', { class: 'panel-header' }, el('h2', { id: 'topo-snmp-reading-title', tabindex: '-1', text: `Leído por API: ${d.userName ?? d.hostname ?? d.ip} (${d.ip})` }), el('p', { text: `Consulta por API del ${formatDateTime(x.readings.api.observedAt)}. Datos observados en el equipo; este equipo no tiene lectura SNMP.` })),
+        ...intelSections(x),
+        rows.length
+          ? el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' }, el('caption', { text: 'Interfaces' }), el('thead', {}, el('tr', {}, ['Índice', 'Nombre', 'Clase', 'Zona', 'Estado', 'Velocidad y dúplex', 'Modo', 'VLAN nativa', 'VLAN permitidas', 'Errores y descartes'].map((h) => el('th', { scope: 'col', text: h })))), el('tbody', {}, rows.map((cells) => el('tr', {}, cells.map((c) => el('td', { class: 'wrap', text: c ?? '—' })))))))
+          : el('p', { class: 'field-hint', text: 'Interfaces: sin datos.' }),
+        el('div', { class: 'form-actions' }, close),
+      ),
+    );
+    readingSlot.querySelector('#topo-snmp-reading-title')?.focus();
+  }
+
   /** Identificación con su fuente y certeza, adaptador y perfil de capacidades (15.6.2). */
   function intelSections(x) {
     if (!x) return [];
+    const api = x.readings?.api;
+    const fw = x.firewall;
     const ident = Object.entries(IDENTITY_FIELD).map(([k, label]) => {
       const f = x.identity?.[k];
       return [el('dt', { text: label }), el('dd', {}, f ? [f.value, ' ', certaintyBadge(f.certainty), el('span', { class: 'field-hint', text: ` (${f.source}${f.others?.length ? `; otras fuentes: ${f.others.map((o) => `${o.value} (${o.source})`).join(', ')}` : ''})` })] : '—')];
@@ -488,7 +549,18 @@ export async function render({ signal }) {
     const caps = x.capabilities ?? [];
     return [
       el('h3', { text: 'Identificación' }),
-      el('dl', { class: 'kv' }, ...ident.flat(), el('dt', { text: 'Adaptador' }), el('dd', { text: x.adapter ? `${x.adapter.name}${x.adapter.fallback ? ' (falló el del fabricante; se usó el genérico)' : ''}` : '—' })),
+      el(
+        'dl',
+        { class: 'kv' },
+        ...ident.flat(),
+        el('dt', { text: 'Adaptador' }),
+        el('dd', { text: x.adapter ? `${x.adapter.name}${x.adapter.fallback ? ' (falló el del fabricante; se usó el genérico)' : ''}` : '—' }),
+        // Lecturas que dieron el modelo (15.9.3.1, A-D2): lo de SNMP manda; la API completa lo que falta.
+        el('dt', { text: 'Lecturas' }),
+        el('dd', { text: [x.readings?.snmp ? `SNMP del ${formatDateTime(x.readings.snmp.observedAt)}` : 'sin lectura SNMP', api ? `API del ${formatDateTime(api.observedAt)}${api.version ? ` (versión ${api.version})` : ''}${api.vdom ? `, VDOM ${api.vdom}` : ''}${api.status === 'partial' ? ', lectura parcial' : ''}` : 'sin consulta por API'].join(' · ') }),
+        fw ? el('dt', { text: 'Firewall (API)' }) : null,
+        fw ? el('dd', { text: `${fw.zones != null ? `${fw.zones} zona(s)` : 'zonas sin leer'} · ${fw.policies != null ? `${fw.policies} política(s)` : 'políticas sin leer'}. El análisis de las políticas llega en una versión próxima.` }) : null,
+      ),
       caps.length
         ? el(
             'div',

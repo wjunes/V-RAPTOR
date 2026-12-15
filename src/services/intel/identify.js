@@ -10,7 +10,9 @@
  * 3. El adaptador del fabricante (desde 15.5), en `identityHints`: lo que interpreta de `sysDescr`
  *    es siempre probable; lo que lee de un objeto de su MIB (`certainty: 'confirmed'` con una
  *    fuente `snmp:<MIB>`) es confirmado.
- * 4. API (desde 1.7.0).
+ * 4. API (desde 15.9.3.1, decisión A-D2): lo que da la lectura por API (`identityHints` con la fuente
+ *    `api:<ruta>`) y el fabricante del adaptador que respondió. Confirmado, pero después de SNMP: si
+ *    no coinciden, SNMP queda como el valor y la API en `others` (discrepancia de identificación).
  *
  * Si dos fuentes no coinciden, el valor de la primera queda como el del campo y la otra en
  * `others`: la discrepancia la registra la correlación (15.6). Nada se completa sin una fuente.
@@ -36,11 +38,13 @@ export function mainChassis(entities) {
 const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 200) : null);
 
 /**
- * @param {object} reading `data` de una observación SNMP
+ * @param {object} reading `data` de una observación SNMP (o null si el equipo solo se leyó por API)
+ * @param {{ apiHints?: object[], apiVendor?: { value: string, source: string }|null }} [o]  pistas de la
+ *   lectura por API y el fabricante del adaptador de API que respondió (15.9.3.1)
  * @returns {{ vendor, model, firmware, os, serial, enterprise: number|null, enterpriseKnown: boolean,
  *   chassisCount: number }} cada campo `{ value, source, certainty, sources, others }` o null
  */
-export function identify(reading) {
+export function identify(reading, { apiHints = [], apiVendor = null } = {}) {
   const r = reading ?? {};
   const candidates = Object.fromEntries(IDENTITY_FIELDS.map((f) => [f, []]));
   const add = (field, value, source, certainty) => {
@@ -69,6 +73,13 @@ export function identify(reading) {
     const source = typeof h.source === 'string' && h.source.trim() ? h.source.slice(0, 80) : 'snmp:sysDescr';
     const fromObject = h.certainty === 'confirmed' && /^snmp:[A-Za-z][A-Za-z0-9-]+$/.test(source) && source !== 'snmp:sysDescr';
     add(h.field, h.value, source, fromObject ? 'confirmed' : 'probable');
+  }
+
+  // La API (15.9.3.1): solo pistas con la fuente `api:<ruta>`; siempre después de SNMP.
+  if (apiVendor) add('vendor', apiVendor.value, apiVendor.source, 'confirmed');
+  for (const h of Array.isArray(apiHints) ? apiHints : []) {
+    if (!h || !IDENTITY_FIELDS.includes(h.field) || typeof h.source !== 'string' || !/^api:\/[\x21-\x7e]{1,120}$/.test(h.source)) continue;
+    add(h.field, h.value, h.source, 'confirmed');
   }
 
   const same = (field, a, b) => {

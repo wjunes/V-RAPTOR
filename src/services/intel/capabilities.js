@@ -15,7 +15,13 @@
  *
  * Rutas (15.4): una tabla que no se leyó por tener más de MAX_ROUTES filas queda verificada igual,
  * porque el equipo informó cuántas rutas tiene (una lectura real con datos).
+ *
+ * API (15.9.3.1, A-D2): `api` y `firewall` salen de la última consulta por API del equipo:
+ * verificadas con la ruta que las dio, no soportadas con 404 o una versión no contemplada, no
+ * accesibles con credencial rechazada, sin permiso, TLS o sin conexión. Una capacidad que SNMP no
+ * verificó y la API leyó con datos queda verificada con la fuente `api:<ruta>`.
  */
+import { apiBlockState, apiData } from './api-merge.js';
 
 export const CAPABILITIES = Object.freeze(['snmp', 'lldp', 'cdp', 'api', 'interfaces', 'vlans', 'fdb', 'arp', 'routes', 'firewall']);
 export const CAPABILITY_STATES = Object.freeze(['verified', 'unverified', 'unsupported', 'disabled', 'no-credentials', 'unreachable', 'unknown']);
@@ -156,11 +162,12 @@ const isCap = (c) => c && CAPABILITIES.includes(c.id) && CAPABILITY_STATES.inclu
 
 /**
  * @param {object} reading `data` de una observación SNMP, o `{ status: 'failed', reason }`
- * @param {{ adapter?: object, apiCredential?: boolean }} [o] adaptador usado (para sus
- *   expectativas y su API) y si hay credencial de API cargada (desde 15.8)
+ * @param {{ adapter?: object, apiCredential?: boolean, api?: object|null, apiAdapter?: object|null }} [o]
+ *   adaptador usado (para sus expectativas y su API), si hay credencial de API cargada (desde 15.8) y
+ *   la última consulta por API del equipo con su adaptador (15.9.3.1)
  * @returns {Array<{ id, state, reason, source }>} en el orden de CAPABILITIES
  */
-export function capabilityProfile(reading, { adapter = null, apiCredential = false } = {}) {
+export function capabilityProfile(reading, { adapter = null, apiCredential = false, api = null, apiAdapter = null } = {}) {
   const r = reading ?? {};
   const snmp = snmpState(r);
   const read = Boolean(r.system) && (r.status === 'ok' || r.status === 'partial' || r.status === undefined);
@@ -182,6 +189,8 @@ export function capabilityProfile(reading, { adapter = null, apiCredential = fal
       : cap('firewall', 'unknown', 'se lee solo por API (desde 1.7.0)'),
   };
 
+  if (api) applyApi(byId, api, apiAdapter ?? adapter);
+
   // Expectativas del adaptador: solo sobre lo desconocido y nunca como verificadas.
   if (read && typeof adapter?.capabilities === 'function') {
     let extra = [];
@@ -197,4 +206,64 @@ export function capabilityProfile(reading, { adapter = null, apiCredential = fal
     }
   }
   return CAPABILITIES.map((id) => byId[id]);
+}
+
+/** Motivos de la consulta por API en palabras (los del cliente, services/api/client.js). */
+const API_REASON = Object.freeze({
+  unauthorized: 'el equipo rechazó la credencial de API',
+  forbidden: 'el perfil de la credencial no da permiso para esa ruta',
+  'tls-not-pinned': 'no hay huella TLS aceptada para el equipo',
+  'tls-pin-mismatch': 'el certificado del equipo no es el aceptado',
+  'tls-expired': 'el certificado del equipo está vencido',
+  'tls-error': 'error de TLS',
+  connection: 'no se pudo conectar',
+  closed: 'el equipo cerró la conexión',
+  timeout: 'el equipo no respondió a tiempo',
+  'not-found': 'el equipo no tiene esa ruta',
+  'unsupported-version': 'no se lee en esa versión',
+});
+const reasonText = (r) => API_REASON[r] ?? `error (${r ?? 'sin motivo'})`;
+
+/** Capacidades que puede verificar la API, con los bloques de la lectura que las prueban. */
+const API_CAPS = Object.freeze({ interfaces: ['interfaces'], lldp: ['neighbors'], arp: ['arp'], routes: ['routes'], fdb: ['fdb'], vlans: ['vlans'] });
+
+/** Suma lo de la última consulta por API (15.9.3.1). `api` = `{ data, lastAttempt, observedAt }`. */
+function applyApi(byId, api, adapter) {
+  const d = apiData(api);
+  const last = api.lastAttempt ?? null;
+  // Una consulta posterior que no pudo leer nada manda sobre la lectura anterior.
+  if (last && last.status === 'failed' && (!api.observedAt || !last.at || last.at >= api.observedAt)) {
+    const st = ['unauthorized', 'forbidden', 'tls-not-pinned', 'tls-pin-mismatch', 'tls-expired', 'tls-error', 'connection', 'closed', 'timeout'].includes(last.reason) ? 'unreachable' : 'unknown';
+    byId.api = cap('api', st, `la última consulta por API falló: ${reasonText(last.reason)}`, 'api');
+    if (!d) {
+      byId.firewall = cap('firewall', st, `no se pudo leer: ${reasonText(last.reason)}`, 'api');
+      return;
+    }
+  } else if (d) {
+    byId.api = cap('api', 'verified', d.status === 'partial' || api.status === 'partial' ? 'consultada por API; lectura parcial' : 'consultada por API', d.sources?.system ?? 'api');
+  }
+  if (!d) return;
+
+  // Firewall: zonas o políticas leídas.
+  const zones = apiBlockState(adapter, d, 'zones');
+  const policies = apiBlockState(adapter, d, 'policies');
+  const fw = [zones, policies].filter(Boolean);
+  const ok = fw.filter((x) => x.state === 'ok');
+  if (ok.length) {
+    const what = [Array.isArray(d.zones) ? `${d.zones.length} zona(s)` : null, Array.isArray(d.policies) ? `${d.policies.length} política(s)` : null].filter(Boolean).join(' y ');
+    byId.firewall = cap('firewall', 'verified', `leído por API: ${what || 'sin datos'}`, ok.flatMap((x) => x.paths).map((p) => `api:${p}`).join(', '));
+  } else if (fw.length) {
+    const first = fw.find((x) => x.state === 'unreachable') ?? fw.find((x) => x.state === 'unsupported') ?? fw[0];
+    const state = first.state === 'error' ? 'unknown' : first.state;
+    byId.firewall = cap('firewall', state, reasonText(first.reason), `api:${first.paths[0]}`);
+  } else {
+    byId.firewall = cap('firewall', 'unknown', 'el adaptador no lee zonas ni políticas', 'api');
+  }
+
+  // Lo que SNMP no verificó y la API leyó con datos.
+  for (const [id, blocks] of Object.entries(API_CAPS)) {
+    if (byId[id].state === 'verified') continue;
+    const block = blocks.find((b) => Array.isArray(d[b]) && d[b].length > 0);
+    if (block) byId[id] = cap(id, 'verified', `leída por API (${d[block].length})`, d.sources?.[block] ?? 'api');
+  }
 }

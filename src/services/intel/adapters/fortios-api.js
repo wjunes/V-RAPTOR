@@ -370,10 +370,13 @@ export function fortiosNormalize({ responses = {}, version = null, query = {} } 
   };
 }
 
+/** Bloque de la lectura que da cada ruta (15.9.3.1). */
+const FORTIOS_BLOCKS = Object.freeze({ status: 'system', interfaceConfig: 'interfaces', interfaceState: 'interfaces', zones: 'zones', policies: 'policies', routes: 'routes', lldp: 'neighbors', arp: 'arp' });
+
 /** Parte `api` del adaptador de Fortinet (contrato, §3.1). Todas las rutas aceptan `vdom`. */
 export const fortiosApi = Object.freeze({
   defaultPort: FORTIOS_API_PORT,
-  routes: Object.freeze(Object.values(FORTIOS_ROUTES).map((path) => Object.freeze({ method: 'GET', path, query: Object.freeze(['vdom']) }))),
+  routes: Object.freeze(Object.entries(FORTIOS_ROUTES).map(([key, path]) => Object.freeze({ method: 'GET', path, query: Object.freeze(['vdom']), blocks: Object.freeze([FORTIOS_BLOCKS[key]]) }))),
   plan: fortiosPlan,
   normalize: fortiosNormalize,
 });

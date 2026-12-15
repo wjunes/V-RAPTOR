@@ -57,14 +57,23 @@ const sortedNums = (list) => [...new Set(list)].sort((a, b) => a - b);
  * @param {number} [input.staleDays]
  * @param {Map<string, {status: string, note: string|null, updatedAt: string}>} [input.statuses]  estado de cada discrepancia por huella
  * @param {Set<string>} [input.apiAdapters]  adaptadores con una credencial de API en la red (15.9.1), para el perfil de capacidades
+ * @param {object[]} [input.apiReadings]  la última lectura por API de cada IP (15.9.3.1, repo.listApiReadings): se
+ *   une con la SNMP de la misma IP; una IP leída solo por API también es un equipo leído
  */
-export function correlate({ devices = [], readings = [], now = null, staleDays, statuses = new Map(), apiAdapters = null } = {}) {
+export function correlate({ devices = [], readings = [], now = null, staleDays, statuses = new Map(), apiAdapters = null, apiReadings = [] } = {}) {
   const byIp = new Map(devices.filter((d) => d.ip).map((d) => [d.ip, d]));
   const byMac = new Map(devices.filter((d) => d.mac).map((d) => [d.mac, d]));
 
   // 1. Cada lectura en el modelo unificado, con las direcciones y las MAC propias del equipo.
-  const nodes = readings.map((r) => {
-    const u = toUnified(r.data, { ip: r.ip, observedAt: r.observedAt, now, staleDays, apiCredential: apiAdapters ?? false });
+  // Con la lectura por API de la misma IP (15.9.3.1); las IP leídas solo por API, al final.
+  const apiByIp = new Map(apiReadings.filter((a) => a?.ip).map((a) => [a.ip, a]));
+  const snmpIps = new Set(readings.map((r) => r.ip));
+  const all = [
+    ...readings.map((r) => ({ r, api: apiByIp.get(r.ip) ?? null })),
+    ...apiReadings.filter((a) => a?.ip && a.data && !snmpIps.has(a.ip)).map((a) => ({ r: { ip: a.ip, runId: a.runId, observedAt: a.observedAt, data: null }, api: a })),
+  ];
+  const nodes = all.map(({ r, api }) => {
+    const u = toUnified(r.data, { ip: r.ip, observedAt: r.observedAt, now, staleDays, apiCredential: apiAdapters ?? false, api });
     const ips = new Set([r.ip, ...u.addresses.map((a) => a.ip)].filter(Boolean));
     const chassis = new Set([u.device.chassisMac, u.device.lldpChassisId].filter((m) => typeof m === 'string' && MAC_RE.test(m)));
     const portMacs = new Set(u.interfaces.map((i) => i.mac).filter(Boolean));
@@ -125,7 +134,7 @@ export function correlate({ devices = [], readings = [], now = null, staleDays, 
   const segments = [];
   const evidenceOf = (n, nb) => ({
     source: nb.protocol === 'lldp' || nb.protocol === 'cdp' ? nb.protocol : `vendor:${nb.protocol}`,
-    method: nb.protocol === 'lldp' ? 'lldpRemTable' : nb.protocol === 'cdp' ? 'cdpCacheTable' : 'tabla de vecinos del fabricante',
+    method: nb.via === 'api' ? 'API (vecinos LLDP)' : nb.protocol === 'lldp' ? 'lldpRemTable' : nb.protocol === 'cdp' ? 'cdpCacheTable' : 'tabla de vecinos del fabricante',
     origin: n.r.ip,
     runId: n.r.runId,
     observedAt: n.r.observedAt,
@@ -137,7 +146,8 @@ export function correlate({ devices = [], readings = [], now = null, staleDays, 
       const inv = other ? other.device : deviceOf(nb);
       const localIf = Number.isInteger(nb.localIfIndex) ? nb.localIfIndex : null;
       const remoteIf = other ? matchInterface(other.u.interfaces, nb) : null;
-      const a = { node: n, ifIndex: localIf };
+      // Sin índice (una interfaz leída solo por API, 15.9.3.1): el nombre del puerto local.
+      const a = { node: n, ifIndex: localIf, portName: localIf === null ? (nb.localPortName ?? null) : null };
       const b = other
         ? { node: other, ifIndex: remoteIf }
         : { node: null, device: inv, ifIndex: null, external: { name: nb.remoteName, chassis: nb.remoteChassisId, addresses: nb.managementAddresses, port: nb.remotePortDesc ?? nb.remotePortId, capabilities: nb.capabilities, platform: nb.platform } };
@@ -307,6 +317,8 @@ export function correlate({ devices = [], readings = [], now = null, staleDays, 
       functions: n.u.device.functions,
       vendorDetails: n.u.device.vendorDetails,
       adapter: n.u.adapter,
+      readings: n.u.readings,
+      firewall: n.u.firewall,
       capabilities: n.u.capabilities,
       fdbAge: n.u.fdbAge,
       interfaces: n.u.interfaces,
@@ -369,10 +381,12 @@ function addSegment(segments, a, b, evidence, nb) {
   if (keyOf(x) > keyOf(y)) [x, y] = [y, x];
   const pair = `${keyOf(x)}|${keyOf(y)}`;
   const compatible = (p, q) => p === null || q === null || p === q;
-  const found = segments.find((s) => s.pair === pair && compatible(s.a.ifIndex, x.ifIndex) && compatible(s.b.ifIndex, y.ifIndex));
+  const found = segments.find((s) => s.pair === pair && compatible(s.a.ifIndex, x.ifIndex) && compatible(s.b.ifIndex, y.ifIndex) && compatible(s.a.portName ?? null, x.portName ?? null) && compatible(s.b.portName ?? null, y.portName ?? null));
   if (found) {
     found.a.ifIndex ??= x.ifIndex;
     found.b.ifIndex ??= y.ifIndex;
+    if (x.portName) found.a.portName ??= x.portName;
+    if (y.portName) found.b.portName ??= y.portName;
     if (!found.b.external && y.external) found.b.external = y.external;
     if (!found.a.external && x.external) found.a.external = x.external;
     found.evidence.push(evidence);
@@ -387,7 +401,7 @@ const ifaceOf = (e) => (e.node && e.ifIndex !== null ? e.node.u.interfaces.find(
 
 function endpoint(e) {
   const i = ifaceOf(e);
-  if (e.node) return { deviceId: e.node.device?.id ?? null, ip: e.node.r.ip, name: nodeName(e.node), ifIndex: e.ifIndex, port: i ? (i.name ?? i.descr) : null, read: true };
+  if (e.node) return { deviceId: e.node.device?.id ?? null, ip: e.node.r.ip, name: nodeName(e.node), ifIndex: e.ifIndex, port: i ? (i.name ?? i.descr) : (e.portName ?? null), read: true };
   if (e.device) return { deviceId: e.device.id, ip: e.device.ip ?? null, name: e.device.userName ?? e.device.hostname ?? e.external?.name ?? null, ifIndex: null, port: e.external?.port ?? null, read: false };
   return { deviceId: null, ip: e.external?.addresses?.[0] ?? null, name: e.external?.name ?? null, chassis: e.external?.chassis ?? null, ifIndex: null, port: e.external?.port ?? null, read: false };
 }
@@ -398,6 +412,8 @@ function endType(e, caps) {
   const t = inv?.userType ?? inv?.inferredType ?? null;
   if (t && t !== 'unknown') return t;
   const fn = e.node?.u.device.functions ?? [];
+  // Zonas o políticas leídas por API (15.9.3.1).
+  if (fn.includes('firewall')) return 'firewall';
   if (fn.includes('switch')) return 'switch';
   if (fn.includes('router')) return 'router';
   if (e.node) return 'unknown';

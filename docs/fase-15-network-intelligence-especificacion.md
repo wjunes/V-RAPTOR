@@ -517,7 +517,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | 15.6 ✔ | **Hecho** (2026-12-15), en cuatro sub-bloques (ver §17): 15.6.1 ✔ (motor de correlación y discrepancias), 15.6.2 ✔ (inventario y mapa), 15.6.3 ✔ (Seguridad, discrepancias y antigüedad de la tabla MAC), 15.6.4 ✔ (comparación, informe y exportaciones). Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
 | 15.7 ✔ | **Hecho** (2026-12-15), ver §17. Validación final, documentación y matriz de compatibilidad (`compatibilidad.md`); versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
 | 15.8 | Cliente HTTPS de solo lectura, credenciales de API, huellas TLS, servidor de prueba | 4, 5 (API) | 1.7.0 |
-| 15.9 | En tres sub-bloques (ver §17): 15.9.1 ✔ (consulta por API y adaptador de Junos), 15.9.2 ✔ (adaptador de FortiOS), 15.9.3 (modelo unificado y pantalla). API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
+| 15.9 | En tres sub-bloques (ver §17): 15.9.1 ✔ (consulta por API y adaptador de Junos), 15.9.2 ✔ (adaptador de FortiOS), 15.9.3 en dos sub-bloques: 15.9.3.1 ✔ (lo leído por API en el modelo unificado) y 15.9.3.2 (pantalla). API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
 | 15.10 | Análisis de firewall, aislamiento de invitados con sus cuatro capas, integración con el planificador y el informe | 12, §16 | 1.7.0 |
 | 15.11 | Validación final; versión 1.7.0 | 13, 14 | 1.7.0 |
 
@@ -1121,3 +1121,40 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
     - en `api-credentials.test.js`, el VDOM en la credencial y en los canales; en `intel-labels.test.js`, que el puerto por omisión del renderer coincide con el de cada adaptador; en `topology-schema.test.js`, la migración v10;
   - de integración, en `tests/integration/api-run.test.js`, una consulta completa a un FortiGate: `?vdom=root` en cada petición, la interfaz de otro VDOM fuera, el token fuera de la base y del registro, y una versión anterior a 7.0 que lee solo el estado.
 - **Resultado:** `npm test` completo: 679 pruebas de unitarias e integración (674 pasan, 0 fallan, 5 se omiten, las mismas que antes) y las 2 de Electron, con la autoverificación.
+
+### 15.9.3: sub-bloques (aprobados el 2026-12-15)
+
+| Sub-bloque | Contenido |
+| --- | --- |
+| 15.9.3.1 | **Lo leído por API en el modelo unificado** (A-D2): identificación confirmada, interfaces con su zona, lo que SNMP no leyó, bloque de firewall, capacidades `api` y `firewall`, equipos leídos solo por API, discrepancia de identificación; el inventario muestra de qué lectura sale cada dato y la zona de cada interfaz |
+| 15.9.3.2 | **Pantalla:** canales IPC, consulta por API desde el panel «API de los equipos» con autorización, progreso y cancelación, consultas anteriores, manual y autoverificación de Electron |
+
+### 15.9.3.1 (2026-12-15)
+
+- **Unión** (`intel/api-merge.js`, usado por `toUnified`): el modelo de un equipo sale de su última lectura SNMP y de su última lectura por API (`repo.listApiReadings`), con la fuente de cada dato:
+  - **identificación:** las pistas de la API (`api:<ruta>`) y el fabricante del adaptador que respondió entran como fuentes confirmadas, después de las de SNMP. Si contradicen a otra confirmada, la correlación da `identity-mismatch`;
+  - **interfaces:** se unen por índice SNMP (Junos) o por nombre (FortiOS). Lo de SNMP manda; la API completa lo que falta (descripción, estados, velocidad, dúplex, MTU, MAC, contadores) y suma la zona, el rol y la VLAN. Las que SNMP no vio se suman con el índice que informa la API, o sin índice. Cada interfaz dice su origen (`snmp`, `snmp+api` o `api`) y qué campos completó la API (`apiFields`);
+  - **direcciones, vecinos, rutas, ARP y reenvío:** si SNMP no los leyó con datos, salen de la API; si los leyó, vale SNMP y la ruta de la API se suma a las fuentes de la procedencia;
+  - **firewall:** zonas y políticas tal cual, en su orden, con las rutas que las dieron. El equipo suma la función `firewall` y sus enlaces son de tipo firewall;
+  - **un equipo leído solo por API** tiene modelo con el adaptador que respondió. Es router si tiene rutas que no son conectadas.
+- **Perfil de capacidades:**
+  - `api` verificada con la ruta del sistema; no accesible si la última consulta falló por credencial, permiso, TLS o conexión (aunque haya una lectura anterior, que se sigue usando);
+  - `firewall` verificada con las rutas de zonas y políticas; no soportada con 404 o una versión no contemplada; no accesible con 401 o 403;
+  - interfaces, LLDP, ARP, rutas, tablas MAC y VLAN que SNMP no verificó y la API leyó con datos quedan verificadas con la fuente `api:<ruta>`.
+- **Contrato:** cada ruta de la parte `api` de un adaptador puede declarar `blocks`, los bloques de la lectura que da. Con eso, el perfil sabe por qué falta un bloque. Junos y FortiOS los declaran.
+- **Lecturas** (`repo.listApiReadings`): por IP, la última observación por API con datos y el último intento, también si falló sin datos (del resumen de la corrida). No se guarda nada nuevo.
+- **Servicio:** la correlación recibe las lecturas por API y se calcula si hay lecturas SNMP **o** por API: inventario, mapa, Seguridad, exportaciones, informe y anonimización (que suma los nombres que dio la API).
+- **Inventario:**
+  - la columna «Fabricante y modelo (SNMP o API)» dice si el equipo se leyó por SNMP y API o solo por API;
+  - un equipo leído solo por API tiene su botón «Ver lo leído»;
+  - en lo leído: las lecturas que dieron el modelo (fecha, versión y VDOM de la de API), las fuentes `api:` de la identificación, la zona y el rol de cada interfaz, el origen de las interfaces y un resumen del firewall (cuántas zonas y políticas).
+- **Precisiones:**
+  - **los hallazgos siguen saliendo solo de SNMP.** Una interfaz que solo vio la API, o un dato que completó la API, no da hallazgos: el dúplex medio de FortiOS está sin verificar y el análisis de lo leído por API es de 15.10;
+  - **las VLAN de la API no se suman todavía:** A-D2 no las incluye y las clases de VLAN dependen de Q-BRIDGE;
+  - **vecinos leídos por API:** son el mismo extremo que informaría LLDP-MIB, así que solo se usan si SNMP no leyó vecinos. Su evidencia dice «API (vecinos LLDP)». Sin índice SNMP, el extremo del enlace lleva el nombre del puerto;
+  - **la tabla de reenvío de la API** usa la fecha de la consulta por API para su antigüedad;
+  - **el mapa** todavía dibuja solo los enlaces de las lecturas SNMP. Un enlace que sale de un vecino leído por API está en la correlación, el inventario y Seguridad, pero no en el mapa: queda para 15.9.3.2.
+- **Pruebas:**
+  - unitarias, `tests/unit/intel-api-model.test.js` (7 pruebas): un FortiGate leído solo por API, SNMP y API del mismo SRX, el dúplex completado por la API que no da hallazgos, las capacidades por el estado de las rutas y la última consulta, la discrepancia de identificación, la correlación con un equipo leído solo por API (enlace de firewall con el nombre del puerto) y la unión de interfaces;
+  - de integración, en `tests/integration/api-run.test.js`: el intento fallido en `listApiReadings`, y el FortiGate leído en `getIntel` con su zona, su firewall y, tras una lectura de FortiOS 6.4, el firewall no soportado.
+- **Resultado:** `npm test` completo: 686 pruebas de unitarias e integración (681 pasan, 0 fallan, 5 se omiten, las mismas que antes) y las 2 de Electron, con la autoverificación.

@@ -29,6 +29,9 @@ export const JUNOS_ROUTES = Object.freeze({
   policies: '/rpc/get-firewall-policies',
 });
 
+/** Bloque de la lectura que da cada RPC (15.9.3.1). */
+const JUNOS_BLOCKS = Object.freeze({ software: 'system', chassis: 'system', interfaces: 'interfaces', lldp: 'neighbors', routes: 'routes', arp: 'arp', fdb: 'fdb', vlans: 'vlans', zones: 'zones', policies: 'policies' });
+
 /** Puerto HTTPS de la API REST de Junos por omisión (`set system services rest https port`). */
 export const JUNOS_API_PORT = 3443;
 
@@ -511,7 +514,7 @@ export function junosNormalize({ responses = {}, version = null } = {}) {
 /** Parte `api` del adaptador de Juniper (contrato, §3.1). */
 export const junosApi = Object.freeze({
   defaultPort: JUNOS_API_PORT,
-  routes: Object.freeze(Object.values(JUNOS_ROUTES).map((path) => Object.freeze({ method: 'GET', path }))),
+  routes: Object.freeze(Object.entries(JUNOS_ROUTES).map(([key, path]) => Object.freeze({ method: 'GET', path, blocks: Object.freeze([JUNOS_BLOCKS[key]]) }))),
   plan: junosPlan,
   normalize: junosNormalize,
 });

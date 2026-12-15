@@ -19,7 +19,12 @@
  * (interfaces.js, vlans.js); las cuatro clases de cada VLAN (vlans.js); el estado y la antigüedad
  * de la tabla de reenvío (forwarding.js); las rutas y su resumen (routes.js); y los hallazgos del
  * equipo (findings.js).
+ *
+ * Desde 15.9.3.1 (decisión A-D2) suma la última lectura por API del equipo (api-merge.js): la
+ * identificación confirmada, las interfaces con su zona, lo que SNMP no leyó (direcciones, vecinos,
+ * rutas, ARP, reenvío) y el bloque de firewall. Un equipo leído solo por API también tiene modelo.
  */
+import { apiAddresses, apiArp, apiData, apiFdb, apiFirewall, apiNeighbors, apiRoutes, mergeInterfaces, nameIndex } from './api-merge.js';
 import { capabilityProfile } from './capabilities.js';
 import { deviceFindings } from './findings.js';
 import { fdbStatus, forwardingAge, locates } from './forwarding.js';
@@ -100,7 +105,7 @@ const BLOCK_SOURCES = Object.freeze({ vlans: ['vlans', 'vlanCurrent', 'portVlans
 /** Estados de VLAN activas que en realidad no reenvían (CISCO-VTP-MIB `vtpVlanState`). */
 const INACTIVE_VLAN = new Set(['suspended', 'mtuTooBigForDevice', 'mtuTooBigForTrunk']);
 
-function provenance(reading, adapterId) {
+function provenance(reading, adapterId, api = null) {
   const tables = reading.tables ?? {};
   const entity = tables.entPhysicalTable?.status;
   const out = {
@@ -121,25 +126,44 @@ function provenance(reading, adapterId) {
   const own = Object.entries(tables).filter(([k]) => !TABLE_MIB[k] && k !== 'adapterScalars');
   if (own.length) out.adapterTables = { adapter: adapterId, tables: Object.fromEntries(own.map(([k, t]) => [k, t.status])) };
   out.firewall = { status: 'not-read', sources: [] };
+  // La API como fuente (15.9.3.1): si SNMP no dio el bloque, manda la API; si lo dio, se suma la ruta.
+  if (api) {
+    for (const [block, { from, used }] of Object.entries(api)) {
+      const add = (Array.isArray(from) ? from : [from]).filter(Boolean);
+      if (add.length === 0) continue;
+      const p = (out[block] ??= { status: 'not-read', sources: [] });
+      p.sources = [...new Set([...p.sources, ...add])];
+      if (used) p.status = 'ok';
+    }
+  }
   return out;
 }
 
 const uniq = (list) => [...new Set(list)];
 
 /**
- * @param {object} reading  `data` de una observación SNMP
+ * @param {object|null} reading  `data` de una observación SNMP; null si el equipo solo se leyó por API
  * @param {{ ip?: string|null, observedAt?: string|null, registry?: object, apiCredential?: boolean|Set<string>,
- *   now?: number|null, staleDays?: number }} [o]  `now` (milisegundos) y `staleDays` (N-D7) para la
+ *   now?: number|null, staleDays?: number, api?: object|null }} [o]  `api` (15.9.3.1): la última
+ *   lectura por API del equipo (`{ runId, observedAt, data, lastAttempt }`, repo.listApiReadings).  `now` (milisegundos) y `staleDays` (N-D7) para la
  *   antigüedad de la tabla de reenvío; sin `now` no se calcula. `apiCredential`: si hay una
  *   credencial de API para el equipo, o (desde 15.9.1) los adaptadores con credencial en la red
  */
-export function toUnified(reading, { ip = null, observedAt = null, registry = null, apiCredential = false, now = null, staleDays } = {}) {
+export function toUnified(reading, { ip = null, observedAt = null, registry = null, apiCredential = false, now = null, staleDays, api = null } = {}) {
   const r = reading ?? {};
   const reg = registry ?? (defaultRegistry ??= createRegistry());
+  const ad = apiData(api);
+  const apiAdapterId = typeof ad?.adapter?.id === 'string' ? ad.adapter.id : null;
+  const apiAdapter = apiAdapterId ? reg.get(apiAdapterId) : null;
+  const apiOnly = !reading && Boolean(ad);
+  observedAt ??= apiOnly ? (api.observedAt ?? null) : null;
   const adapter = r.adapter
     ? { id: r.adapter.id, name: r.adapter.name, version: r.adapter.version, ...(r.adapter.fallback ? { fallback: r.adapter.fallback } : {}) }
-    : // Lecturas anteriores a 1.6.0: las interpretó la lectura de 1.3.0, que es el genérico.
-      { id: 'generic-snmp', name: 'SNMP genérico (MIB estándar)', version: 1, legacy: true };
+    : apiOnly && apiAdapterId
+      ? // Solo por API (15.9.3.1): el adaptador que respondió.
+        { id: apiAdapterId, name: ad.adapter.name ?? apiAdapterId, version: ad.adapter.version ?? null }
+      : // Lecturas anteriores a 1.6.0: las interpretó la lectura de 1.3.0, que es el genérico.
+        { id: 'generic-snmp', name: 'SNMP genérico (MIB estándar)', version: 1, legacy: true };
 
   // Puerto de bridge de cada interfaz (BRIDGE-MIB), para relacionar VLAN y reenvío con interfaces.
   const bridgePorts = r.bridge?.ports ?? [];
@@ -213,8 +237,19 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
       zone: null,
     };
   });
-  const ifByIndex = new Map(interfaces.map((i) => [i.index, i]));
+  // La API completa y suma interfaces (15.9.3.1).
+  const merged = mergeInterfaces(interfaces, ad?.interfaces ?? null);
+  interfaces.length = 0;
+  interfaces.push(...merged);
+  const ifByIndex = new Map(interfaces.filter((i) => Number.isInteger(i.index)).map((i) => [i.index, i]));
+  const apiByName = nameIndex(interfaces);
+  /** Qué tomó cada bloque de la API: `from` es la ruta; `used`, si el bloque sale de ella. */
+  const apiUse = {};
+  const apiSource = (block) => (typeof ad?.sources?.[block] === 'string' ? ad.sources[block] : null);
+  apiUse.device = ad ? { from: apiSource('system'), used: !r.system } : null;
+  if (ad && Array.isArray(ad.interfaces)) apiUse.interfaces = { from: apiSource('interfaces'), used: !hasData(BLOCK_TABLES.interfaces, r.interfaces) };
 
+  let fdbFromApi = false;
   const fdb = (r.fdb ?? [])
     .map((f) => {
       const status = fdbStatus(f.status ?? null);
@@ -223,6 +258,14 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
       return { mac: f.mac, vlan: f.vlan ?? null, fdbId: f.fdbId ?? null, port: f.port ?? null, ifIndex, status, locates: locates(status) };
     })
     .filter((f) => f.status !== 'invalid');
+  if (ad && Array.isArray(ad.fdb)) {
+    const snmpHas = hasData(['dot1qTpFdbTable', 'dot1dTpFdbTable'], r.fdb, 'fdb');
+    apiUse.fdb = { from: apiSource('fdb'), used: !snmpHas };
+    if (!snmpHas) {
+      fdb.push(...apiFdb(ad.fdb, apiByName));
+      fdbFromApi = true;
+    }
+  }
 
   const pvidPorts = new Map();
   for (const [port, vlan] of pvidOf) {
@@ -239,7 +282,7 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
     read: {
       static: hasData(['dot1qVlanStaticTable'], r.vlans, 'vlans'),
       current: hasData(['dot1qVlanCurrentTable'], r.vlanCurrent, 'vlanCurrent'),
-      fdb: hasData(['dot1qTpFdbTable', 'dot1dTpFdbTable'], r.fdb, 'fdb'),
+      fdb: hasData(['dot1qTpFdbTable', 'dot1dTpFdbTable'], r.fdb, 'fdb') || (fdbFromApi && fdb.length > 0),
     },
     inactive: INACTIVE_VLAN,
   });
@@ -262,9 +305,13 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
     };
   });
 
-  const routes = Array.isArray(r.routes) && hasData(['inetCidrRouteTable', 'ipCidrRouteTable'], r.routes)
+  let routes = Array.isArray(r.routes) && hasData(['inetCidrRouteTable', 'ipCidrRouteTable'], r.routes)
     ? r.routes.map((x) => ({ dest: x.dest, prefix: x.prefix, nextHop: x.nextHop ?? null, ifIndex: x.ifIndex ?? null, type: x.type ?? null, proto: x.proto ?? null, metric: x.metric ?? null }))
     : null;
+  if (ad && Array.isArray(ad.routes)) {
+    apiUse.routes = { from: apiSource('routes'), used: routes === null };
+    if (routes === null) routes = apiRoutes(ad.routes, apiByName);
+  }
 
   // Vecinos LLDP y CDP en una sola lista. El puerto local de LLDP es un número propio de LLDP: se
   // asocia a una interfaz solo si su identificador o descripción coincide con el nombre de una.
@@ -334,18 +381,49 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
     });
   }
 
-  const identity = identify(r);
+  if (ad && Array.isArray(ad.neighbors)) {
+    const snmpHas = hasData(BLOCK_TABLES.neighbors, [...(r.lldp?.neighbors ?? []), ...(r.cdp ?? [])], 'neighbors') || (Array.isArray(r.vendorNeighbors) && r.vendorNeighbors.length > 0);
+    apiUse.neighbors = { from: apiSource('neighbors'), used: !snmpHas };
+    if (!snmpHas) neighbors.push(...apiNeighbors(ad.neighbors, apiByName));
+  }
+
+  const apiVendor = apiAdapter?.vendor && ad ? { value: apiAdapter.vendor, source: apiSource('system') ?? `api:${apiAdapter.api?.routes?.[0]?.path ?? '/'}` } : null;
+  const identity = identify(reading ? r : null, { apiHints: ad?.identityHints ?? [], apiVendor });
   const value = (f) => identity[f]?.value ?? null;
 
-  const addresses = (r.addresses ?? []).map((a) => ({ ip: a.ip, prefix: a.prefix ?? null, ifIndex: a.ifIndex ?? null }));
+  let addresses = (r.addresses ?? []).map((a) => ({ ip: a.ip, prefix: a.prefix ?? null, ifIndex: a.ifIndex ?? null }));
+  if (ad && Array.isArray(ad.interfaces)) {
+    const fromApi = apiAddresses(ad.interfaces, apiByName);
+    const snmpHas = hasData(BLOCK_TABLES.addresses, r.addresses);
+    if (fromApi.length) apiUse.addresses = { from: apiSource('interfaces'), used: !snmpHas };
+    if (!snmpHas) addresses = fromApi;
+  }
+  let arp = (r.arp ?? []).map((a) => ({ ip: a.ip, mac: a.mac, ifIndex: a.ifIndex ?? null, type: a.type ?? null }));
+  if (ad && Array.isArray(ad.arp)) {
+    const snmpHas = hasData(BLOCK_TABLES.arp, r.arp);
+    apiUse.arp = { from: apiSource('arp'), used: !snmpHas };
+    if (!snmpHas) arp = apiArp(ad.arp, apiByName);
+  }
+  const firewall = apiFirewall(ad);
+  if (firewall) {
+    functions.push('firewall');
+    apiUse.firewall = { from: firewall.sources, used: true };
+  }
+  // Un equipo leído solo por API que enruta (tiene rutas no conectadas) también es router.
+  if (apiOnly && (routes ?? []).some((x) => x.proto && x.proto !== 'connected' && x.proto !== 'local')) functions.push('router');
   const unified = {
     schema: UNIFIED_SCHEMA,
     ip,
     observedAt,
-    readingStatus: r.status ?? null,
+    readingStatus: reading ? (r.status ?? null) : null,
     adapter,
+    // Qué lecturas dieron el modelo (15.9.3.1): la SNMP, la de API o las dos.
+    readings: {
+      snmp: reading ? { observedAt: observedAt ?? null, status: r.status ?? null } : null,
+      api: ad ? { runId: api.runId ?? null, observedAt: api.observedAt ?? null, status: ad.status ?? null, version: ad.version ?? null, port: ad.port ?? null, adapter: apiAdapterId, vdom: ad.system?.vdom ?? null, notes: Array.isArray(ad.notes) ? ad.notes : [] } : null,
+    },
     device: {
-      name: r.system?.name ?? null,
+      name: r.system?.name ?? ad?.system?.name ?? null,
       descr: r.system?.descr ?? null,
       location: r.system?.location ?? null,
       objectId: r.system?.objectId ?? null,
@@ -367,17 +445,17 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
     },
     interfaces,
     addresses,
-    arp: (r.arp ?? []).map((a) => ({ ip: a.ip, mac: a.mac, ifIndex: a.ifIndex ?? null, type: a.type ?? null })),
+    arp,
     vlans,
     fdb,
     // Antigüedad de la tabla de reenvío (§6.3): la fecha de la lectura y si ya es histórica.
-    fdbAge: forwardingAge(observedAt, { now, staleDays }),
+    fdbAge: forwardingAge(fdbFromApi ? (api.observedAt ?? null) : observedAt, { now, staleDays }),
     neighbors,
     routes,
     routing: routingSummary(routes, addresses),
-    firewall: null,
-    capabilities: capabilityProfile(r, { adapter: reg.get(adapter.id), apiCredential: apiCredential instanceof Set ? apiCredential.has(adapter.id) : Boolean(apiCredential) }),
-    provenance: provenance(r, adapter.id),
+    firewall,
+    capabilities: capabilityProfile(apiOnly ? { status: 'none' } : r, { adapter: reg.get(adapter.id), apiCredential: apiCredential instanceof Set ? apiCredential.has(adapter.id) : Boolean(apiCredential), api, apiAdapter }),
+    provenance: provenance(r, adapter.id, Object.fromEntries(Object.entries(apiUse).filter(([, v]) => v))),
   };
   unified.findings = deviceFindings(unified);
   return unified;

@@ -118,6 +118,9 @@ test('sin huella aceptada o con el certificado cambiado no se envía nada', asyn
     assert.equal(f.status, 'failed');
     assert.deepEqual(f.targets, [{ ip: '127.0.0.1', status: 'failed', reason: 'tls-not-pinned' }]);
     assert.equal(s.srv.requests.length, 0);
+    // El intento fallido queda como último intento, sin lectura (15.9.3.1); sin lecturas no hay equipo leído.
+    assert.deepEqual(s.repo.listApiReadings(s.networkId).map((a) => [a.ip, a.data, a.lastAttempt.status, a.lastAttempt.reason]), [['127.0.0.1', null, 'failed', 'tls-not-pinned']]);
+    assert.deepEqual(s.service.getIntel({ networkId: s.networkId }).devices, []);
   } finally {
     await s.srv.close();
   }
@@ -236,6 +239,13 @@ test('consulta por API de un FortiGate (15.9.2): token, VDOM en cada petición, 
     const auth = JSON.parse(s.db.prepare(`SELECT detail_json FROM activity_log WHERE action = 'run-authorized' ORDER BY id DESC`).get().detail_json);
     assert.equal(auth.targets[0].vdom, 'root');
 
+    // En el modelo unificado (15.9.3.1): un equipo leído solo por API, con su zona y su firewall.
+    const [dev] = s.service.getIntel({ networkId: s.networkId }).devices;
+    assert.deepEqual([dev.ip, dev.model, dev.serial, Boolean(dev.readings.api), dev.readings.snmp], ['127.0.0.1', 'FortiGate-60F', 'FGTSINTETICO001', true, null]);
+    assert.equal(dev.interfaces.find((i) => i.name === 'invitados').zone, 'zona-invitados');
+    assert.deepEqual([dev.firewall.zones.length, dev.firewall.policies.length], [2, 5]);
+    assert.equal(dev.capabilities.find((c) => c.id === 'firewall').state, 'verified');
+
     // Sin VDOM en la credencial se consulta root; con una versión anterior a 7.0, solo el estado.
     const noVdom = s.creds.create({ networkId: s.networkId, name: 'FortiGate viejo', port: s.srv.port, credential: { adapter: 'fortinet', kind: 'token', secret: TOKEN } });
     s.srv.setRoute(FORTIOS_ROUTES.status, { ...fortiRoutes()[FORTIOS_ROUTES.status], version: 'v6.4.15' });
@@ -248,6 +258,10 @@ test('consulta por API de un FortiGate (15.9.2): token, VDOM en cada petición, 
     const lo = s.service.getApiRun({ runId: last.id }).observations[0];
     assert.equal(lo.data.version, '6.4.15');
     assert.deepEqual(Object.entries(lo.data.routeStatus).filter(([p]) => p !== FORTIOS_ROUTES.status).map(([, r]) => r.status), Array(7).fill('unsupported-version'));
+    // La última lectura manda: el firewall queda «no soportado» en esa versión.
+    const [again] = s.service.getIntel({ networkId: s.networkId }).devices;
+    assert.equal(again.readings.api.version, '6.4.15');
+    assert.deepEqual([again.firewall, again.capabilities.find((c) => c.id === 'firewall').state], [null, 'unsupported']);
   } finally {
     await s.srv.close();
   }

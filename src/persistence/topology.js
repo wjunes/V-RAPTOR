@@ -382,6 +382,41 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
     },
 
     /**
+     * Última lectura por API de cada IP de la red (fase 15, bloque 15.9.3.1): la observación
+     * `method = 'api'` más reciente (lo normalizado) y el último intento, aunque haya fallado sin
+     * datos (`lastAttempt`, del resumen de la corrida). Una IP con intentos y sin ninguna lectura
+     * aparece con `data: null`.
+     */
+    listApiReadings(networkId) {
+      const runs = db
+        .prepare(`SELECT id, started_at AS startedAt, details_json FROM discovery_runs WHERE network_id = ? AND kind = 'api' ORDER BY started_at DESC, id DESC`)
+        .all(networkId);
+      const obs = db
+        .prepare(
+          `SELECT o.run_id AS runId, o.observed_at AS observedAt, o.ip, o.data_json
+           FROM observations o JOIN discovery_runs r ON r.id = o.run_id
+           WHERE r.network_id = ? AND r.kind = 'api' AND o.method = 'api' AND o.ip IS NOT NULL
+           ORDER BY r.started_at DESC, r.id DESC, o.id`,
+        )
+        .all(networkId);
+      const out = new Map();
+      for (const run of runs) {
+        for (const t of JSON.parse(run.details_json ?? '{}').targets ?? []) {
+          if (typeof t?.ip !== 'string' || out.has(t.ip)) continue;
+          out.set(t.ip, { ip: t.ip, runId: null, observedAt: null, credential: null, data: null, lastAttempt: { runId: run.id, at: run.startedAt, status: t.status ?? null, reason: t.reason ?? null, credential: t.credential?.name ?? null } });
+        }
+      }
+      const runOf = new Map(runs.map((r) => [r.id, r]));
+      for (const o of obs) {
+        const cur = out.get(o.ip) ?? { ip: o.ip, lastAttempt: null };
+        if (cur.data) continue;
+        const target = (JSON.parse(runOf.get(o.runId)?.details_json ?? '{}').targets ?? []).find((t) => t.ip === o.ip);
+        out.set(o.ip, { ...cur, runId: o.runId, observedAt: o.observedAt, credential: target?.credential?.name ?? null, data: JSON.parse(o.data_json) });
+      }
+      return [...out.values()];
+    },
+
+    /**
      * MAC e IP vistas en los relevamientos de la red que empezaron antes de `beforeIso` (fase 13):
      * para distinguir un equipo nuevo de uno que volvió.
      */

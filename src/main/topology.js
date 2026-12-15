@@ -294,8 +294,12 @@ export function createTopologyService({
   function intelOf(networkId, devices) {
     // Adaptadores con credencial de API en la red (15.9.1): el perfil de capacidades no dice «sin credenciales» si hay una.
     const apiAdapters = new Set((apiCredentials?.list({ networkId }) ?? []).map((c) => c.adapter));
-    return correlate({ devices, readings: repo.listSnmpReadings(networkId), now: now().getTime(), staleDays: staleDays(), statuses: repo.listDiscrepancyStatuses(networkId), apiAdapters });
+    // Con la última lectura por API de cada equipo (15.9.3.1, A-D2).
+    return correlate({ devices, readings: repo.listSnmpReadings(networkId), apiReadings: repo.listApiReadings(networkId), now: now().getTime(), staleDays: staleDays(), statuses: repo.listDiscrepancyStatuses(networkId), apiAdapters });
   }
+
+  /** Si hay lecturas de equipos para la correlación: SNMP o, desde 15.9.3.1, por API. */
+  const hasReadings = (networkId, snmpModel) => Boolean(snmpModel?.available) || repo.listApiReadings(networkId).some((a) => a.data);
 
   function getIntel({ networkId }) {
     requireNetwork(networkId);
@@ -315,7 +319,7 @@ export function createTopologyService({
     const network = requireNetwork(networkId);
     const { devices: base, model: snmp } = currentDevices(networkId);
     const devices = withMonitor(networkId, base);
-    const intel = snmp.available ? intelOf(networkId, base) : null;
+    const intel = hasReadings(networkId, snmp) ? intelOf(networkId, base) : null;
     const model = buildTopologyModel({ devices, runs: repo.listRuns(networkId), segments: repo.listSegments(networkId), snmp, intel }, filter);
     const layout = layoutTopology(model);
     const title = `Topología lógica: ${network.name}${network.client ? ` (${network.client})` : ''}`;
@@ -361,7 +365,7 @@ export function createTopologyService({
     const isolationRuns = repo.listRuns(networkId, { kind: 'isolation', limit: 100 });
     const segmentation = analyzeSegmentation({ devices, runs, stored: repo.listSegments(networkId), ipMacs: repo.listIpMacs(networkId), snmp });
     // Correlación entre equipos (fase 15, 15.6.3): hallazgos de cada equipo leído, velocidades distintas y discrepancias.
-    const intel = snmp.available ? intelOf(networkId, base) : null;
+    const intel = hasReadings(networkId, snmp) ? intelOf(networkId, base) : null;
     const findings = repo.syncFindings({ networkId, scope: 'current', runId: runs[0]?.id ?? null }, analyzeCurrentSecurity({ devices, segmentation, isolationRuns, runs, snmp, wifi: wifiInput(networkId), intel }));
     const active = findings.filter((f) => f.status === 'open' || f.status === 'accepted');
     // Destinos sugeridos para la verificación: gateways, equipos críticos y de infraestructura del inventario.
@@ -1076,7 +1080,7 @@ export function createTopologyService({
     const { devices: base, model: snmp } = currentDevices(networkId);
     const devices = withMonitor(networkId, base);
     // Lo leído de cada equipo consultado (15.6.2): identificación, capacidades e interfaces.
-    const intel = snmp.available ? new Map(intelOf(networkId, base).devices.filter((x) => x.deviceId !== null).map((x) => [x.deviceId, x])) : new Map();
+    const intel = hasReadings(networkId, snmp) ? new Map(intelOf(networkId, base).devices.filter((x) => x.deviceId !== null).map((x) => [x.deviceId, x])) : new Map();
     const derived = deriveSegments({ devices, runs: repo.listRuns(networkId), stored: repo.listSegments(networkId) });
     const containers = new Map([...derived.segments.values()].map((s) => [s.id, { ...s, kind: 'segment' }]).concat([...derived.groups.values()].map((g) => [g.id, g])));
     return devices.map((d) => {
@@ -1259,12 +1263,12 @@ export function createTopologyService({
     const network = repo.getNetwork(networkId);
     // Con SNMP, también los nombres de sistema de los equipos leídos y de sus vecinos LLDP/CDP.
     const { model: snmp } = currentDevices(networkId);
-    const names = [...repo.listDevices(networkId).flatMap((d) => [d.userName, d.hostname]), ...snmp.queried.map((q) => q.system.name), ...snmp.unsurveyed.map((n) => n.name), ...snmp.links.flatMap((l) => [l.from.name, l.to.name])].filter(Boolean);
+    const names = [...repo.listDevices(networkId).flatMap((d) => [d.userName, d.hostname]), ...snmp.queried.map((q) => q.system.name), ...snmp.unsurveyed.map((n) => n.name), ...snmp.links.flatMap((l) => [l.from.name, l.to.name]), ...repo.listApiReadings(networkId).map((a) => a.data?.system?.name)].filter(Boolean);
     // Fase 14 (§5): los SSID propios y los puntos de medición aparecen en los hallazgos Wi-Fi;
     // pasan a «Red propia N» y «Punto N».
     const aliases = wifiRepo ? [...wifiRepo.listSsids(networkId).map((x, i) => [x.ssid, `Red propia ${i + 1}`]), ...wifiRepo.listLocations(networkId).map((x, i) => [x, `Punto ${i + 1}`])] : [];
     // Fase 15 (15.6.4): números de serie y descripciones de interfaz, también dentro de los textos.
-    if (snmp.available) aliases.push(...intelAliases(intelOf(networkId, repo.listDevices(networkId)).devices));
+    if (hasReadings(networkId, snmp)) aliases.push(...intelAliases(intelOf(networkId, repo.listDevices(networkId)).devices));
     return { names, networkName: network?.name ?? null, extra: [network?.client, network?.location].filter(Boolean), aliases };
   }
 
@@ -1340,7 +1344,7 @@ export function createTopologyService({
     // Fase 15 (15.6.4): lo leído de cada equipo consultado y las discrepancias de la correlación.
     if (kind === 'snmp-capabilities' || kind === 'snmp-interfaces' || kind === 'discrepancies') {
       const { devices: base, model } = currentDevices(networkId);
-      if (!model.available) return [];
+      if (!hasReadings(networkId, model)) return [];
       const intel = intelOf(networkId, base);
       if (kind === 'discrepancies') return intel.discrepancies.map(({ note, ...x }) => ({ ...x, userNotes: note }));
       const rows = [];
@@ -1427,7 +1431,7 @@ export function createTopologyService({
       };
     }
     // Fase 15 (15.6.4): capacidades e interfaces de los equipos leídos y discrepancias entre fuentes.
-    const intel = ctx.snmp.available ? reportIntel(intelOf(networkId, repo.listDevices(networkId))) : null;
+    const intel = hasReadings(networkId, ctx.snmp) ? reportIntel(intelOf(networkId, repo.listDevices(networkId))) : null;
     return {
       network,
       inventory: { architecture, lastRun: lastRun && { startedAt: lastRun.startedAt }, deviceCount: ctx.devices.length, segmentCount: ctx.segmentation.segments.length, typeCounts, intel },
@@ -1612,6 +1616,9 @@ function inventoryIntel(x) {
   return {
     observedAt: x.observedAt,
     adapter: x.adapter ? { id: x.adapter.id, name: x.adapter.name, fallback: x.adapter.fallback ?? null } : null,
+    // Qué lecturas dieron el modelo (15.9.3.1): SNMP, API o las dos.
+    readings: x.readings ?? null,
+    firewall: x.firewall ? { zones: x.firewall.zones?.length ?? null, policies: x.firewall.policies?.length ?? null, sources: x.firewall.sources } : null,
     vendor: x.vendor,
     model: x.model,
     firmware: x.firmware,
@@ -1636,6 +1643,10 @@ function inventoryIntel(x) {
       nativeVlan: i.nativeVlan,
       allowedVlans: i.allowedVlans,
       aggregateIndex: i.aggregateIndex,
+      zone: i.zone ?? null,
+      role: i.role ?? null,
+      source: i.source ?? 'snmp',
+      apiFields: i.apiFields ?? [],
       errors: i.counters ? { inErrors: i.counters.inErrors, outErrors: i.counters.outErrors, inDiscards: i.counters.inDiscards, outDiscards: i.counters.outDiscards } : null,
     })),
     vlans: x.vlans,

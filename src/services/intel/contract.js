@@ -45,7 +45,9 @@ const SNMP_FIELDS = new Set(['scalars', 'tables', 'contexts']);
 /** Límites que un adaptador puede ajustar, solo hacia valores más estrictos. */
 const LIMIT_FIELDS = new Set(['pauseMs', 'maxRepetitions', 'maxValues']);
 const HTTP_METHODS = new Set(['GET']);
-const ROUTE_FIELDS = new Set(['method', 'path', 'query']);
+const ROUTE_FIELDS = new Set(['method', 'path', 'query', 'blocks']);
+/** Bloques de la lectura de API que una ruta puede dar (`blocks`, desde 15.9.3.1): para el perfil de capacidades. */
+export const API_BLOCKS = Object.freeze(['system', 'interfaces', 'neighbors', 'routes', 'arp', 'fdb', 'vlans', 'zones', 'policies']);
 const API_FIELDS = new Set(['routes', 'defaultPort', 'plan', 'normalize']);
 const QUERY_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,31}$/;
 
@@ -128,6 +130,7 @@ export function checkAdapter(a, { reservedTableKeys = [], reservedScalarOids = [
     if (isPlainObject(a.api) && Array.isArray(a.api.routes)) for (const r of a.api.routes) {
       if (!isPlainObject(r) || typeof r.path !== 'string' || !r.path.startsWith('/') || /[\s?#]|\.\./.test(r.path) || Object.keys(r).some((k) => !ROUTE_FIELDS.has(k))) errors.push('api: ruta inválida');
       else if (r.query !== undefined && (!Array.isArray(r.query) || !r.query.every((q) => typeof q === 'string' && QUERY_NAME.test(q)))) errors.push(`api ${r.path}: parámetros de consulta inválidos`);
+      else if (r.blocks !== undefined && (!Array.isArray(r.blocks) || !r.blocks.every((b) => API_BLOCKS.includes(b)))) errors.push(`api ${r.path}: bloques inválidos`);
       else if (!HTTP_METHODS.has(r.method)) errors.push(`api ${r.path}: método ${String(r.method)} no permitido (solo GET)`);
     }
   }

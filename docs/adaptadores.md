@@ -138,6 +138,14 @@ Las consultas hechas antes de 1.6.0 no tienen ese campo: se leen igual y se inte
   - `routes` y `routing` (resumen de rutas);
   - `findings`: los hallazgos del equipo.
   - `toUnified` acepta `now` (milisegundos) y `staleDays` (N-D7) para la antigüedad. Sin `now`, la antigüedad no se calcula.
+- **Desde 15.9.3.1** (decisión A-D2, `services/intel/api-merge.js`), `toUnified(lectura SNMP o null, { api })` suma la última lectura por API del equipo:
+  - `readings`: `{ snmp, api }`, de qué lecturas sale el modelo (la de API con su fecha, versión, puerto, adaptador, VDOM y notas);
+  - identificación: la API como fuente confirmada, después de SNMP (§7);
+  - cada interfaz suma `zone`, `role`, `vlan`, `source` (`snmp`, `snmp+api` o `api`) y `apiFields` (qué completó la API). Se unen por índice SNMP o por nombre; lo de SNMP manda;
+  - direcciones, vecinos, rutas, ARP y reenvío salen de la API solo si SNMP no los leyó con datos; si no, la ruta de la API queda como fuente adicional en `provenance`;
+  - `firewall`: `{ zones, policies, sources }`, tal cual y en su orden. La función `firewall` se suma al equipo;
+  - con la lectura SNMP en null, el modelo sale solo de la API, con el adaptador que respondió;
+  - los hallazgos (`findings`) siguen saliendo solo de lo leído por SNMP.
 
 ## 7. Identificación
 
@@ -158,7 +166,7 @@ Las consultas hechas antes de 1.6.0 no tienen ese campo: se leen igual y se inte
 
 ## 8. Perfil de capacidades
 
-`capabilityProfile(reading, { adapter, apiCredential })` (desde 15.3) da el estado de diez capacidades, con su motivo y su fuente:
+`capabilityProfile(reading, { adapter, apiCredential, api, apiAdapter })` (desde 15.3; `api` desde 15.9.3.1) da el estado de diez capacidades, con su motivo y su fuente:
 
 - SNMP;
 - LLDP y CDP;
@@ -183,6 +191,10 @@ Las consultas hechas antes de 1.6.0 no tienen ese campo: se leen igual y se inte
 - **Tablas del adaptador** (desde 15.5): las que el adaptador declara en `sources` cuentan para las VLAN y las tablas MAC como las estándar, con su MIB como fuente.
 - **Tablas MAC por VLAN** (desde 15.5): con `vlanContexts` leída con datos, la capacidad queda `verified` con cuántas VLAN se leyeron. Si la credencial no tiene permiso en los contextos o el equipo no responde en ellos, queda `unreachable` con el motivo.
 - **Firewall:** se lee solo por API.
+- **Con la última consulta por API** (desde 15.9.3.1):
+  - `api`: verificada con la ruta del sistema; no accesible si la última consulta falló por credencial, permiso, TLS o conexión, aunque haya una lectura anterior;
+  - `firewall`: verificada si se leyeron zonas o políticas; no soportada con 404 o una versión no contemplada; no accesible con 401 o 403. Sale de `routeStatus` y de los `blocks` de cada ruta (§12);
+  - las demás capacidades que SNMP no verificó y la API leyó con datos quedan verificadas, con la fuente `api:<ruta>`.
 - **Lecturas anteriores a 1.6.0:** no tienen el estado de cada tabla; el SNMP queda verificado y el resto desconocido.
 - **`capabilities()` del adaptador:**
   - solo cambia capacidades que la lectura deja en `unknown`;
@@ -265,6 +277,7 @@ Las rutas `reject` y `blackhole` no cuentan.
 
 `services/intel/correlate.js` (`correlate`) cruza la última lectura de cada equipo, ya en el modelo unificado. Es pura y se calcula al leer.
 
+- **Lecturas:** la última SNMP y, desde 15.9.3.1, la última por API de cada IP (`apiReadings`), unidas en un solo modelo por IP. Una IP leída solo por API también es un equipo leído; una IP con intentos por API fallidos y sin lectura, no.
 - **Asociación con el inventario:** por IP de administración, MAC de chasis o MAC de una interfaz (`matchedBy`). Dos lecturas del mismo equipo por IP distintas se reconocen por el número de serie confirmado o la MAC de chasis (`sameAs`).
 - **Enlaces:** los que informan LLDP, CDP o la tabla de vecinos del fabricante. Se agrupan por pareja de equipos e interfaces, así que el informe de los dos extremos o de los dos protocolos queda en un solo enlace con todas sus evidencias (`{ source, method, origin, runId, observedAt, detail }`).
 - **Clase de evidencia:**
@@ -386,7 +399,9 @@ Es lo que devuelve `normalize` y lo que se guarda en la observación (`method = 
 | `sources` | Qué ruta dio cada bloque (`api:<ruta>`) |
 | `notes` | `{ block, path?, reason, count?, version? }`: `unrecognized`, `too-large` (más de 2000 rutas, no se guarda ninguna, como en SNMP), `truncated` (más de 10 000 filas en una lista) o `untested-version` (FortiOS posterior a 7.6) |
 
-Lo leído por API todavía no se suma al modelo unificado: eso llega en 15.9.3 (decisión A-D2).
+Desde 15.9.3.1 lo leído por API se suma al modelo unificado (§6, decisión A-D2).
+
+**`blocks` de una ruta** (desde 15.9.3.1): los bloques de la lectura que da (`system`, `interfaces`, `neighbors`, `routes`, `arp`, `fdb`, `vlans`, `zones`, `policies`). Opcional; el perfil de capacidades lo usa para decir por qué falta un bloque (§8).
 
 ### 12.3 Junos (`junos-api.js`)
 
