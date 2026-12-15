@@ -54,11 +54,14 @@ export const SIMULATION_AREAS = Object.freeze({
   'switch-ports': 'Puertos de switch',
 });
 
-/** Mejor ubicación conocida de un equipo (SNMP): la probable antes que la inferida. */
+/**
+ * Mejor ubicación conocida de un equipo (SNMP): la probable antes que la inferida. Una ubicación
+ * histórica (lectura más vieja que el umbral, N-D7) no se usa para el plan.
+ */
 export function bestLocation(d) {
-  const list = d?.snmp?.locations ?? [];
+  const list = (d?.snmp?.locations ?? []).filter((x) => !x.historical);
   const l = list.find((x) => x.certainty === 'probable') ?? list[0];
-  return l ? { switchIp: l.switchIp, switchName: l.switchName ?? null, port: l.port, vlan: l.vlan ?? null, certainty: l.certainty, alone: l.alone } : null;
+  return l ? { switchIp: l.switchIp, switchName: l.switchName ?? null, port: l.port, vlan: l.vlan ?? null, certainty: l.certainty, alone: l.alone, observedAt: l.observedAt ?? null } : null;
 }
 
 /** Área de la verificación previa según el código de la validación del plan. */
@@ -381,6 +384,7 @@ export function simulateProposal(doc, { devices = [], segmentation, profiles = [
   const byPort = new Map();
   for (const d of devices) {
     for (const l of d.snmp?.locations ?? []) {
+      if (l.historical) continue;
       const k = `${l.switchIp}|${l.port}`;
       byPort.set(k, [...(byPort.get(k) ?? []), { d, l }]);
     }
@@ -402,6 +406,10 @@ export function simulateProposal(doc, { devices = [], segmentation, profiles = [
   }
   const assigned = moves.filter((m) => m.to);
   const located = assigned.filter((m) => m.location);
+  const onlyHistorical = assigned.filter((m) => !m.location && (devices.find((d) => d.id === m.deviceId)?.snmp?.locations ?? []).some((l) => l.historical));
+  if (onlyHistorical.length) {
+    push(impacts, { id: 'switch-ports:historical', area: 'switch-ports', level: 'info', certainty: 'confirmed', title: `${onlyHistorical.length} equipo(s) que cambian de segmento tienen solo una ubicación histórica.`, detail: 'La tabla de reenvío que los ubicó es de una lectura más vieja que el umbral de días de la Configuración: el equipo pudo cambiar de puerto, así que el plan no usa esa ubicación. Vuelva a leer el switch por SNMP para ubicarlos.', evidence: onlyHistorical.slice(0, 8).map((m) => `${m.label}.`) });
+  }
   if (located.length) {
     push(impacts, { id: 'switch-ports:known', area: 'switch-ports', level: 'info', certainty: 'probable', title: `Se conoce el puerto de switch de ${located.length} de ${assigned.length} equipo(s) que cambian de segmento.`, detail: 'Sale de la tabla de reenvío de los switches leídos por SNMP: el plan lista qué puertos pasar a cada VLAN. Los demás se ubican en el lugar (o leyendo más switches).', evidence: located.slice(0, 8).map((m) => `${m.label}: ${m.location.switchName ?? m.location.switchIp}, ${m.location.port}.`) });
   }

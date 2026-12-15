@@ -100,6 +100,8 @@ export const api = Object.freeze({
     suggestAddressing: (networkId, document, base) => unwrap(bridge.topo.suggestAddressing({ networkId, document, base })),
     suggestAssignment: (networkId, document) => unwrap(bridge.topo.suggestAssignment({ networkId, document })),
     getSecurity: (networkId) => unwrap(bridge.topo.getSecurity({ networkId })),
+    getIntel: (networkId) => unwrap(bridge.topo.getIntel({ networkId })),
+    setDiscrepancyStatus: (networkId, fingerprint, status, note) => unwrap(bridge.topo.setDiscrepancyStatus({ networkId, fingerprint, status, note })),
     getProposalSecurity: (proposalId, version = null) => unwrap(bridge.topo.getProposalSecurity({ proposalId, version })),
     simulate: (proposalId, { version = null, document = null } = {}) => unwrap(bridge.topo.simulate({ proposalId, version, document })),
     acceptProposal: (proposalId, version, acknowledgeWarnings) => unwrap(bridge.topo.acceptProposal({ proposalId, version, acknowledgeWarnings })),

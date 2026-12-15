@@ -111,10 +111,19 @@ function snmpCell(d, onShowReading) {
   if (!s) return '—';
   const parts = [];
   for (const l of s.locations ?? []) {
-    parts.push(el('div', {}, `${l.switchName ?? l.switchIp}, ${l.port}${l.vlan ? ` · VLAN ${l.vlan}` : ''} `, certaintyBadge(l.certainty), l.alone ? null : el('span', { class: 'field-hint', text: ' (con otros equipos en el puerto)' })));
+    parts.push(
+      el(
+        'div',
+        { dataset: l.historical ? { historical: 'true' } : {} },
+        `${l.switchName ?? l.switchIp}, ${l.port}${l.vlan ? ` · VLAN ${l.vlan}` : ''} `,
+        l.historical ? toneBadge('Histórica', 'neutral') : certaintyBadge(l.certainty),
+        l.alone ? null : el('span', { class: 'field-hint', text: ' (con otros equipos en el puerto)' }),
+        l.historical ? el('div', { class: 'field-hint', text: `Lectura del ${formatDateTime(l.observedAt)}: el equipo pudo cambiar de puerto. El plan no usa esta ubicación.` }) : null,
+      ),
+    );
   }
   const vlans = [...new Set((s.vlans ?? []).map((v) => v.vlan))];
-  if (vlans.length && !(s.locations ?? []).length) parts.push(el('div', { text: `VLAN observada: ${vlans.join(', ')}` }));
+  if (vlans.length && !(s.locations ?? []).length) parts.push(el('div', { text: `VLAN observada: ${vlans.join(', ')}${(s.vlans ?? []).every((v) => v.historical) ? ' (histórica)' : ''}` }));
   if (s.reading) {
     const r = s.reading;
     const btn = el('button', { type: 'button', class: 'btn', text: 'Ver lo leído', 'aria-label': `Ver lo leído por SNMP de ${d.ip}` });

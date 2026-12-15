@@ -264,6 +264,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     const topology = createTopologyService({
       snmpCredentials,
       wifiRepo,
+      fdbStaleDays: () => settings.get().fdbStaleDays,
       exec,
       jobs,
       repo: topoRepo,

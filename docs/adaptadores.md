@@ -246,7 +246,7 @@ Las rutas `reject` y `blackhole` no cuentan.
 
 ### 9.6 Hallazgos
 
-`deviceFindings` usa la forma de los hallazgos de Seguridad. Se suman a esa pestaña en 15.6.
+`deviceFindings` usa la forma de los hallazgos de Seguridad. Desde 15.6.3 están en esa pestaña, junto con el de velocidades distintas en las dos puntas de un enlace, que sale de la discrepancia de la correlación mientras esté abierta o revisada.
 
 | Regla | Cuándo | Severidad |
 | --- | --- | --- |

@@ -15,18 +15,23 @@
  *   Las MAC de un puerto con vecino LLDP/CDP (troncal) no ubican equipos finales.
  * - VLAN: las de dot1qVlanStaticTable, observadas en cada switch; la VLAN de un equipo, observada
  *   cuando su MAC aparece en la tabla de reenvío con esa VLAN.
+ * - Antigüedad (fase 15, 15.6.3, N-D7): SNMP no informa la edad de una entrada, así que cada
+ *   ubicación y cada VLAN observada llevan la fecha de la lectura. Pasado el umbral de días, son
+ *   **históricas**: se muestran como tales y el plan no las usa (simulation.bestLocation).
  */
+import { forwardingAge } from '../intel/forwarding.js';
 
 const TYPE_RANK = { confirmed: 0, probable: 1, possible: 2, unverifiable: 3 };
 const USABLE_FDB = new Set(['learned', 'other', null]);
 const FDB_TABLES = ['dot1qTpFdbTable', 'dot1dTpFdbTable'];
 
 /**
- * @param {{ devices: object[], readings: { ip: string, runId: number, observedAt: string, credential: object|null, data: object }[] }} input
+ * @param {{ devices: object[], readings: { ip: string, runId: number, observedAt: string, credential: object|null, data: object }[], now?: number|null, staleDays?: number }} input
  *   devices: repo.listDevices; readings: la última lectura SNMP de cada IP (repo.listSnmpReadings).
+ *   now (milisegundos) y staleDays (N-D7): sin `now` no se calcula la antigüedad (nada es histórico).
  * @returns {{ devices: object[], model: object }} devices con los datos derivados (copias) y el modelo SNMP.
  */
-export function applySnmp({ devices = [], readings = [] }) {
+export function applySnmp({ devices = [], readings = [], now = null, staleDays }) {
   if (!readings.length) return { devices, model: emptyModel() };
 
   // 1. MAC por ARP para equipos conocidos solo por IP.
@@ -61,7 +66,7 @@ export function applySnmp({ devices = [], readings = [] }) {
     const ownMacs = new Set([data.bridge?.address, data.lldp?.local?.chassisIdSubtype === 'macAddress' ? data.lldp.local.chassisId : null, ...(data.interfaces ?? []).map((i) => i.mac)].filter(Boolean));
     const ownIps = new Set([r.ip, ...(data.addresses ?? []).map((a) => a.ip)]);
     const device = byIp.get(r.ip) ?? null;
-    return { r, data, ownMacs, ownIps, device, type: snmpType(data) };
+    return { r, data, ownMacs, ownIps, device, type: snmpType(data), age: forwardingAge(r.observedAt, { now, staleDays }) };
   });
   for (const q of queried) {
     if (!q.device) continue;
@@ -155,7 +160,7 @@ export function applySnmp({ devices = [], readings = [] }) {
       const d = byMac.get(e.mac);
       if (d) {
         v.deviceIds.add(d.id);
-        if (!d.snmp.vlans.some((x) => x.vlan === e.vlan)) d.snmp.vlans.push({ vlan: e.vlan, switchIp: q.r.ip, switchName: end(q).name, port: portLabel(e.port) });
+        if (!d.snmp.vlans.some((x) => x.vlan === e.vlan)) d.snmp.vlans.push({ vlan: e.vlan, switchIp: q.r.ip, switchName: end(q).name, port: portLabel(e.port), observedAt: q.r.observedAt, historical: q.age.historical === true });
       } else v.unknownMacs.add(e.mac);
     }
     for (const sv of data.vlans ?? []) {
@@ -166,6 +171,8 @@ export function applySnmp({ devices = [], readings = [] }) {
     }
 
     // Puertos de acceso: ubicación de los equipos finales.
+    const historical = q.age.historical === true;
+    const ageNote = historical ? ` La lectura tiene ${q.age.ageDays} día(s), más que el umbral de ${q.age.staleDays}: la ubicación es histórica.` : '';
     for (const [port, list] of [...byPort].sort((a, b) => a[0] - b[0])) {
       const label = portLabel(port);
       const macs = [...new Set(list.map((e) => e.mac))];
@@ -178,12 +185,12 @@ export function applySnmp({ devices = [], readings = [] }) {
         if (!d || d.id === q.device?.id) continue;
         const vlan = list.find((e) => e.mac === mac)?.vlan ?? null;
         const certainty = single && fdbComplete ? 'probable' : 'inferred';
-        d.snmp.locations.push({ switchDeviceId: q.device?.id ?? null, switchIp: q.r.ip, switchName: end(q).name, port: label, vlan, alone: single, certainty });
+        d.snmp.locations.push({ switchDeviceId: q.device?.id ?? null, switchIp: q.r.ip, switchName: end(q).name, port: label, vlan, alone: single, certainty, observedAt: q.r.observedAt, historical });
         if (!q.device) continue;
         const basis = single
           ? `La MAC ${mac} es la única aprendida en ${label} de ${end(q).name ?? q.r.ip}, que no tiene vecino LLDP/CDP en ese puerto. Puede haber un switch no administrable o un AP en el medio.${fdbComplete ? '' : ' La tabla de reenvío se leyó incompleta.'}`
           : `Detrás de ${label} de ${end(q).name ?? q.r.ip} hay ${macs.length} equipos (MAC aprendidas en ese puerto, sin vecino LLDP/CDP): posible switch no administrable o AP.`;
-        links.push({ kind: single && fdbComplete ? 'physical' : 'inferred', certainty, source: 'fdb', from: { ...end(q), port: label }, to: { deviceId: d.id, ip: d.ip, name: d.userName ?? d.hostname ?? null, port: null }, basis });
+        links.push({ kind: single && fdbComplete ? 'physical' : 'inferred', certainty, source: 'fdb', from: { ...end(q), port: label }, to: { deviceId: d.id, ip: d.ip, name: d.userName ?? d.hostname ?? null, port: null }, basis: basis + ageNote, observedAt: q.r.observedAt, historical });
       }
     }
   }
@@ -192,8 +199,10 @@ export function applySnmp({ devices = [], readings = [] }) {
     .sort((a, b) => a.id - b.id)
     .map((v) => ({ id: v.id, names: [...v.names], switches: v.switches, deviceIds: [...v.deviceIds], unknownMacs: v.unknownMacs.size }));
 
+  const historicalReadings = queried.filter((q) => q.age.historical === true);
   const model = {
     available: true,
+    staleDays: queried[0]?.age.staleDays ?? null,
     queried: queried.map(readingSummary),
     notInInventory,
     links,
@@ -204,6 +213,7 @@ export function applySnmp({ devices = [], readings = [] }) {
     notes: [
       'Los datos SNMP son los de la última lectura de cada equipo; un equipo que no se leyó no aporta enlaces ni VLAN.',
       'Un enlace por tabla de reenvío es probable: entre el switch y el equipo puede haber un switch no administrable o un AP.',
+      ...(historicalReadings.length ? [`La tabla de reenvío de ${historicalReadings.map((q) => readingLabel(q.r)).join(', ')} es de una lectura de hace más de ${historicalReadings[0].age.staleDays} día(s): sus ubicaciones y VLAN observadas son históricas y el plan no las usa.`] : []),
       ...(notInInventory.length ? [`${notInInventory.length} equipo(s) leído(s) por SNMP no está(n) en el inventario (${notInInventory.map((x) => x.ip).join(', ')}): releve su subred para ubicarlos en el mapa.`] : []),
     ],
   };
@@ -244,6 +254,7 @@ function readingSummary(q) {
     vlans: (q.data.vlans ?? []).map((v) => v.id),
     neighbors: (q.data.lldp?.neighbors?.length ?? 0) + (q.data.cdp?.length ?? 0),
     fdbEntries: q.data.fdb?.length ?? 0,
+    fdbAge: q.age,
   };
 }
 

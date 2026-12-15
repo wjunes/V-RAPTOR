@@ -1,5 +1,6 @@
 /**
- * Configuración: tema, velocidad contratada, notificaciones del monitoreo (fase 13.4) y «Elaborado por» del informe (fase 14).
+ * Configuración: tema, velocidad contratada, notificaciones del monitoreo (fase 13.4), antigüedad de la
+ * tabla de reenvío (fase 15, N-D7) y «Elaborado por» del informe (fase 14).
  * El tema se aplica en el proceso principal (nativeTheme) y el CSS lo refleja al instante.
  */
 import { api } from '../api.js';
@@ -153,6 +154,37 @@ function notificationsPanel(settings) {
   );
 }
 
+/** Umbral de antigüedad de la tabla de reenvío (fase 15, N-D7): de 1 a 90 días. */
+function fdbPanel(settings) {
+  const status = el('span', { class: 'form-status', role: 'status' });
+  const input = el('input', { id: 'fdb-stale-days', class: 'input input-inline', type: 'number', min: '1', max: '90', step: '1', value: String(settings.fdbStaleDays ?? 7), 'aria-describedby': 'fdb-stale-days-hint' });
+  const save = el('button', { type: 'button', id: 'fdb-stale-days-save', class: 'btn', text: 'Guardar' });
+  save.addEventListener('click', async () => {
+    const n = Number(input.value);
+    if (!Number.isInteger(n) || n < 1 || n > 90) return setStatus(status, 'Indique un número entero de días entre 1 y 90.', 'danger');
+    setStatus(status, 'Guardando…');
+    try {
+      const next = await api.settings.update({ fdbStaleDays: n });
+      input.value = String(next.fdbStaleDays);
+      setStatus(status, 'Guardado.', 'ok');
+    } catch (err) {
+      setStatus(status, `No se pudo guardar: ${err.message}`, 'danger');
+    }
+  });
+  return el(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'fdb-title' },
+    el(
+      'div',
+      { class: 'panel-header' },
+      el('h2', { id: 'fdb-title', text: 'Tabla de reenvío (SNMP)' }),
+      el('p', { text: 'SNMP no dice cuándo se aprendió cada MAC: lo único seguro es la fecha de la lectura. Pasado este plazo, la ubicación de un equipo en un puerto de switch se muestra como histórica y el plan de implementación no la usa.' }),
+    ),
+    el('div', { class: 'field' }, el('label', { for: 'fdb-stale-days', text: 'Días hasta que una ubicación es histórica' }), input, el('span', { id: 'fdb-stale-days-hint', class: 'field-hint', text: 'De 1 a 90. Por omisión, 7.' })),
+    el('div', { class: 'form-actions' }, save, status),
+  );
+}
+
 function reportPanel(settings) {
   const status = el('span', { class: 'form-status', role: 'status' });
   const input = el('input', { id: 'report-author', class: 'input', type: 'text', maxlength: 120, autocomplete: 'off', value: settings.reportAuthor ?? '', 'aria-describedby': 'report-author-hint' });
@@ -185,6 +217,7 @@ export async function render() {
     themePanel(settings),
     contractedPanel(settings),
     notificationsPanel(settings),
+    fdbPanel(settings),
     reportPanel(settings),
   );
 }

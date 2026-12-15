@@ -514,7 +514,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | 15.3 ✔ | **Hecho** (2026-12-13), ver §17. Identificación (empresas, ENTITY-MIB) y perfil de capacidades; contexto SNMPv3 en el cliente | 3 | 1.6.0 |
 | 15.4 ✔ | **Hecho** (2026-12-14), ver §17. Analizadores de interfaces, VLAN (cuatro clases, modo de puerto), tabla MAC con antigüedad y rutas | 7, 8, 9 | 1.6.0 |
 | 15.5 ✔ | **Hecho** (2026-12-14), ver §17. Adaptadores SNMP de Juniper, Fortinet y Cisco (VTP, contextos), e identificación de MikroTik, TP-Link, HPE/Aruba y Ubiquiti | 4, 5, 6 (SNMP) | 1.6.0 |
-| 15.6 | **En curso**, en cuatro sub-bloques (ver §17): 15.6.1 ✔ (motor de correlación y discrepancias), 15.6.2 ✔ (inventario y mapa), 15.6.3 (Seguridad, discrepancias y antigüedad de la tabla MAC), 15.6.4 (comparación, informe y exportaciones). Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
+| 15.6 | **En curso**, en cuatro sub-bloques (ver §17): 15.6.1 ✔ (motor de correlación y discrepancias), 15.6.2 ✔ (inventario y mapa), 15.6.3 ✔ (Seguridad, discrepancias y antigüedad de la tabla MAC), 15.6.4 (comparación, informe y exportaciones). Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
 | 15.7 | Validación final, documentación y matriz de compatibilidad; versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
 | 15.8 | Cliente HTTPS de solo lectura, credenciales de API, huellas TLS, servidor de prueba | 4, 5 (API) | 1.7.0 |
 | 15.9 | API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
@@ -765,7 +765,7 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
 | --- | --- |
 | 15.6.1 ✔ | Motor de correlación `intel/correlate.js` (§8): asociación con el inventario, enlaces con su clase de evidencia, tipo de enlace y troncal, capa lógica y discrepancias. Estado de las discrepancias por huella (`intel_discrepancies`) y canales `topo:getIntel` y `topo:setDiscrepancyStatus` |
 | 15.6.2 ✔ | Inventario (fabricante, modelo, firmware, capacidades e interfaces) y mapa (clase de evidencia de cada enlace con la marca de «corroborada», evidencias y discrepancias al elegirlo, filtros por VLAN y por capa) |
-| 15.6.3 | Seguridad: los hallazgos de 15.4, la velocidad distinta en las dos puntas de un enlace y la lista de discrepancias con su estado. Antigüedad de la tabla MAC en la pantalla y en el plan (una ubicación histórica no se usa), y el umbral de días en la Configuración (N-D7) |
+| 15.6.3 ✔ | Seguridad: los hallazgos de 15.4, la velocidad distinta en las dos puntas de un enlace y la lista de discrepancias con su estado. Antigüedad de la tabla MAC en la pantalla y en el plan (una ubicación histórica no se usa), y el umbral de días en la Configuración (N-D7) |
 | 15.6.4 | Comparación (firmware o modelo, estado y modo de las interfaces, VLAN permitidas en troncales, rutas), informe para el cliente y exportaciones (fabricante, modelo y firmware; capacidades, interfaces y discrepancias; anonimización de números de serie y descripciones de interfaz) |
 
 ### 15.6.1 (2026-12-14)
@@ -809,3 +809,26 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
   - de integración, en `tests/integration/topology.test.js`: el inventario con `intel` y el mapa con la correlación y la capa física, con la base en memoria;
   - prueba de formato del agrupamiento de VLAN en rangos (`lib/format.js`).
 - **Resultado:** `npm test` con 598 pruebas: 593 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa. **Pendiente:** la revisión visual del inventario y el mapa con lecturas SNMP (con el agente de prueba local, no hay equipos reales).
+
+### 15.6.3 (2026-12-14)
+
+- **Seguridad** (`services/topology/security.js`, `intelFindings`):
+  - los hallazgos de 15.4 de cada equipo leído (errores o descartes, dúplex medio, troncales sin vecino), con la referencia al equipo del inventario;
+  - **velocidades distintas en las dos puntas de un enlace** (`link-speed-mismatch`), con la misma huella que la discrepancia. Certeza *confirmada* si el enlace está corroborado y *probable* si tiene una sola fuente, porque el enlace podría estar mal asociado;
+  - `getSecurity` devuelve también las discrepancias con su estado.
+- **Pestaña Seguridad:** sección **Discrepancias entre fuentes**, entre los hallazgos de la red actual y los de la propuesta. Cada discrepancia muestra las dos versiones con su fuente, el estado, la nota y la fecha del cambio, con un control para cambiar el estado (`topo:setDiscrepancyStatus`). Filtro: abiertas y revisadas (por omisión), todas, o esperadas y falsas.
+- **Antigüedad de la tabla de reenvío** (N-D7):
+  - `applySnmp` recibe `now` y `staleDays`. Las ubicaciones, las VLAN observadas de cada equipo y los enlaces por tabla de reenvío llevan la fecha de la lectura y `historical`. El fundamento del enlace y una nota del modelo lo dicen;
+  - el inventario muestra la ubicación con la marca **Histórica** y su fecha;
+  - la simulación (`bestLocation` y puertos compartidos) no usa una ubicación histórica, así que el plan tampoco. Un aviso cuenta los equipos que cambian de segmento con solo una ubicación histórica, y las limitaciones del plan lo explican;
+  - **Configuración:** `fdbStaleDays` (entero de 1 a 90, 7 por omisión), panel **Tabla de reenvío (SNMP)**. El servicio de Topología lo recibe inyectado y lo usa también en la correlación.
+- **Precisiones:**
+  - el hallazgo de velocidades depende del estado de la discrepancia: si el usuario la marca como esperada o falsa, deja de informarse. Así no hay dos estados para el mismo hecho;
+  - las otras cinco discrepancias se listan, pero no dan hallazgos: son diferencias entre fuentes, no condiciones de riesgo;
+  - las VLAN observadas históricas siguen contando para la segmentación y las reglas de VLAN de Seguridad, como en 1.3.0. Solo el plan deja de usar las ubicaciones históricas, como pide §6.3.
+- **Pruebas:**
+  - unitarias, `tests/unit/intel-security.test.js` (4 pruebas, correlación sintética): nombres de las reglas, hallazgos de cada equipo con su referencia, velocidades según el estado y la clase de evidencia, y el análisis con y sin correlación;
+  - en `tests/unit/snmp-plan.test.js`: ubicación histórica a los 10 días con umbral 7 (inventario, enlaces, nota, simulación y plan), vigente con umbral 30 y sin fecha actual;
+  - en `tests/unit/settings.test.js`: el umbral de 1 a 90, entero;
+  - de integración, en `tests/integration/topology.test.js`: Seguridad con la discrepancia revisada y el hallazgo de velocidades, que desaparece al marcarla falsa, y el umbral inyectado (30 días).
+- **Resultado:** `npm test` con 604 pruebas: 599 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa. **Pendiente:** la revisión visual de la pestaña Seguridad, del inventario con una ubicación histórica y de la Configuración.

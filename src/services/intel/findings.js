@@ -2,14 +2,14 @@
  * Hallazgos de un equipo leído (fase 15, bloque 15.4; especificación §6.1). Función pura sobre el
  * modelo unificado. Tienen la forma de los hallazgos de Seguridad (services/topology/security.js:
  * regla, huella, evidencias, severidad, certeza, impacto, recomendación y limitaciones); se suman a
- * la pestaña de Seguridad en 15.6.
+ * la pestaña de Seguridad en 15.6.3 (security.js, intelFindings).
  *
  * Los de un solo equipo:
  * - errores o descartes por encima del 1 % de los paquetes en una interfaz activa;
  * - dúplex medio en un enlace de 100 Mb/s o más;
  * - puertos troncales activos sin vecino LLDP ni CDP.
  * El de dos equipos (velocidades distintas en las dos puntas de un enlace LLDP) necesita la
- * correlación entre equipos y se agrega en 15.6.
+ * correlación entre equipos: sale de la discrepancia `link-speed-mismatch` (security.js, 15.6.3).
  */
 import { localDay } from '../../core/dates.js';
 import { ERROR_RATE_THRESHOLD, MIN_PACKETS, errorRates } from './interfaces.js';

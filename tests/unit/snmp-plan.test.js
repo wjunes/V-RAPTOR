@@ -51,8 +51,8 @@ const reading = {
   },
 };
 
-function scenario({ withSnmp = true } = {}) {
-  const { devices, model: snmp } = withSnmp ? applySnmp({ devices: inventory(), readings: [reading] }) : { devices: inventory(), model: null };
+function scenario({ withSnmp = true, now = null, staleDays } = {}) {
+  const { devices, model: snmp } = withSnmp ? applySnmp({ devices: inventory(), readings: [reading], now, staleDays }) : { devices: inventory(), model: null };
   const segmentation = analyzeSegmentation({ devices, runs: [run], stored: [], snmp });
   const current = segmentation.segments.map((s) => ({ cidr: s.cidr, name: s.name }));
   let doc = priorityTemplate(profiles);
@@ -74,6 +74,30 @@ test('simulación: puerto con equipos que van a segmentos distintos y puertos co
   assert.match(known.title, /3 de \d+ equipo/);
   const move = simulation.devices.moves.find((m) => m.deviceId === 3);
   assert.deepEqual([move.location.port, move.location.vlan, move.location.certainty], ['puerto 1 (ge1)', 1, 'probable']);
+});
+
+test('antigüedad (fase 15, 15.6.3): una ubicación histórica se muestra, pero la simulación y el plan no la usan', () => {
+  const now = Date.parse('2026-12-21T11:00:01.000Z'); // 10 días después de la lectura
+  const old = scenario({ now, staleDays: 7 });
+  const pc = old.devices.find((d) => d.id === 3);
+  assert.deepEqual([pc.snmp.locations[0].historical, pc.snmp.locations[0].observedAt], [true, reading.observedAt]);
+  assert.ok(pc.snmp.vlans.every((v) => v.historical));
+  const fdbLinks = old.snmp.links.filter((l) => l.source === 'fdb');
+  assert.ok(fdbLinks.length && fdbLinks.every((l) => l.historical && /10 día\(s\), más que el umbral de 7: la ubicación es histórica/.test(l.basis)));
+  assert.deepEqual([old.snmp.staleDays, old.snmp.queried[0].fdbAge.ageDays, old.snmp.queried[0].fdbAge.historical], [7, 10, true]);
+  assert.ok(old.snmp.notes.some((n) => /históricas y el plan no las usa/.test(n)));
+  assert.equal(old.simulation.impacts.find((i) => i.id === 'switch-ports:known'), undefined);
+  assert.equal(old.simulation.impacts.filter((i) => i.id.startsWith('switch-ports:shared')).length, 0);
+  assert.match(old.simulation.impacts.find((i) => i.id === 'switch-ports:historical').title, /tienen solo una ubicación histórica/);
+  assert.equal(old.simulation.devices.moves.find((m) => m.deviceId === 3).location, null);
+  assert.ok(old.plan.limitations.some((t) => /más de 7 día\(s\) es histórica y no se usa/.test(t)));
+
+  // Con un umbral mayor, o sin fecha actual, la misma lectura es vigente.
+  const kept = scenario({ now, staleDays: 30 });
+  assert.equal(kept.devices.find((d) => d.id === 3).snmp.locations[0].historical, false);
+  assert.ok(kept.simulation.impacts.find((i) => i.id === 'switch-ports:known'));
+  assert.equal(kept.simulation.impacts.find((i) => i.id === 'switch-ports:historical'), undefined);
+  assert.equal(scenario().devices.find((d) => d.id === 3).snmp.locations[0].historical, false);
 });
 
 test('plan: puertos a cambiar con la VLAN de hoy y la nueva, conflicto, troncal y VLAN observadas', () => {

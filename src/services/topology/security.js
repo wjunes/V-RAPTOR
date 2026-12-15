@@ -12,6 +12,9 @@
  *   equipo es una conexión que funciona desde el segmento que debería estar aislado.
  * - SNMP (bloque 11.4): la versión y la credencial con que respondió cada equipo leído, y las VLAN
  *   observadas en la tabla de reenvío de los switches.
+ * - Correlación (fase 15, bloque 15.6.3): los hallazgos de cada equipo leído (errores, dúplex
+ *   medio, troncales sin vecino; intel/findings.js) y las velocidades distintas en las dos puntas
+ *   de un enlace, que salen de la discrepancia de la correlación mientras esté abierta o revisada.
  * - Propuesta: sale del documento (bloque 6) y de los perfiles. Lo que dice el documento está
  *   confirmado (es el diseño); si se cumplirá en la red, no se sabe hasta implementarlo.
  */
@@ -20,6 +23,7 @@ import { criticalityOf, deviceLabel, effectiveType, generalUseReason, isSelfDevi
 import { SERVICES } from './planner.js';
 import { mapLimit } from './discovery.js';
 import { localDay } from '../../core/dates.js';
+import { INTEL_RULES } from '../intel/findings.js';
 
 /** Reglas de hallazgos, con su nombre para la interfaz. */
 export const SECURITY_RULES = Object.freeze({
@@ -47,6 +51,8 @@ export const SECURITY_RULES = Object.freeze({
   'wifi-legacy-wpa': 'Red Wi-Fi propia con WPA o TKIP',
   'wifi-no-wpa3': 'Red Wi-Fi propia sin WPA3',
   'wifi-unknown-bssid-own-ssid': 'Punto de acceso desconocido con un SSID propio',
+  ...INTEL_RULES,
+  'link-speed-mismatch': 'Enlaces con velocidades distintas en las dos puntas',
 });
 
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
@@ -199,8 +205,9 @@ function isolationFindings(isoRuns) {
  * @param {{ devices: object[], segmentation: object, isolationRuns?: object[], runs?: object[], snmp?: object|null, wifi?: object|null }} input
  *   segmentation: resultado de analyzeSegmentation · isolationRuns: corridas kind = 'isolation'
  *   wifi (fase 14): { ssids, scans, approvals, history } (ver wifiFindings)
+ *   intel (fase 15): resultado de intel/correlate.js, o null sin lecturas SNMP (ver intelFindings)
  */
-export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRuns = [], runs = [], snmp = null, wifi = null }) {
+export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRuns = [], runs = [], snmp = null, wifi = null, intel = null }) {
   const out = [];
   const byId = new Map(devices.map((d) => [d.id, d]));
   const lastRunDate = new Map(runs.map((r) => [r.id, r.startedAt]));
@@ -289,6 +296,7 @@ export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRu
   out.push(...isolation);
   if (wifi) out.push(...wifiFindings(wifi, { guestIsolated: guestIsolationVerified(isolation) }));
   if (snmp?.available) out.push(...snmpFindings({ devices, segmentation, snmp }));
+  if (intel) out.push(...intelFindings(intel));
   out.push(...monitorFindings({ devices, segmentation }));
   return sortFindings(out);
 }
@@ -445,6 +453,55 @@ function snmpFindings({ devices, segmentation, snmp }) {
         }),
       );
     }
+  }
+  return out;
+}
+
+/* ---------- Correlación (fase 15, bloque 15.6.3) ---------- */
+
+/** Estados de una discrepancia que siguen pidiendo atención (los mismos que marca el mapa). */
+const ALARMING_DISCREPANCY = new Set(['open', 'reviewed']);
+
+/**
+ * Hallazgos de la correlación entre equipos.
+ * - Los de cada equipo leído salen tal cual de intel/findings.js, con la referencia al inventario.
+ * - Velocidades distintas en las dos puntas de un enlace: sale de la discrepancia
+ *   `link-speed-mismatch`. Si el usuario la marcó como esperada o falsa, no se informa.
+ * @param {ReturnType<import('../intel/correlate.js').correlate>} intel
+ */
+export function intelFindings(intel) {
+  const out = [];
+  for (const d of intel.devices ?? []) {
+    for (const f of d.findings ?? []) out.push(finding({ ...f, refs: d.deviceId ? { devices: [d.deviceId] } : (f.refs ?? {}) }));
+  }
+  for (const x of intel.discrepancies ?? []) {
+    if (x.kind !== 'link-speed-mismatch' || !ALARMING_DISCREPANCY.has(x.status)) continue;
+    const link = (intel.links ?? []).find((l) => l.discrepancies.includes(x.fingerprint));
+    const end = (e, side) => (e ? `${e.name ?? e.ip}${e.port ? `, ${e.port}` : ''}` : side.detail);
+    const a = end(link?.a, x.a);
+    const b = end(link?.b, x.b);
+    const ids = [link?.a.deviceId, link?.b.deviceId].filter(Boolean);
+    out.push(
+      finding({
+        rule: 'link-speed-mismatch',
+        fingerprint: x.fingerprint,
+        title: `Velocidades distintas en las dos puntas: ${a} (${x.a.value}) y ${b} (${x.b.value})`,
+        description: 'Las dos puntas de un mismo enlace informan velocidades distintas. Suele ser un error de negociación, un cable que no soporta la velocidad mayor o un convertidor en el medio; también puede ser un enlace mal asociado.',
+        evidence: [
+          `${a}: ${x.a.value}, en la lectura SNMP de ${x.a.source.replace(/^snmp:/, '')}.`,
+          `${b}: ${x.b.value}, en la lectura SNMP de ${x.b.source.replace(/^snmp:/, '')}.`,
+          ...(link ? [`El enlace es ${link.evidenceClass === 'corroborated' ? 'corroborado (dos fuentes independientes)' : link.evidenceClass === 'confirmed' ? 'confirmado por una fuente directa' : 'de evidencia desconocida'}.`] : []),
+          `Lecturas del ${dateOf(x.observedAt)} o posteriores.`,
+          ...(x.status === 'reviewed' ? [`Discrepancia marcada como revisada${x.note ? `: ${x.note}` : ''}.`] : []),
+        ],
+        severity: 'medium',
+        certainty: link?.evidenceClass === 'corroborated' ? 'confirmed' : 'probable',
+        impact: 'El enlace trabaja a la velocidad menor, o con errores y cortes si la negociación falló en una punta.',
+        recommendation: 'Revisar la configuración de velocidad y dúplex de las dos puntas (las dos en automático o las dos fijas igual) y el cableado. Si la diferencia es intencional, marcar la discrepancia como esperada en la lista de discrepancias.',
+        limitations: 'Cada velocidad es la que informa su equipo (ifHighSpeed o ifSpeed), en lecturas que pueden ser de fechas distintas. Si el enlace se asoció mal, la diferencia no es real.',
+        refs: ids.length ? { devices: ids } : {},
+      }),
+    );
   }
   return out;
 }

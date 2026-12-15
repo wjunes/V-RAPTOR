@@ -4,6 +4,9 @@
  * - Hallazgos de la red actual y de una versión de propuesta, cada uno con severidad, certeza,
  *   evidencias, impacto, recomendación y limitaciones. El usuario les asigna un estado (abierto,
  *   riesgo aceptado, resuelto, falso positivo), que se conserva al repetir el análisis.
+ * - Discrepancias entre fuentes (fase 15, 15.6.3): la correlación entre equipos compara lo que
+ *   informa cada uno; el usuario les da un estado (abierta, revisada, esperada, falsa) que se
+ *   conserva por huella. Las esperadas y las falsas dejan de marcarse en el mapa y de dar hallazgos.
  * - Verificación de aislamiento: desde el segmento al que está conectado este equipo, un ping y
  *   una conexión TCP (sin enviar datos) a los destinos internos que indica el usuario. Exige
  *   autorización, como el relevamiento. No modifica ningún equipo.
@@ -13,11 +16,19 @@ import { el } from '../dom.js';
 import { errorState, infoAlert } from '../components/states.js';
 import { toneBadge } from '../components/metric-card.js';
 import { formatDateTime } from '../lib/format.js';
-import { CERTAINTY, FINDING_STATUS, ISOLATION_OUTCOME, ISOLATION_TRUST, SEVERITY, labelOf, toneOf } from '../lib/labels.js';
+import { CERTAINTY, DISCREPANCY_KIND, DISCREPANCY_STATUS, EVIDENCE_SOURCE, FINDING_STATUS, ISOLATION_OUTCOME, ISOLATION_TRUST, SEVERITY, labelOf, toneOf } from '../lib/labels.js';
 import { check, field, selectField, setError } from './topology-forms.js';
 
 const RUN_STATUS = { completed: 'Completa', partial: 'Parcial', failed: 'Falló', cancelled: 'Cancelada', timeout: 'Tiempo agotado' };
 const ACTIVE = new Set(['open', 'accepted']);
+const ALARMING = new Set(['open', 'reviewed']);
+
+/** Fuente de una de las dos versiones de una discrepancia: «snmp:10.0.0.2» → «SNMP de 10.0.0.2». */
+export function discrepancySource(source) {
+  if (typeof source !== 'string') return '—';
+  if (source.startsWith('snmp:')) return `SNMP de ${source.slice(5)}`;
+  return EVIDENCE_SOURCE[source] ?? source;
+}
 
 /**
  * Interpreta los destinos escritos por el usuario, uno por línea:
@@ -138,6 +149,68 @@ export function createSecurityPanel({ signal, initialRunning = null, onBusyChang
         ? el('ul', { class: 'finding-list', id: 'topo-sec-current' }, list.map((f) => findingCard(f, () => load(networkId))))
         : el('p', { id: 'topo-sec-current-empty', text: data.findings.length ? 'Ningún hallazgo con este filtro.' : data.analyzedRuns ? 'Sin hallazgos con los datos disponibles. Que no haya hallazgos no garantiza que la red sea segura.' : 'No hay relevamientos de esta red: releve la red para analizarla.' }),
       infoAlert('Limitaciones del análisis', el('ul', { class: 'scope-list' }, data.limitations.map((t) => el('li', { text: t })))),
+    );
+  }
+
+  /* ---------- Discrepancias (fase 15, 15.6.3) ---------- */
+  let discFilter = 'alarming';
+  const discSlot = el('section', { class: 'panel', 'aria-labelledby': 'topo-sec-disc-title', id: 'topo-sec-disc' });
+  const discFilterSel = selectField('topo-sec-disc-filter', 'Mostrar', [
+    ['alarming', 'Abiertas y revisadas'],
+    ['all', 'Todas'],
+    ['closed', 'Esperadas y falsas'],
+  ]);
+  discFilterSel.control.addEventListener('change', () => {
+    discFilter = discFilterSel.control.value;
+    paintDiscrepancies();
+  });
+  const showDisc = (d) => (discFilter === 'all' ? true : discFilter === 'alarming' ? ALARMING.has(d.status) : !ALARMING.has(d.status));
+
+  function discrepancyCard(d, i) {
+    const id = `topo-sec-disc-${i}`;
+    const statusSel = el('select', { id: `${id}-st`, class: 'input input-inline' }, Object.entries(DISCREPANCY_STATUS).map(([k, [t]]) => el('option', { value: k, text: t, selected: k === d.status })));
+    const note = el('input', { id: `${id}-note`, class: 'input', type: 'text', maxlength: 500, value: d.note ?? '', placeholder: 'Nota (opcional)', autocomplete: 'off' });
+    const save = el('button', { type: 'button', class: 'btn', text: 'Guardar estado' });
+    const msg = el('div', { role: 'alert' });
+    save.addEventListener('click', async () => {
+      msg.replaceChildren();
+      try {
+        await api.topo.setDiscrepancyStatus(networkId, d.fingerprint, statusSel.value, note.value.trim() || null);
+        await load(networkId);
+      } catch (err) {
+        msg.replaceChildren(errorState(err, { title: 'No se pudo guardar el estado' }));
+      }
+    });
+    const side = (x) => el('li', {}, el('strong', { text: `${discrepancySource(x.source)}: ` }), x.value ?? '—', el('div', { class: 'field-hint', text: x.detail }));
+    return el(
+      'li',
+      { class: 'finding', dataset: { level: ALARMING.has(d.status) ? 'warning' : 'info', kind: d.kind, fingerprint: d.fingerprint } },
+      el('div', { class: 'finding-head' }, el('strong', { text: d.title }), ' ', toneBadge(labelOf(DISCREPANCY_STATUS, d.status), toneOf(DISCREPANCY_STATUS, d.status))),
+      el('p', { class: 'field-hint', text: `${labelOf(DISCREPANCY_KIND, d.kind)} · lecturas del ${d.observedAt ? formatDateTime(d.observedAt) : '¿?'} o posteriores${d.devices?.length ? ` · ${d.devices.join(', ')}` : ''}` }),
+      el('ul', { class: 'scope-list' }, side(d.a), side(d.b)),
+      d.note ? el('p', {}, el('strong', { text: 'Nota: ' }), d.note) : null,
+      d.statusUpdatedAt ? el('p', { class: 'field-hint', text: `Estado cambiado el ${formatDateTime(d.statusUpdatedAt)}.` }) : null,
+      el('div', { class: 'form-actions form-actions-wrap' }, el('label', { for: `${id}-st`, text: 'Estado' }), statusSel, el('label', { for: `${id}-note`, class: 'visually-hidden', text: 'Nota del estado' }), note, save),
+      msg,
+    );
+  }
+
+  function paintDiscrepancies() {
+    const all = data?.discrepancies ?? [];
+    discSlot.hidden = !data;
+    if (!data) return discSlot.replaceChildren();
+    const header = (p) => el('div', { class: 'panel-header' }, el('h2', { id: 'topo-sec-disc-title', text: 'Discrepancias entre fuentes' }), p ? el('p', { text: p }) : null);
+    if (!all.length) {
+      discSlot.replaceChildren(header(null), el('p', { id: 'topo-sec-disc-empty', text: 'Sin discrepancias. Se evalúan solo con lecturas SNMP: entre las dos puntas de un enlace leídas, y entre lo que anuncian los vecinos LLDP o CDP, la tabla de reenvío y el inventario.' }));
+      return;
+    }
+    const list = all.filter(showDisc);
+    const open = all.filter((d) => ALARMING.has(d.status)).length;
+    discSlot.replaceChildren(
+      header('Datos que dos fuentes informan distinto: un vecino LLDP y la tabla de reenvío, las dos puntas de un enlace o el inventario. Marque cada una como revisada, esperada o falsa: las esperadas y las falsas dejan de marcarse en el mapa y no dan hallazgos.'),
+      el('p', { class: 'field-hint', id: 'topo-sec-disc-count', text: `${all.length} discrepancia(s), ${open} abierta(s) o revisada(s).` }),
+      el('div', { class: 'form-row' }, discFilterSel.node),
+      list.length ? el('ul', { class: 'finding-list', id: 'topo-sec-disc-list' }, list.map((d) => discrepancyCard(d, all.indexOf(d)))) : el('p', { text: 'Ninguna discrepancia con este filtro.' }),
     );
   }
 
@@ -327,13 +400,14 @@ export function createSecurityPanel({ signal, initialRunning = null, onBusyChang
     ),
   );
 
-  const node = el('div', { class: 'stack' }, currentSlot, proposalSection, isoSection);
+  const node = el('div', { class: 'stack' }, currentSlot, discSlot, proposalSection, isoSection);
 
   async function load(id) {
     networkId = id;
     if (!networkId) {
       data = null;
       currentSlot.replaceChildren(el('p', { text: 'Registre o elija una red en la parte superior.' }));
+      paintDiscrepancies();
       proposalSelect.replaceChildren();
       proposalSlot.replaceChildren();
       runsSlot.replaceChildren();
@@ -348,6 +422,7 @@ export function createSecurityPanel({ signal, initialRunning = null, onBusyChang
       rules = sec.rules;
       isoWhere.textContent = scopes.length ? `Este equipo está conectado ahora a: ${scopes.map((s) => `${s.cidr} (${s.interfaceName})`).join(', ')}.` : 'No se detectaron subredes IPv4 activas en este equipo.';
       paintCurrent();
+      paintDiscrepancies();
       paintRuns();
       const keep = Number(proposalSelect.value);
       const active = proposals.filter((p) => !p.archivedAt);

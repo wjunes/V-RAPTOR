@@ -76,7 +76,7 @@ test('ping de un eco a 127.0.0.1 con la herramienta del sistema', { skip: !realT
   assert.ok(Number.isInteger(r.ttl) && r.ttl > 0, `TTL ${r.ttl}`);
 });
 
-function setup({ snapshot = { primaryIndex: null, adapters: [] }, now } = {}) {
+function setup({ snapshot = { primaryIndex: null, adapters: [] }, now, fdbStaleDays } = {}) {
   const db = openDatabase(':memory:');
   const repo = createTopologyRepository(db);
   const events = [];
@@ -88,6 +88,7 @@ function setup({ snapshot = { primaryIndex: null, adapters: [] }, now } = {}) {
     networkInfo: { getSnapshot: async () => snapshot },
     broadcast: (channel, payload) => events.push({ channel, ...payload }),
     ...(now ? { now } : {}),
+    ...(fdbStaleDays ? { fdbStaleDays } : {}),
     // Exportaciones sin diálogo: se guardan en memoria.
     chooseSavePath: async ({ defaultName }) => defaultName,
     writeFile: async (file, data) => void saved.set(file, String(data)),
@@ -385,7 +386,7 @@ test('programación (fase 13, 13.4): corridas con un reloj falso, postergación,
 });
 
 test('correlación (fase 15, 15.6): discrepancias derivadas al leer y su estado guardado por huella', () => {
-  const { repo, service } = setup();
+  const { repo, service } = setup({ fdbStaleDays: () => 30 });
   const net = service.createNetwork({ name: 'Correlación', client: null, location: null, notes: null });
   // Dos switches de muestra (sintéticos) que se ven por LLDP, con velocidades distintas en el enlace.
   const sw = (name, mac, otherMac, otherPort, speedMbps) => ({
@@ -441,6 +442,21 @@ test('correlación (fase 15, 15.6): discrepancias derivadas al leer y su estado 
   assert.equal(link.discrepancies[0].status, 'reviewed');
   assert.match(map.svg, /tm-mark-discrepancy/);
   assert.ok(map.model.links.every((l) => l.source), 'capa física: solo enlaces entre equipos');
+
+  // 15.6.3: Seguridad lista las discrepancias y da el hallazgo de velocidades mientras esté abierta o revisada.
+  let sec = service.getSecurity({ networkId: net.id });
+  assert.deepEqual(sec.discrepancies.map((x) => [x.kind, x.status]), [['link-speed-mismatch', 'reviewed']]);
+  const speed = sec.findings.find((f) => f.rule === 'link-speed-mismatch');
+  assert.equal(speed.fingerprint, d.fingerprint);
+  assert.equal(speed.certainty, 'confirmed', 'enlace corroborado');
+  assert.deepEqual([...speed.refs.devices].sort(), devs.map((x) => x.id).sort());
+  assert.equal(sec.rules['link-speed-mismatch'], 'Enlaces con velocidades distintas en las dos puntas');
+  assert.ok(sec.limitations.some((t) => /más de 30 día\(s\) es histórica/.test(t)), 'el umbral sale de la Configuración');
+  assert.equal(sw1.intel.fdbAge.staleDays, 30);
+  service.setDiscrepancyStatus({ networkId: net.id, fingerprint: d.fingerprint, status: 'false-positive', note: 'convertidor de medios' });
+  sec = service.getSecurity({ networkId: net.id });
+  assert.equal(sec.findings.find((f) => f.rule === 'link-speed-mismatch'), undefined, 'falsa: sin hallazgo');
+  assert.equal(sec.discrepancies[0].status, 'false-positive', 'la discrepancia se sigue listando');
 
 
   service.deleteNetwork({ id: net.id });

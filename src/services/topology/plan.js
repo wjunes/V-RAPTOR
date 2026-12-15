@@ -380,7 +380,7 @@ export function buildPlan({ network, proposal, simulation, segmentation, devices
       ...baseLimitations(snmp),
       ...simulation.limitations,
       'Los pasos y las pruebas son genéricos y neutrales respecto del fabricante: no reemplazan la revisión de quien conoce los equipos.',
-      ...(snmp?.available ? ['Los puertos de switch salen de la última lectura SNMP de la tabla de reenvío: un equipo pudo cambiar de puerto desde entonces. Verifique cada puerto en el lugar antes de cambiarlo.'] : []),
+      ...(snmp?.available ? [`Los puertos de switch salen de la última lectura SNMP de la tabla de reenvío: un equipo pudo cambiar de puerto desde entonces. Verifique cada puerto en el lugar antes de cambiarlo.${snmp.staleDays ? ` Una ubicación de una lectura de hace más de ${snmp.staleDays} día(s) es histórica y no se usa.` : ''}`] : []),
     ],
   };
 }

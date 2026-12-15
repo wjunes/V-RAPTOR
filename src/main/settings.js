@@ -9,7 +9,7 @@
  */
 import { readFileSync, renameSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { boolean, nullable, number, object, oneOf, optional, string } from '../core/validation.js';
+import { boolean, integer, nullable, number, object, oneOf, optional, string } from '../core/validation.js';
 
 export const THEMES = Object.freeze(['system', 'light', 'dark']);
 
@@ -26,6 +26,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   monitorNotifications: true,
   /** «Elaborado por» de la portada del informe para el cliente (fase 14). null = no se muestra. */
   reportAuthor: null,
+  /** Días tras los que una ubicación por la tabla de reenvío (SNMP) se considera histórica (fase 15, N-D7). */
+  fdbStaleDays: 7,
 });
 
 const speed = () => nullable(number({ min: 0.01, max: 100000 }));
@@ -52,6 +54,7 @@ export const validateSettingsPatch = object({
   contractedUploadMbps: optional(speed()),
   monitorNotifications: optional(boolean()),
   reportAuthor: optional(author()),
+  fdbStaleDays: optional(integer({ min: 1, max: 90 })),
 });
 
 /** Validador de todas las claves, incluidas las internas (para leer el archivo). */
@@ -63,6 +66,7 @@ const validateStored = object({
   iperf3Path: optional(nullable(string({ maxLength: 1024, pattern: iperfPathPattern() }))),
   monitorNotifications: optional(boolean()),
   reportAuthor: optional(author()),
+  fdbStaleDays: optional(integer({ min: 1, max: 90 })),
 });
 
 /** Valida un archivo leído de disco: descarta claves inválidas en lugar de fallar entero. */

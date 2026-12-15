@@ -36,6 +36,7 @@ import { createClient as defaultSnmpClient } from '../services/snmp/client.js';
 import { SNMP_LIMITS, runSnmp, runStatus, validateSnmpTargets } from '../services/snmp/run.js';
 import { applySnmp } from '../services/snmp/model.js';
 import { correlate } from '../services/intel/correlate.js';
+import { FDB_STALE_DAYS, staleDaysOf } from '../services/intel/forwarding.js';
 import { compareRuns as compareSnapshots, eventsFromComparison, snapshotRun } from '../services/topology/compare.js';
 import { checkNetwork, decideSchedule, nextRunAt, referenceGatewayMac, validateScheduleTiming } from '../services/topology/schedule.js';
 
@@ -100,6 +101,7 @@ export async function reverseLookup(ip, { timeoutMs }) {
  * @param {(o: { defaultName: string, format: string }) => Promise<string|null>} [deps.chooseSavePath]  diálogo de guardado
  * @param {(svg: string, size: { width: number, height: number }) => Promise<Buffer>} [deps.renderPng]
  * @param {(file: string, data: string|Buffer) => Promise<void>} [deps.writeFile]
+ * @param {() => number} [deps.fdbStaleDays]  umbral de antigüedad de la tabla de reenvío en días (Configuración, N-D7)
  */
 export function createTopologyService({
   exec,
@@ -121,11 +123,14 @@ export function createTopologyService({
   snmpCredentials = null,
   createSnmpClient = defaultSnmpClient,
   wifiRepo = null,
+  fdbStaleDays = () => FDB_STALE_DAYS.default,
 }) {
   const readNeighbors = testOverrides?.readNeighbors ?? createNeighborReader({ exec, platform });
   const pingOnce = createPingOnce({ exec, platform });
   const allowLoopback = Boolean(testOverrides?.allowLoopback);
   let running = null;
+  /** Umbral de antigüedad de la tabla de reenvío (N-D7), de la Configuración; 1 a 90 días. */
+  const staleDays = () => staleDaysOf(fdbStaleDays());
 
   async function analyze(scope) {
     const snapshot = await networkInfo.getSnapshot();
@@ -271,7 +276,7 @@ export function createTopologyService({
    * MAC por la tabla ARP, ubicación (switch y puerto) y VLAN observadas. Se calcula al leer; no se guarda.
    */
   function currentDevices(networkId) {
-    return applySnmp({ devices: repo.listDevices(networkId), readings: repo.listSnmpReadings(networkId) });
+    return applySnmp({ devices: repo.listDevices(networkId), readings: repo.listSnmpReadings(networkId), now: now().getTime(), staleDays: staleDays() });
   }
 
   /**
@@ -279,7 +284,7 @@ export function createTopologyService({
    * lógica y discrepancias, con el estado que el usuario les dio. Se calcula al leer.
    */
   function intelOf(networkId, devices) {
-    return correlate({ devices, readings: repo.listSnmpReadings(networkId), now: now().getTime(), statuses: repo.listDiscrepancyStatuses(networkId) });
+    return correlate({ devices, readings: repo.listSnmpReadings(networkId), now: now().getTime(), staleDays: staleDays(), statuses: repo.listDiscrepancyStatuses(networkId) });
   }
 
   function getIntel({ networkId }) {
@@ -345,7 +350,9 @@ export function createTopologyService({
     const runs = repo.listRuns(networkId);
     const isolationRuns = repo.listRuns(networkId, { kind: 'isolation', limit: 100 });
     const segmentation = analyzeSegmentation({ devices, runs, stored: repo.listSegments(networkId), ipMacs: repo.listIpMacs(networkId), snmp });
-    const findings = repo.syncFindings({ networkId, scope: 'current', runId: runs[0]?.id ?? null }, analyzeCurrentSecurity({ devices, segmentation, isolationRuns, runs, snmp, wifi: wifiInput(networkId) }));
+    // Correlación entre equipos (fase 15, 15.6.3): hallazgos de cada equipo leído, velocidades distintas y discrepancias.
+    const intel = snmp.available ? intelOf(networkId, base) : null;
+    const findings = repo.syncFindings({ networkId, scope: 'current', runId: runs[0]?.id ?? null }, analyzeCurrentSecurity({ devices, segmentation, isolationRuns, runs, snmp, wifi: wifiInput(networkId), intel }));
     const active = findings.filter((f) => f.status === 'open' || f.status === 'accepted');
     // Destinos sugeridos para la verificación: gateways, equipos críticos y de infraestructura del inventario.
     const suggestions = devices
@@ -360,6 +367,7 @@ export function createTopologyService({
       isolationRuns: isolationRuns.map((r) => ({ id: r.id, startedAt: r.startedAt, status: r.status, durationMs: r.durationMs, authorizedBy: r.authorizedBy, origin: r.details.origin, results: r.details.results ?? [], probes: r.details.probes ?? 0, total: r.details.total ?? 0 })),
       suggestions,
       rules: SECURITY_RULES,
+      discrepancies: intel?.discrepancies ?? [],
       defaults: { ports: [22, 53, 80, 443, 445, 3389, 8080, 8443], limits: ISOLATION_LIMITS },
       limitations: [
         'Los hallazgos de la red actual se basan en lo que se ve desde este equipo: relevamientos, segmentación y verificaciones de aislamiento.',
@@ -368,6 +376,9 @@ export function createTopologyService({
         snmp.available
           ? 'Los hallazgos SNMP salen de la última lectura de cada equipo consultado: la credencial con que respondió y las VLAN de su tabla de reenvío. La VLAN de gestión es la del segmento al que usted le indicó el uso «Administración» o «Gestión de infraestructura».'
           : 'Sin lecturas SNMP no se evalúan las VLAN observadas ni las credenciales SNMP de los equipos.',
+        snmp.available
+          ? `Los errores, el dúplex y los troncales salen de la última lectura de cada equipo; los contadores son acumulados desde su arranque. Las velocidades distintas y las discrepancias salen de comparar lecturas de equipos distintos, que pueden ser de fechas distintas. Una tabla de reenvío de más de ${staleDays()} día(s) es histórica.`
+          : null,
         runs.length ? null : 'No hay relevamientos de esta red: el análisis está vacío porque no hay datos, no porque no haya riesgos.',
       ].filter(Boolean),
     };
