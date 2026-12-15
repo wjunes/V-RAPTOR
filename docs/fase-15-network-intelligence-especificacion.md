@@ -518,7 +518,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | 15.7 ✔ | **Hecho** (2026-12-15), ver §17. Validación final, documentación y matriz de compatibilidad (`compatibilidad.md`); versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
 | 15.8 | Cliente HTTPS de solo lectura, credenciales de API, huellas TLS, servidor de prueba | 4, 5 (API) | 1.7.0 |
 | 15.9 | En tres sub-bloques (ver §17): 15.9.1 ✔ (consulta por API y adaptador de Junos), 15.9.2 ✔ (adaptador de FortiOS), 15.9.3 en dos sub-bloques: 15.9.3.1 ✔ (lo leído por API en el modelo unificado) y 15.9.3.2 ✔ (pantalla). API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
-| 15.10 | Análisis de firewall, aislamiento de invitados con sus cuatro capas, integración con el planificador y el informe | 12, §16 | 1.7.0 |
+| 15.10 | En tres sub-bloques (ver §17): 15.10.1 ✔ (análisis de las políticas), 15.10.2 (aislamiento de invitados), 15.10.3 (planificador, comparación, informe y exportaciones). Análisis de firewall, aislamiento de invitados con sus cuatro capas, integración con el planificador y el informe | 12, §16 | 1.7.0 |
 | 15.11 | Validación final; versión 1.7.0 | 13, 14 | 1.7.0 |
 
 Las APIs de los demás fabricantes (bloque 6 del pedido original) se especifican aparte cuando haya un equipo real de cada uno.
@@ -1180,3 +1180,87 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
   - **la credencial se elige por equipo**, no una para toda la consulta como en SNMP: un SRX y un FortiGate usan credenciales distintas;
   - **sin huella, el equipo se puede agregar igual:** el servicio lo deja `tls-not-pinned` sin enviar nada, y el panel lo avisa antes.
 - **Resultado:** `npm test` completo: 687 pruebas de unitarias e integración (682 pasan, 0 fallan, 5 se omiten, las mismas que antes) y las 2 de Electron, con la autoverificación, que incluye las verificaciones nuevas de la consulta por API. En la primera corrida, la verificación de fluidez de la interfaz marcó una pausa de 960 ms con el equipo cargado; al repetir la etapa de Electron pasó. **Pendiente:** la revisión visual del panel de consulta y de las consultas anteriores.
+
+### 15.10: plan y decisiones (aprobados el 2026-12-15)
+
+**Sin equipos reales.** Todo se valida con las muestras sintéticas de Junos y FortiOS. Lo que depende de cómo responde un equipo real queda «sin probar con equipo real» en la matriz de compatibilidad.
+
+**Sub-bloques** (cada uno se valida y se autoriza su commit antes de seguir):
+
+| Sub-bloque | Contenido |
+| --- | --- |
+| 15.10.1 | **Análisis de las políticas** (§6.5): módulo puro `intel/firewall.js`, zonas relacionadas con segmentos (F-D1), qué se evalúa y qué queda para revisar a mano (F-D2), tres reglas de Seguridad y la tabla de políticas en el inventario |
+| 15.10.2 | **Aislamiento de invitados con sus cuatro capas** (§9): módulo puro `topology/guest-isolation.js`, aislamiento entre clientes en el AP de FortiOS (F-D4), el DNS del origen en las verificaciones nuevas (F-D6), resultado por segmento (F-D5) y su sección en la pestaña Seguridad |
+| 15.10.3 | **Planificador, comparación, informe y exportaciones:** el plan con las zonas, las interfaces y las políticas leídas; la comparación de políticas entre dos consultas por API; el informe y las exportaciones con zonas, políticas y aislamiento; la anonimización de los nombres de zona y de política |
+
+**15.10.1, el análisis de las políticas:**
+
+- **Zona → segmento (F-D1):** una zona corresponde a un segmento si alguna de sus interfaces tiene una dirección leída dentro de la subred del segmento. El tipo del segmento sale del perfil que le asignó el usuario (invitados, usuarios, servidores críticos, gestión…). Una zona sin direcciones, o con direcciones fuera de los segmentos conocidos, queda «sin segmento» y sus políticas no se usan para las reglas de abajo.
+- **Qué se evalúa (F-D2):** solo lo que se afirma sin interpretar objetos. «Cualquiera» es `all` en las direcciones y `ALL` en los servicios de FortiOS, y `any` en Junos. Cualquier otro nombre es un objeto que no se leyó: la política se muestra y queda «revisar a mano» con el motivo (objetos de dirección o de servicio, NAT, acción que no es aceptar ni denegar). Nunca se supone el contenido de un objeto.
+- **Reglas nuevas de Seguridad** (con la estructura de 1.2.0, solo políticas habilitadas):
+  - `fw-guest-to-internal`: una política que acepta desde una zona de un segmento de invitados hacia una zona de un segmento interno, crítico o de gestión. Severidad alta. Certeza confirmada si origen y destino son «cualquiera»; probable si son objetos (no se sabe a qué direcciones llegan);
+  - `fw-any-any`: una política que acepta de cualquier origen a cualquier destino con cualquier servicio. Severidad media; alta si además va de invitados a interno;
+  - `fw-no-log`: una política que acepta y **dice** que no registra (`log: false`). Si la respuesta no lo dice (`null`), no se afirma nada. Severidad baja.
+- **Inventario,** en lo leído de un firewall: la tabla de zonas (interfaces y segmento) y la de políticas en su orden, con origen, destino, servicios, acción, estado, registro y la evaluación (evaluada, o revisar a mano y por qué).
+- **Los hallazgos de interfaces** (dúplex medio, errores) siguen saliendo solo de SNMP (15.9.3.1).
+- **«SNMP sin cifrado» (§9)** ya lo cubre la regla `snmp-v2c` de 1.3.0: no se agrega otra.
+
+**15.10.2, el aislamiento de invitados:** para cada segmento con un perfil de confianza «no confiable» (el de invitados u otro del usuario), cuatro capas que no se mezclan:
+
+| Capa | De dónde sale |
+| --- | --- |
+| Configuración observada | VLAN del segmento (indicada o vista en la tabla de reenvío), zonas que le corresponden (F-D1) y políticas leídas desde esa zona: hacia segmentos internos, críticos y de gestión; DNS y DHCP permitidos; aislamiento entre clientes del SSID en el AP, si la API lo informa (F-D4) |
+| Configuración inferida | Lo que se deduce, dicho como inferido: por ejemplo, «el firewall tiene interfaces en las dos subredes, así que el tráfico pasa por sus políticas», o «no hay ruta conocida entre los dos segmentos» |
+| Política recomendada | La del perfil de invitados del planificador (solo Internet, DHCP y DNS, aislamiento entre clientes) o, si hay una propuesta aceptada, sus reglas desde ese segmento |
+| Prueba activa | La última verificación de aislamiento (T-D7) desde un origen no confiable cuya subred es la del segmento, o «sin prueba» |
+
+- **Qué revisa:** invitados hacia servidores, gestión y redes críticas; DNS y DHCP; aislamiento entre clientes en el AP; si los invitados usan un DNS interno (F-D6).
+- **Resultado por segmento (F-D5):** «no aislado (verificado)», «aislado para lo probado (verificado)», «la configuración permite acceso interno, sin prueba», «configuración compatible con aislamiento, sin prueba», «la configuración y la prueba no coinciden» o «sin datos». **Sin prueba activa nunca dice aislado** (§9).
+- **Pantalla:** sección «Aislamiento de invitados» en la pestaña Seguridad, con las cuatro capas por segmento, cada dato con su fuente y su fecha, y el acceso a la verificación de aislamiento.
+
+**15.10.3, el resto:**
+
+- **Plan (sin comandos, N-D6):** para cada segmento propuesto, las interfaces y zonas del firewall leído que hoy atienden su subred, y una verificación previa por cada política leída que contradice la matriz (por ejemplo, «la política 7 acepta de invitados a servidores: revisarla antes de aplicar»). Los nombres son los del equipo.
+- **Comparación (fase 13):** entre dos consultas por API del mismo equipo, políticas agregadas, quitadas y cambiadas (acción, estado, origen, destino o servicios), por su identificador o, si no tiene, por su nombre. Informativa, como la de 15.6.4.
+- **Informe y exportaciones:** tablas de zonas, de políticas con su evaluación y del aislamiento de invitados con las cuatro capas. La anonimización quita además los nombres de zona y de política (§9).
+
+**Decisiones para aprobar:**
+
+| # | Decisión propuesta | Recomendación |
+| --- | --- | --- |
+| F-D1 | **Zona → segmento por las direcciones leídas** de sus interfaces dentro de la subred del segmento. El nombre de la zona («guest», «invitados») no se usa para decidir | Sí: el nombre es una convención, no un dato |
+| F-D2 | **«Cualquiera» solo con los valores literales** (`all` y `ALL` en FortiOS, `any` en Junos). Los demás objetos no se leen ni se interpretan: «revisar a mano» | Sí (§6.5) |
+| F-D3 | **Credencial con permiso de escritura: queda para cuando haya un equipo real.** Detectarlo exige leer la configuración de usuarios o perfiles con rutas que no se pudieron verificar: la referencia de FortiOS pide una cuenta de Fortinet, y no se encontró documentada una RPC de Junos que informe el permiso del propio usuario. Una ruta supuesta podría dar un «solo lectura» falso. La regla queda documentada como pendiente y la guía sigue pidiendo un usuario o token de solo lectura | Sí: mejor pendiente que un dato no verificado |
+| F-D4 | **Una ruta GET nueva en FortiOS:** `/api/v2/cmdb/wireless-controller/vap` (los SSID de los AP administrados, con su VLAN y el aislamiento entre clientes, `intra-vap-privacy`), marcada «a verificar con un FortiGate real». Con 404 queda «No soportada», sin romper la lectura. La lista de FortiSwitch y FortiAP administrados no se lee en 1.7.0, porque el análisis no la usa | Sí |
+| F-D5 | **Resultados del aislamiento** con los seis estados de arriba; «aislado» solo con prueba activa | Sí (§9) |
+| F-D6 | **DNS del origen:** las verificaciones de aislamiento nuevas guardan los servidores DNS que usaba este equipo en ese momento. Si uno está en un segmento interno, se informa como dependencia. Las verificaciones anteriores dicen «no registrado» | Sí: muestra qué DNS reciben los invitados sin leer el DHCP |
+
+**Pruebas:**
+
+- unitarias: zona → segmento, la evaluación de cada política (literales, objetos, NAT, acción desconocida, registro `null`), las tres reglas, las cuatro capas y cada resultado del aislamiento, la ruta de los SSID de FortiOS con su muestra sintética, la comparación de políticas y la anonimización;
+- de integración: la consulta a FortiOS con la ruta nueva (y con 404), y `getSecurity` con un FortiGate de muestra que acepta de invitados a servidores;
+- autoverificación de Electron: la tabla de políticas, la regla `fw-guest-to-internal` en Seguridad y la sección de aislamiento.
+
+### 15.10.1 (2026-12-15)
+
+- **Análisis** (`intel/firewall.js`, puro): `analyzeFirewall` y `analyzeFirewalls` sobre los equipos de la correlación, con los segmentos de la segmentación y la confianza de sus perfiles:
+  - **zona → segmento (F-D1):** por las direcciones de las interfaces de la zona dentro de la subred del segmento. Valen las que dio la API con el firewall (`firewall.addresses`, nuevo en el modelo unificado) y las del modelo (SNMP por índice, API por nombre), sin repetir. El nombre de la zona no se usa;
+  - **origen y destino de una política:** una zona, una interfaz (FortiOS usa `srcintf` y `dstintf`, que pueden ser interfaces) o «cualquier zona» (la interfaz `any` de FortiOS, o una política global de Junos sin zonas). Un nombre que no es zona ni interfaz queda como desconocido;
+  - **evaluación (F-D2):** «cualquiera» es el valor literal (`all`, `any`, `any-ipv4`, `any-ipv6` en direcciones; `all` o `any` en servicios, sin distinguir mayúsculas). Quedan **para revisar a mano**, con el motivo: objetos de dirección de origen o de destino, objetos de servicio, NAT, una acción que no es aceptar ni denegar y las zonas sin segmento conocido;
+  - **sin efecto:** una política que queda cubierta por una denegación anterior, habilitada, con todo «cualquiera» y con las mismas zonas o «cualquier zona». Es lo único del orden que se evalúa.
+- **Reglas de Seguridad** (`security.js`, `firewallFindings`), solo con políticas habilitadas que aceptan y tienen efecto:
+  - `fw-guest-to-internal` (alta): de un segmento no confiable a uno interno, crítico o de gestión. Confirmada con origen y destino «cualquiera» y zonas explícitas; probable con objetos o con «cualquier zona». Lo no evaluado va a las limitaciones;
+  - `fw-any-any` (media, confirmada): todo «cualquiera» hacia cualquier zona o hacia un segmento interno, crítico, de gestión o restringido. **La salida a Internet** (destino sin segmento conocido) **no se marca**, y si ya es `fw-guest-to-internal` no se repite;
+  - `fw-no-log` (baja, confirmada): la respuesta dice `log: false`. Con `null` no se afirma nada.
+  - `getSecurity` pasa los perfiles; la huella es `<regla>:<IP>:<id, nombre u orden de la política>`.
+- **Inventario:** «Ver lo leído» suma las tablas **Zonas** (interfaces con sus direcciones y el segmento) y **Políticas** (orden, nombre e id, zonas, direcciones, servicios, acción, estado, registro y evaluación con el motivo). Las etiquetas están duplicadas en `renderer/js/lib/labels.js` (`FW_ACTION`, `FW_EVALUATION`, `FW_UNEVALUATED`) y una prueba exige que coincidan con las del servicio.
+- **Precisiones:**
+  - **las reglas que dependen de los segmentos** (`fw-guest-to-internal` y `fw-any-any`) necesitan que el usuario haya indicado el uso de cada segmento en Segmentación. Sin eso solo sale `fw-no-log`;
+  - **un perfil propio** con confianza «no confiable» cuenta como invitados, igual que el de invitados;
+  - **la correlación** devuelve ahora las direcciones de cada equipo (`addresses`), para relacionar las zonas.
+- **Muestras:** sin cambios en `tests/fixtures/api/`. La prueba de integración y la autoverificación agregan en memoria una política sintética que acepta de invitados a la LAN sin registrar (id 99).
+- **Pruebas:**
+  - unitarias, `tests/unit/intel-firewall.test.js` (8 pruebas): zona → segmento (también con las direcciones de la API y sin usar el nombre), origen o destino como interfaz, «cualquier zona» y nombres desconocidos, la evaluación de cada aspecto, las políticas sin efecto, las tres reglas con su certeza, un perfil propio no confiable, las muestras de FortiOS y Junos por la correlación (sin hallazgos tal cual; con la política agregada antes o después de la que deniega) y las etiquetas del renderer;
+  - de integración, en `tests/integration/api-run.test.js`: una consulta a un FortiGate de muestra con la política agregada; sin segmentos solo sale `fw-no-log`, y con la oficina y los invitados declarados, también `fw-guest-to-internal` confirmada;
+  - autoverificación de Electron: la tabla de zonas y la de políticas en «Ver lo leído», en su orden y con su evaluación; al final, con los dos segmentos declarados, los dos hallazgos en Seguridad. El FortiGate de muestra tiene ahora 6 políticas.
+- **Resultado:** `npm test` completo: 696 pruebas de unitarias e integración (691 pasan, 0 fallan, 5 se omiten, las mismas que antes) y las 2 de Electron, con la autoverificación (168 verificaciones). Una corrida anterior de la etapa de Electron se cortó a los 150 s por el entorno; repetida a mano terminó en 61 s con todo aprobado, y en `npm test` también pasó. **Pendiente:** la revisión visual de las tablas de zonas y políticas.

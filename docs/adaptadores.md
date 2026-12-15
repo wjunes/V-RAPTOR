@@ -143,7 +143,7 @@ Las consultas hechas antes de 1.6.0 no tienen ese campo: se leen igual y se inte
   - identificación: la API como fuente confirmada, después de SNMP (§7);
   - cada interfaz suma `zone`, `role`, `vlan`, `source` (`snmp`, `snmp+api` o `api`) y `apiFields` (qué completó la API). Se unen por índice SNMP o por nombre; lo de SNMP manda;
   - direcciones, vecinos, rutas, ARP y reenvío salen de la API solo si SNMP no los leyó con datos; si no, la ruta de la API queda como fuente adicional en `provenance`;
-  - `firewall`: `{ zones, policies, sources }`, tal cual y en su orden. La función `firewall` se suma al equipo;
+  - `firewall`: `{ zones, policies, sources, addresses }`, tal cual y en su orden. `addresses` (desde 15.10.1) son las direcciones de las interfaces según la propia API, aunque el bloque de direcciones salga de SNMP: con ellas se relacionan las zonas con los segmentos. La función `firewall` se suma al equipo;
   - con la lectura SNMP en null, el modelo sale solo de la API, con el adaptador que respondió;
   - los hallazgos (`findings`) siguen saliendo solo de lo leído por SNMP.
 

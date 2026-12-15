@@ -15,6 +15,9 @@
  * - Correlación (fase 15, bloque 15.6.3): los hallazgos de cada equipo leído (errores, dúplex
  *   medio, troncales sin vecino; intel/findings.js) y las velocidades distintas en las dos puntas
  *   de un enlace, que salen de la discrepancia de la correlación mientras esté abierta o revisada.
+ * - Firewall (fase 15, bloque 15.10.1): las políticas leídas por API, con las zonas relacionadas con
+ *   los segmentos por las direcciones de sus interfaces (intel/firewall.js). Solo lo que se afirma
+ *   sin interpretar objetos (§6.5).
  * - Propuesta: sale del documento (bloque 6) y de los perfiles. Lo que dice el documento está
  *   confirmado (es el diseño); si se cumplirá en la red, no se sabe hasta implementarlo.
  */
@@ -24,6 +27,7 @@ import { SERVICES } from './planner.js';
 import { mapLimit } from './discovery.js';
 import { localDay } from '../../core/dates.js';
 import { INTEL_RULES } from '../intel/findings.js';
+import { UNEVALUATED, analyzeFirewalls, guestSegments, internalSegments, isActivePermit } from '../intel/firewall.js';
 
 /** Reglas de hallazgos, con su nombre para la interfaz. */
 export const SECURITY_RULES = Object.freeze({
@@ -53,6 +57,9 @@ export const SECURITY_RULES = Object.freeze({
   'wifi-unknown-bssid-own-ssid': 'Punto de acceso desconocido con un SSID propio',
   ...INTEL_RULES,
   'link-speed-mismatch': 'Enlaces con velocidades distintas en las dos puntas',
+  'fw-guest-to-internal': 'Política de firewall que permite de invitados a redes internas',
+  'fw-any-any': 'Política de firewall que permite todo',
+  'fw-no-log': 'Política de firewall que permite sin registrar',
 });
 
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
@@ -206,8 +213,9 @@ function isolationFindings(isoRuns) {
  *   segmentation: resultado de analyzeSegmentation · isolationRuns: corridas kind = 'isolation'
  *   wifi (fase 14): { ssids, scans, approvals, history } (ver wifiFindings)
  *   intel (fase 15): resultado de intel/correlate.js, o null sin lecturas SNMP (ver intelFindings)
+ *   profiles (15.10.1): perfiles de segmento, para la confianza de cada segmento en el análisis del firewall
  */
-export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRuns = [], runs = [], snmp = null, wifi = null, intel = null }) {
+export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRuns = [], runs = [], snmp = null, wifi = null, intel = null, profiles = [] }) {
   const out = [];
   const byId = new Map(devices.map((d) => [d.id, d]));
   const lastRunDate = new Map(runs.map((r) => [r.id, r.startedAt]));
@@ -297,6 +305,7 @@ export function analyzeCurrentSecurity({ devices = [], segmentation, isolationRu
   if (wifi) out.push(...wifiFindings(wifi, { guestIsolated: guestIsolationVerified(isolation) }));
   if (snmp?.available) out.push(...snmpFindings({ devices, segmentation, snmp }));
   if (intel) out.push(...intelFindings(intel));
+  if (intel) out.push(...firewallFindings(analyzeFirewalls(intel, { segments: segmentation.segments ?? [], profiles })));
   out.push(...monitorFindings({ devices, segmentation }));
   return sortFindings(out);
 }
@@ -502,6 +511,110 @@ export function intelFindings(intel) {
         refs: ids.length ? { devices: ids } : {},
       }),
     );
+  }
+  return out;
+}
+
+/* ---------- Firewall (fase 15, bloque 15.10.1, §6.5) ---------- */
+
+const TRUST_TEXT = { untrusted: 'no confiable', restricted: 'restringido', internal: 'interno', critical: 'crítico', management: 'de gestión' };
+const segText = (s) => `${s.name ? `${s.name} (${s.cidr})` : s.cidr}${s.trust ? `, ${TRUST_TEXT[s.trust] ?? s.trust}` : ''}`;
+const sideText = (names, side) => (side.any ? 'cualquier zona' : names.length ? names.join(', ') : 'sin zona');
+const valuesText = (list) => (list.length ? list.join(', ') : '—');
+const policyName = (p) => `${p.name ? `«${p.name}»` : 'sin nombre'}${p.id !== null ? ` (id ${p.id})` : ''}`;
+
+/** Evidencias comunes de una política: cómo se leyó y qué tiene. */
+function policyEvidence(fw, p) {
+  return [
+    `Política ${p.order ?? '¿?'} de ${fw.name ?? fw.ip}${fw.vdom ? ` (VDOM ${fw.vdom})` : ''}, leída por API el ${dateOf(fw.observedAt)}${fw.analysis.sources.length ? ` (${fw.analysis.sources.join(', ')})` : ''}.`,
+    `De ${sideText(p.fromZones, p.from)} a ${sideText(p.toZones, p.to)}${p.global ? ' (política global)' : ''}; acción ${p.vendorAction ?? p.action ?? '¿?'}.`,
+    `Origen: ${valuesText(p.sources)}. Destino: ${valuesText(p.destinations)}. Servicios: ${valuesText(p.services)}.`,
+  ];
+}
+
+/** Lo que queda sin evaluar de una política, como limitación. */
+function unevaluatedText(p) {
+  const list = p.unevaluated.filter((k) => k !== 'zones').map((k) => UNEVALUATED[k]);
+  return list.length ? ` No se evaluaron (revisar a mano): ${list.join(', ')}.` : '';
+}
+
+/**
+ * Hallazgos de las políticas leídas (§6.5). Solo políticas habilitadas que aceptan y no están
+ * cubiertas por una denegación anterior.
+ * - fw-guest-to-internal: de una zona de un segmento no confiable a una de un segmento interno,
+ *   crítico o de gestión. Confirmada con origen y destino «cualquiera» literales; probable con objetos.
+ * - fw-any-any: origen, destino y servicios «cualquiera» literales, hacia cualquier zona o hacia una
+ *   de un segmento interno, crítico, de gestión o restringido. La salida a Internet no se marca.
+ * - fw-no-log: la respuesta dice que no registra (log: false); null no se afirma.
+ */
+export function firewallFindings(firewalls) {
+  const out = [];
+  for (const fw of firewalls ?? []) {
+    const refs = fw.deviceId ? { devices: [fw.deviceId] } : {};
+    for (const p of fw.analysis.policies) {
+      if (!isActivePermit(p)) continue;
+      const fp = `${fw.ip}:${p.key}`;
+      const guests = guestSegments(p.from);
+      const internal = internalSegments(p.to);
+      const guestToInternal = guests.length > 0 && internal.length > 0;
+      if (guestToInternal) {
+        const literal = p.any.sources && p.any.destinations && !p.from.any && !p.to.any;
+        out.push(
+          finding({
+            rule: 'fw-guest-to-internal',
+            fingerprint: `fw-guest-to-internal:${fp}`,
+            title: `La política ${policyName(p)} de ${fw.name ?? fw.ip} permite de invitados a redes internas`,
+            description: `Una política habilitada acepta tráfico desde ${guests.map(segText).join(', ')} hacia ${internal.map(segText).join(', ')}.${p.any.services ? ' Con cualquier servicio.' : ` Con los servicios ${valuesText(p.services)}.`}`,
+            evidence: [
+              ...policyEvidence(fw, p),
+              `Las zonas se relacionaron con los segmentos por las direcciones de sus interfaces (${[...guests, ...internal].map((s) => s.cidr).join(', ')}).`,
+              ...(p.from.any || p.to.any ? ['La política vale para cualquier zona: incluye las de los dos segmentos.'] : []),
+            ],
+            severity: 'high',
+            certainty: literal ? 'confirmed' : 'probable',
+            impact: 'Un equipo de la red de invitados puede llegar a equipos internos: es justo lo que la separación de invitados busca impedir.',
+            recommendation: 'Quitar la política, o limitarla a los destinos y servicios que los invitados necesitan de verdad (normalmente ninguno interno), y repetir la verificación de aislamiento desde la red de invitados.',
+            limitations: `El uso de cada segmento es el que indicó el usuario. Lo leído es la configuración: si el tráfico pasa de verdad lo dice la verificación de aislamiento.${literal ? '' : ' Con objetos de dirección o con «cualquier zona» no se sabe a qué direcciones alcanza.'}${unevaluatedText(p)}`,
+            refs,
+          }),
+        );
+      }
+      const anyToSensitive = p.to.any || p.to.segments.some((s) => ['internal', 'critical', 'management', 'restricted'].includes(s.trust));
+      if (!guestToInternal && p.any.sources && p.any.destinations && p.any.services && anyToSensitive) {
+        out.push(
+          finding({
+            rule: 'fw-any-any',
+            fingerprint: `fw-any-any:${fp}`,
+            title: `La política ${policyName(p)} de ${fw.name ?? fw.ip} permite todo`,
+            description: `Una política habilitada acepta cualquier origen, cualquier destino y cualquier servicio de ${sideText(p.fromZones, p.from)} a ${sideText(p.toZones, p.to)}${p.to.segments.length && !p.to.any ? ` (${p.to.segments.map(segText).join(', ')})` : ''}.`,
+            evidence: policyEvidence(fw, p),
+            severity: 'medium',
+            certainty: 'confirmed',
+            impact: 'Una política que permite todo hacia una red interna anula la separación entre segmentos: cualquier equipo del origen llega a cualquier servicio del destino.',
+            recommendation: 'Reemplazarla por políticas con los destinos y servicios que se necesitan, cada una con su justificación (la matriz del Planificador sirve de guía).',
+            limitations: `Se afirma por los valores literales «cualquiera» de la política. Una política así hacia Internet (salida) no se marca.${unevaluatedText(p)}`,
+            refs,
+          }),
+        );
+      }
+      if (p.log === false) {
+        out.push(
+          finding({
+            rule: 'fw-no-log',
+            fingerprint: `fw-no-log:${fp}`,
+            title: `La política ${policyName(p)} de ${fw.name ?? fw.ip} permite sin registrar`,
+            description: 'Una política habilitada acepta tráfico y la respuesta del equipo dice que no lo registra.',
+            evidence: policyEvidence(fw, p),
+            severity: 'low',
+            certainty: 'confirmed',
+            impact: 'Sin registro no queda rastro de lo que pasó por esa política: no se puede investigar un incidente.',
+            recommendation: 'Activar el registro del tráfico permitido en la política, al menos en las que llegan a redes internas, críticas o de gestión.',
+            limitations: 'Solo se informa cuando la respuesta dice que no registra; si no lo dice, no se afirma nada.',
+            refs,
+          }),
+        );
+      }
+    }
   }
   return out;
 }

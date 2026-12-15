@@ -406,6 +406,9 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
   }
   const firewall = apiFirewall(ad);
   if (firewall) {
+    // Direcciones de las interfaces según la propia API (15.10.1): relacionan las zonas con los segmentos
+    // aunque el bloque de direcciones salga de SNMP (A-D2).
+    firewall.addresses = Array.isArray(ad.interfaces) ? apiAddresses(ad.interfaces, apiByName).map((x) => ({ ip: x.ip, prefix: x.prefix, interface: x.interface })) : [];
     functions.push('firewall');
     apiUse.firewall = { from: firewall.sources, used: true };
   }

@@ -266,3 +266,37 @@ test('consulta por API de un FortiGate (15.9.2): token, VDOM en cada petición, 
     await s.srv.close();
   }
 });
+
+test('Seguridad con un FortiGate de muestra (15.10.1): una política que acepta de invitados a la LAN da hallazgos', async () => {
+  const s = await setup();
+  s.srv.setRoute(JUNOS_ROUTES.software, null);
+  const routes = fortiRoutes();
+  // Muestra sintética: una política agregada al principio, que acepta de invitados a la LAN sin registrar.
+  const policies = routes[FORTIOS_ROUTES.policies];
+  const extra = { policyid: 99, name: 'invitados-a-lan-permitido', status: 'enable', srcintf: [{ name: 'zona-invitados' }], dstintf: [{ name: 'lan' }], srcaddr: [{ name: 'all' }], dstaddr: [{ name: 'all' }], service: [{ name: 'ALL' }], action: 'accept', logtraffic: 'disable', nat: 'disable', schedule: 'always' };
+  routes[FORTIOS_ROUTES.policies] = { ...policies, results: [extra, ...policies.results] };
+  for (const [p, body] of Object.entries(routes)) s.srv.setRoute(p, body);
+  try {
+    const fw = s.creds.create({ networkId: s.networkId, name: 'FortiGate lectura', port: s.srv.port, credential: { adapter: 'fortinet', kind: 'token', secret: TOKEN } });
+    const started = await s.service.startApi({ networkId: s.networkId, targets: [{ ip: '127.0.0.1', credentialId: fw.id }], authorization: AUTH });
+    assert.equal((await s.finished(started.jobId)).status, 'completed');
+
+    // Sin segmentos con su uso, la zona no se relaciona con nada: solo «permite sin registrar», que no depende de ellos.
+    const rules = () => s.service.getSecurity({ networkId: s.networkId }).findings.filter((f) => f.rule.startsWith('fw-')).map((f) => [f.rule, f.certainty, f.fingerprint]);
+    assert.deepEqual(rules(), [['fw-no-log', 'confirmed', 'fw-no-log:127.0.0.1:id:99']]);
+
+    // Con la oficina (usuarios) y los invitados declarados: la política da los dos hallazgos.
+    s.service.saveSegment({ networkId: s.networkId, cidr: '192.168.10.0/24', name: 'Oficina', gateway: '192.168.10.1', profileKey: 'users' });
+    s.service.saveSegment({ networkId: s.networkId, cidr: '192.168.20.0/24', name: 'Invitados', gateway: '192.168.20.1', profileKey: 'guests' });
+    assert.deepEqual(rules(), [
+      ['fw-guest-to-internal', 'confirmed', 'fw-guest-to-internal:127.0.0.1:id:99'],
+      ['fw-no-log', 'confirmed', 'fw-no-log:127.0.0.1:id:99'],
+    ]);
+    const g = s.service.getSecurity({ networkId: s.networkId }).findings.find((f) => f.rule === 'fw-guest-to-internal');
+    assert.equal(g.severity, 'high');
+    assert.match(g.description, /Invitados \(192\.168\.20\.0\/24\), no confiable/);
+    assert.ok(g.evidence.some((e) => e.includes('VDOM root')));
+  } finally {
+    await s.srv.close();
+  }
+});

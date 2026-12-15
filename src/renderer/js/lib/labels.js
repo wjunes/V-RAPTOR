@@ -440,6 +440,22 @@ export const PORT_MODE = Object.freeze({ access: 'Acceso', trunk: 'Troncal', rou
 /** Campos de identificación (services/intel/identify.js). */
 export const IDENTITY_FIELD = Object.freeze({ vendor: 'Fabricante', model: 'Modelo', firmware: 'Firmware', os: 'Sistema', serial: 'Número de serie' });
 
+/** Acción de una política de firewall (services/intel/firewall.js, 15.10.1). [texto, tono] */
+export const FW_ACTION = Object.freeze({ permit: ['Acepta', 'warn'], deny: ['Deniega', 'ok'] });
+
+/** Evaluación de una política (F-D2). [texto, tono] */
+export const FW_EVALUATION = Object.freeze({ evaluated: ['Evaluada', 'ok'], manual: ['Revisar a mano', 'warn'] });
+
+/** Aspectos de una política que quedan sin evaluar (UNEVALUATED de services/intel/firewall.js). */
+export const FW_UNEVALUATED = Object.freeze({
+  sources: 'objetos de dirección de origen',
+  destinations: 'objetos de dirección de destino',
+  services: 'objetos de servicio',
+  nat: 'NAT',
+  action: 'acción que no es aceptar ni denegar',
+  zones: 'zonas sin segmento conocido',
+});
+
 /** Tipos de discrepancia (§8.3). */
 export const DISCREPANCY_KIND = Object.freeze({
   'neighbor-port-mismatch': 'Vecino y tabla de reenvío en puertos distintos',

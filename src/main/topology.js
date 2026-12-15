@@ -26,6 +26,7 @@ import { DEFAULT_LIMITS, runDiscovery } from '../services/topology/discovery.js'
 import { DISCOVERY_PORTS } from '../services/topology/classify.js';
 import { buildTopologyModel, layoutTopology, renderTopologySvg } from '../services/topology/map.js';
 import { analyzeSegmentation, containerLabel, deriveSegments, validateSegmentInput } from '../services/topology/segmentation.js';
+import { analyzeFirewalls } from '../services/intel/firewall.js';
 import { ISOLATION_LIMITS, SECURITY_RULES, analyzeCurrentSecurity, analyzeProposalSecurity, runIsolation, summarize, validateIsolationTargets } from '../services/topology/security.js';
 import { simulateProposal } from '../services/topology/simulation.js';
 import { ANONYMOUS_NETWORK, anonymize, buildArchitecture, buildPlan, proposalTables } from '../services/topology/plan.js';
@@ -366,7 +367,7 @@ export function createTopologyService({
     const segmentation = analyzeSegmentation({ devices, runs, stored: repo.listSegments(networkId), ipMacs: repo.listIpMacs(networkId), snmp });
     // Correlación entre equipos (fase 15, 15.6.3): hallazgos de cada equipo leído, velocidades distintas y discrepancias.
     const intel = hasReadings(networkId, snmp) ? intelOf(networkId, base) : null;
-    const findings = repo.syncFindings({ networkId, scope: 'current', runId: runs[0]?.id ?? null }, analyzeCurrentSecurity({ devices, segmentation, isolationRuns, runs, snmp, wifi: wifiInput(networkId), intel }));
+    const findings = repo.syncFindings({ networkId, scope: 'current', runId: runs[0]?.id ?? null }, analyzeCurrentSecurity({ devices, segmentation, isolationRuns, runs, snmp, wifi: wifiInput(networkId), intel, profiles: listProfiles() }));
     const active = findings.filter((f) => f.status === 'open' || f.status === 'accepted');
     // Destinos sugeridos para la verificación: gateways, equipos críticos y de infraestructura del inventario.
     const suggestions = devices
@@ -1083,9 +1084,11 @@ export function createTopologyService({
     const intel = hasReadings(networkId, snmp) ? new Map(intelOf(networkId, base).devices.filter((x) => x.deviceId !== null).map((x) => [x.deviceId, x])) : new Map();
     const derived = deriveSegments({ devices, runs: repo.listRuns(networkId), stored: repo.listSegments(networkId) });
     const containers = new Map([...derived.segments.values()].map((s) => [s.id, { ...s, kind: 'segment' }]).concat([...derived.groups.values()].map((g) => [g.id, g])));
+    // Zonas y políticas de cada firewall leído por API, con los segmentos (15.10.1).
+    const firewalls = intel.size ? new Map(analyzeFirewalls({ devices: [...intel.values()] }, { segments: [...derived.segments.values()], profiles: listProfiles() }).map((x) => [x.deviceId, x.analysis])) : new Map();
     return devices.map((d) => {
       const c = containers.get(derived.assignment.get(d.id));
-      return { ...d, segmentId: c?.id ?? null, segmentLabel: c ? containerLabel(c) : null, vlanId: c?.vlanId ?? null, intel: inventoryIntel(intel.get(d.id)) };
+      return { ...d, segmentId: c?.id ?? null, segmentLabel: c ? containerLabel(c) : null, vlanId: c?.vlanId ?? null, intel: inventoryIntel(intel.get(d.id), firewalls.get(d.id) ?? null) };
     });
   }
 
@@ -1611,14 +1614,25 @@ export function intelAliases(devices) {
   return [...[...serials].map((x) => [x, '[número de serie]']), ...[...descriptions].filter((x) => !names.has(x.toLowerCase())).map((x) => [x, '[descripción]'])];
 }
 
-function inventoryIntel(x) {
+/** Zonas y políticas analizadas para la interfaz (15.10.1): tal cual, con su evaluación. */
+function firewallView(a) {
+  if (!a) return null;
+  const seg = (s) => ({ cidr: s.cidr, name: s.name, trust: s.trust });
+  const side = (x) => ({ any: x.any, refs: x.refs, segments: x.segments.map(seg) });
+  return {
+    zones: a.zones.map((z) => ({ name: z.name, interfaces: z.interfaces, segments: z.segments.map(seg) })),
+    policies: a.policies.map((p) => ({ ...p, from: side(p.from), to: side(p.to) })),
+  };
+}
+
+function inventoryIntel(x, fwAnalysis = null) {
   if (!x) return null;
   return {
     observedAt: x.observedAt,
     adapter: x.adapter ? { id: x.adapter.id, name: x.adapter.name, fallback: x.adapter.fallback ?? null } : null,
     // Qué lecturas dieron el modelo (15.9.3.1): SNMP, API o las dos.
     readings: x.readings ?? null,
-    firewall: x.firewall ? { zones: x.firewall.zones?.length ?? null, policies: x.firewall.policies?.length ?? null, sources: x.firewall.sources } : null,
+    firewall: x.firewall ? { zones: x.firewall.zones?.length ?? null, policies: x.firewall.policies?.length ?? null, sources: x.firewall.sources, analysis: firewallView(fwAnalysis) } : null,
     vendor: x.vendor,
     model: x.model,
     firmware: x.firmware,

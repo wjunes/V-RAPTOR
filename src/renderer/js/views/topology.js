@@ -21,7 +21,7 @@ import { el } from '../dom.js';
 import { errorState, infoAlert } from '../components/states.js';
 import { metricCard, toneBadge } from '../components/metric-card.js';
 import { formatDateTime, formatMs, vlanRanges } from '../lib/format.js';
-import { CERTAINTY, CHANGE_KIND, CRITICALITY, DEVICE_TYPE, DISCOVERY_STAGE, SNMP_VERSION, TEST_STATUS, labelOf, toneOf, portsText, CAPABILITY, CAPABILITY_STATE, IDENTITY_FIELD, INTERFACE_CLASS, PORT_MODE } from '../lib/labels.js';
+import { CERTAINTY, CHANGE_KIND, CRITICALITY, DEVICE_TYPE, DISCOVERY_STAGE, SNMP_VERSION, TEST_STATUS, labelOf, toneOf, portsText, CAPABILITY, CAPABILITY_STATE, IDENTITY_FIELD, INTERFACE_CLASS, PORT_MODE, FW_ACTION, FW_EVALUATION, FW_UNEVALUATED, TRUST_LEVEL } from '../lib/labels.js';
 import { createMapPanel } from './topology-map.js';
 import { createSegmentsPanel } from './topology-segments.js';
 import { createPlannerPanel } from './topology-planner.js';
@@ -574,7 +574,7 @@ export async function render({ signal }) {
         el('dt', { text: 'Lecturas' }),
         el('dd', { text: [x.readings?.snmp ? `SNMP del ${formatDateTime(x.readings.snmp.observedAt)}` : 'sin lectura SNMP', api ? `API del ${formatDateTime(api.observedAt)}${api.version ? ` (versión ${api.version})` : ''}${api.vdom ? `, VDOM ${api.vdom}` : ''}${api.status === 'partial' ? ', lectura parcial' : ''}` : 'sin consulta por API'].join(' · ') }),
         fw ? el('dt', { text: 'Firewall (API)' }) : null,
-        fw ? el('dd', { text: `${fw.zones != null ? `${fw.zones} zona(s)` : 'zonas sin leer'} · ${fw.policies != null ? `${fw.policies} política(s)` : 'políticas sin leer'}. El análisis de las políticas llega en una versión próxima.` }) : null,
+        fw ? el('dd', { text: `${fw.zones != null ? `${fw.zones} zona(s)` : 'zonas sin leer'} · ${fw.policies != null ? `${fw.policies} política(s)` : 'políticas sin leer'}${fw.sources?.length ? ` (${fw.sources.join(', ')})` : ''}.` }) : null,
       ),
       caps.length
         ? el(
@@ -590,6 +590,45 @@ export async function render({ signal }) {
           )
         : null,
       x.fdbAge?.historical ? el('p', { class: 'field-hint', text: `La tabla de reenvío de esta lectura tiene ${x.fdbAge.ageDays} día(s): sus ubicaciones son históricas.` }) : null,
+      ...firewallTables(fw?.analysis),
+    ];
+  }
+
+  /**
+   * Zonas y políticas leídas por API, con su evaluación (15.10.1, §6.5). Las políticas se listan tal
+   * cual, en su orden; lo que no se evalúa queda «Revisar a mano» con el motivo.
+   */
+  function firewallTables(a) {
+    if (!a) return [];
+    const segText = (list) => (list.length ? list.map((s) => `${s.name ? `${s.name} (${s.cidr})` : s.cidr}${s.trust ? `, ${labelOf(TRUST_LEVEL, s.trust).toLowerCase()}` : ''}`).join('; ') : 'sin segmento conocido');
+    const sideText = (names, side) => (side.any ? 'Cualquier zona' : names.length ? names.join(', ') : '—');
+    const list = (v) => (v.length ? v.join(', ') : '—');
+    const zoneRows = a.zones.map((z) => el('tr', {}, el('th', { scope: 'row', text: z.name }), el('td', { class: 'wrap', text: z.interfaces.map((i) => `${i.name}${i.addresses.length ? ` (${i.addresses.map((x) => `${x.ip}${x.prefix != null ? `/${x.prefix}` : ''}`).join(', ')})` : ''}`).join('; ') || '—' }), el('td', { class: 'wrap', text: segText(z.segments) })));
+    const policyRows = a.policies.map((p) => {
+      const state = p.enabled === false ? 'Deshabilitada' : p.shadowedBy ? `Sin efecto: la cubre la política ${p.shadowedBy.order ?? ''}${p.shadowedBy.name ? ` «${p.shadowedBy.name}»` : ''}` : 'Habilitada';
+      const why = p.unevaluated.map((k) => labelOf(FW_UNEVALUATED, k)).join(', ');
+      return el(
+        'tr',
+        { 'data-policy': p.key, 'data-evaluation': p.evaluation },
+        el('td', { text: p.order != null ? String(p.order) : '—' }),
+        el('th', { scope: 'row', class: 'wrap', text: `${p.name ?? '(sin nombre)'}${p.id != null ? ` · id ${p.id}` : ''}${p.global ? ' · global' : ''}` }),
+        el('td', { class: 'wrap', text: `${sideText(p.fromZones, p.from)} → ${sideText(p.toZones, p.to)}` }),
+        el('td', { class: 'wrap', text: `${list(p.sources)} → ${list(p.destinations)}` }),
+        el('td', { class: 'wrap', text: list(p.services) }),
+        el('td', {}, p.action ? toneBadge(labelOf(FW_ACTION, p.action), toneOf(FW_ACTION, p.action)) : el('span', { text: p.vendorAction ?? '—' })),
+        el('td', { class: 'wrap', text: state }),
+        el('td', { text: p.log === true ? 'Sí' : p.log === false ? 'No' : 'No informado' }),
+        el('td', { class: 'wrap' }, toneBadge(labelOf(FW_EVALUATION, p.evaluation), toneOf(FW_EVALUATION, p.evaluation)), why ? el('span', { class: 'field-hint', text: ` ${why}` }) : null),
+      );
+    });
+    return [
+      zoneRows.length
+        ? el('div', { class: 'table-wrap' }, el('table', { class: 'data-table', id: 'topo-fw-zones' }, el('caption', { text: 'Zonas del firewall (API) y su segmento, por las direcciones de sus interfaces' }), el('thead', {}, el('tr', {}, ['Zona', 'Interfaces', 'Segmento'].map((h) => el('th', { scope: 'col', text: h })))), el('tbody', {}, zoneRows)))
+        : null,
+      policyRows.length
+        ? el('div', { class: 'table-wrap' }, el('table', { class: 'data-table', id: 'topo-fw-policies' }, el('caption', { text: 'Políticas del firewall (API), en su orden' }), el('thead', {}, el('tr', {}, ['Orden', 'Política', 'Zonas', 'Direcciones', 'Servicios', 'Acción', 'Estado', 'Registro', 'Evaluación'].map((h) => el('th', { scope: 'col', text: h })))), el('tbody', {}, policyRows)))
+        : null,
+      policyRows.length ? el('p', { class: 'field-hint', text: 'Solo se evalúa lo que no depende de objetos: «cualquiera» es el valor literal (all, ALL o any). Los objetos de dirección y de servicio, NAT y otras acciones no se leen ni se interpretan: quedan para revisar a mano. El segmento de cada zona sale de las direcciones de sus interfaces; su uso, del perfil que usted le asignó al segmento.' }) : null,
     ];
   }
 

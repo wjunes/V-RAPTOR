@@ -36,6 +36,9 @@ export async function createSelfTestTargets() {
   const { FORTIOS_ROUTES } = await import('../services/intel/adapters/fortios-api.js');
   const FORTI_FILES = { status: 'status', interfaceConfig: 'interface-config', interfaceState: 'interface-state', zones: 'zones', policies: 'policies', routes: 'routes', lldp: 'lldp', arp: 'arp' };
   const fortiRoutes = Object.fromEntries(Object.entries(FORTIOS_ROUTES).map(([k, p]) => [p, JSON.parse(readFileSync(fileURLToPath(new URL(`../../tests/fixtures/api/fortios/${FORTI_FILES[k]}.json`, import.meta.url)), 'utf8'))]));
+  // 15.10.1: una política más, también sintética, que acepta de invitados a la LAN sin registrar.
+  const policies = fortiRoutes[FORTIOS_ROUTES.policies];
+  fortiRoutes[FORTIOS_ROUTES.policies] = { ...policies, results: [{ policyid: 99, name: 'invitados-a-lan-permitido', status: 'enable', srcintf: [{ name: 'zona-invitados' }], dstintf: [{ name: 'lan' }], srcaddr: [{ name: 'all' }], dstaddr: [{ name: 'all' }], service: [{ name: 'ALL' }], action: 'accept', logtraffic: 'disable', nat: 'disable', schedule: 'always' }, ...policies.results] };
   const apiServer = await startHttpsServer({ routes: fortiRoutes });
   return {
     targets: { tcp: [{ host: '127.0.0.1', port, label: 'Local (autoverificación)' }], dnsName: 'localhost' },
@@ -393,6 +396,13 @@ async function rendererProbe(args = {}) {
     const intel = await window.vraptor.topo.getIntel({ networkId: topoNetId });
     const dev = intel.data?.devices?.find((x) => x.ip === '127.0.0.1');
     r.apiIntel = dev ? { snmp: Boolean(dev.readings?.snmp), api: dev.readings?.api?.version ?? null, policies: dev.firewall?.policies?.length ?? null, zone: dev.interfaces?.find((i) => i.name === 'invitados')?.zone ?? null, firewallCap: dev.capabilities?.find((c) => c.id === 'firewall')?.state ?? null } : null;
+    // 15.10.1: zonas y políticas con su evaluación en lo leído del equipo (todavía sin segmentos con su uso).
+    r.fwTables = await waitFor(() => {
+      const b = [...main.querySelectorAll('#topo-inventory button')].find((x) => x.textContent === 'Ver lo leído');
+      if (b && !main.querySelector('#topo-fw-policies')) b.click();
+      const rows = [...main.querySelectorAll('#topo-fw-policies tbody tr')];
+      return rows.length ? { policies: rows.map((tr) => [tr.dataset.policy, tr.dataset.evaluation]), zones: [...main.querySelectorAll('#topo-fw-zones tbody th')].map((th) => th.textContent), text: main.querySelector('#topo-fw-policies').textContent } : null;
+    }, 10000);
   }
 
   // Topología: mapa, selección, tabla equivalente y exportación.
@@ -709,6 +719,16 @@ async function rendererProbe(args = {}) {
   }
   r.authorTooLong = await window.vraptor.settings.update({ reportAuthor: 'x'.repeat(121) });
 
+  // 15.10.1, al final para no cambiar la segmentación de las verificaciones anteriores: con la oficina
+  // y los invitados declarados, la política sintética 99 del FortiGate de muestra da los hallazgos.
+  if (args.api) {
+    await window.vraptor.topo.saveSegment({ networkId: topoNetId, cidr: '192.168.10.0/24', name: 'Oficina', gateway: '192.168.10.1', vlanId: null, notes: null, profileKey: 'users' });
+    await window.vraptor.topo.saveSegment({ networkId: topoNetId, cidr: '192.168.20.0/24', name: 'Invitados', gateway: '192.168.20.1', vlanId: null, notes: null, profileKey: 'guests' });
+    const sec = await window.vraptor.topo.getSecurity({ networkId: topoNetId });
+    r.fwFindings = (sec.data?.findings ?? []).filter((x) => x.rule.startsWith('fw-')).map((x) => [x.rule, x.certainty, x.fingerprint]);
+    r.fwRuleNames = ['fw-guest-to-internal', 'fw-any-any', 'fw-no-log'].every((k) => typeof sec.data?.rules?.[k] === 'string');
+  }
+
   r.globalAlertHidden = document.getElementById('global-alert').hidden;
   return r;
 }
@@ -808,7 +828,21 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
       check('API (15.9.3.2): rechaza la consulta sin autorización y a una dirección pública, sin enviar nada', r.apiNoAuth?.ok === false && r.apiNoAuth.error?.code === 'E_INVALID_ARG' && r.apiPublicRun?.ok === false && r.apiPublicRun.error?.code === 'E_INVALID_ARG', { noAuth: r.apiNoAuth, publicRun: r.apiPublicRun });
       check('API (15.9.3.2): consulta desde el panel al servidor local: solo GET, las 8 rutas de FortiOS con ?vdom=root, autorización registrada', r.apiTarget?.pinned === 'true' && /Completa/.test(r.apiRun?.summary ?? '') && /Autoverificación \(API\)/.test(r.apiRun.summary) && r.apiRun.adapter === 'fortinet' && r.apiRun.routes.length === 8 && r.apiRun.routes.every((x) => x === 'ok') && reqs.length === 8 && reqs.every((x) => x.method === 'GET' && x.query === '?vdom=root' && x.authorization) && JSON.stringify(reqs.map((x) => x.path)) === JSON.stringify(probeArgs.api.routes) && run?.kind === 'api' && run.authorizedBy === 'Autoverificación (API)', { target: r.apiTarget, run: r.apiRun, requests: reqs.map((x) => `${x.method} ${x.path}${x.query}`) });
       check('API (15.9.3.2): lo guardado y la pantalla no tienen el token', r.apiRunLeak === false, r.apiRunLeak);
-      check('API (15.9.3.1): el equipo leído por SNMP y por API, con zona y firewall en el modelo unificado', r.apiIntel?.snmp === true && r.apiIntel.api === '7.4.3' && r.apiIntel.policies === 5 && r.apiIntel.zone === 'zona-invitados' && r.apiIntel.firewallCap === 'verified', r.apiIntel);
+      check(
+        'Firewall (15.10.1): zonas y políticas en su orden en lo leído del equipo, con su evaluación',
+        JSON.stringify(r.fwTables?.zones) === JSON.stringify(['lan', 'zona-invitados']) &&
+          JSON.stringify(r.fwTables.policies.map((p) => p[0])) === JSON.stringify(['id:99', 'id:3', 'id:7', 'id:2', 'id:9', 'id:10']) &&
+          r.fwTables.policies.every((p) => p[1] === 'manual') &&
+          /zonas sin segmento conocido/.test(r.fwTables.text) &&
+          /Deshabilitada/.test(r.fwTables.text),
+        r.fwTables && { zones: r.fwTables.zones, policies: r.fwTables.policies },
+      );
+      check(
+        'Firewall (15.10.1): con los segmentos y su uso, la política que acepta de invitados a la LAN es un hallazgo en Seguridad',
+        r.fwRuleNames === true && JSON.stringify(r.fwFindings) === JSON.stringify([['fw-guest-to-internal', 'confirmed', 'fw-guest-to-internal:127.0.0.1:id:99'], ['fw-no-log', 'confirmed', 'fw-no-log:127.0.0.1:id:99']]),
+        { findings: r.fwFindings, rules: r.fwRuleNames },
+      );
+      check('API (15.9.3.1): el equipo leído por SNMP y por API, con zona y firewall en el modelo unificado', r.apiIntel?.snmp === true && r.apiIntel.api === '7.4.3' && r.apiIntel.policies === 6 && r.apiIntel.zone === 'zona-invitados' && r.apiIntel.firewallCap === 'verified', r.apiIntel);
       if (apiCredentials) {
         let auth = null;
         try {

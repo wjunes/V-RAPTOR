@@ -322,6 +322,8 @@ export function correlate({ devices = [], readings = [], now = null, staleDays, 
       capabilities: n.u.capabilities,
       fdbAge: n.u.fdbAge,
       interfaces: n.u.interfaces,
+      // Direcciones de las interfaces (15.10.1): relacionan las zonas del firewall con los segmentos.
+      addresses: n.u.addresses,
       vlans: n.u.vlans,
       findings: n.u.findings,
     })),
