@@ -178,3 +178,32 @@ Versión 1.5.0, Windows 11 26H2 (equipo de desarrollo), 2026-12-12.
 4. En Topología, pestaña Informe, escribir «Elaborado por» en Configuración, elegir el período y las pruebas, escribir las conclusiones, generar el PDF con todas las secciones y revisarlo impreso o en pantalla: datos correctos y nada inventado.
 5. Generar la versión anonimizada (PDF y Markdown) y buscar en el texto el nombre de la red, del cliente, los SSID, los puntos de medición y los nombres de los equipos: no tiene que aparecer ninguno.
 6. Anotar aquí lo que no coincida.
+
+## 11. Network Intelligence Multi-Vendor (fase 15)
+
+Versión 1.6.0, Windows 11 (equipo de desarrollo), 2026-12-15. **Ningún equipo real** (N-D8): lo probado por fabricante está en la [matriz de compatibilidad](compatibilidad.md).
+
+| Verificación | Resultado |
+| --- | --- |
+| Pruebas unitarias y de integración (`npm test`, primera etapa) | 614 pruebas: 608 pasan, 1 falla, 5 omitidas (las mismas de 1.5.0). La que falla es la de información de red, por tiempo: la consulta de PowerShell tardó 16,5 s con el equipo al 100 % de CPU por otros programas. Repetida sola, pasó. No tiene relación con la fase 15 |
+| Pruebas del cliente SNMP con Electron | 2/2 |
+| Autoverificación de Electron | **Pendiente con el límite de 150 s.** Sin límite, con el código de 15.6.4 (el mismo de 1.6.0 salvo la versión y la documentación), pasó 158/158 en 229 s. Con el límite, se cortó cuatro veces: el equipo estaba al 100 % de CPU por otros programas (Explorador de Windows, el servicio de audio, `dotnet`), también después de cerrar lo que no estaba en uso, y el arranque de la app tardó entre 5 y 30 s según la carga. Se repite con el equipo descargado |
+| Muestras sintéticas y agente de prueba local | Adaptadores de Juniper, Fortinet, Cisco y MikroTik, identificación, capacidades, analizadores, contextos de VLAN, correlación, discrepancias, comparación, informe y exportaciones. Ver el estado de cada bloque en la §17 de [la especificación](fase-15-network-intelligence-especificacion.md) |
+| Instalador de Windows 1.6.0 | `npm run test:package` (7 pasan, 1 omitida: el `.deb`; en una primera corrida la prueba de humo se cortó a los 90 s por la misma carga, y sola pasó 14/14 en 49 s) y `npm run test:installer` (6/6) aprobadas. `out/V-RAPTOR-Setup-1.6.0.exe`, SHA-256 `e800e7f3f4a90669099e9b622bfdc19a5704278086003307011a12e86416835c` |
+| Pantallas de 15.6 (inventario, mapa, Seguridad, Configuración, comparación, informe y exportaciones) | **Pendiente** de revisión visual por el usuario |
+| Aceptación con equipos reales (N-D8) | **Pendiente:** no hay equipos disponibles |
+
+**Sin probar:** cualquier equipo real de cualquier fabricante (identificación, tablas propias, contextos de VLAN de Cisco y su carga en el equipo, tablas grandes); SNMP en Linux.
+
+**Pasos de la aceptación pendiente** (con la versión instalada, en una red autorizada, por cada equipo: primero un Juniper SRX345, después un FortiGate y un switch TP-Link administrable):
+
+1. Cargar la credencial SNMP del equipo, preferentemente SNMPv3 de solo lectura, y consultarlo con la autorización. Con Cisco, usar una credencial con acceso a los contextos `vlan-<número>` (SNMPv3) o a la comunidad indexada (SNMPv2c).
+2. En **Ver lo leído**, contrastar con la configuración del equipo (consultada a mano, sin modificarla):
+   - la identificación: fabricante, modelo, firmware, sistema y número de serie;
+   - el adaptador elegido y las capacidades;
+   - las interfaces: estado, velocidad, dúplex, modo, VLAN nativa y permitidas;
+   - las VLAN, la tabla de reenvío y las rutas.
+3. Revisar el inventario, el mapa (evidencia de los enlaces y discrepancias), Seguridad (hallazgos y discrepancias) y el plan.
+4. Leer el equipo otra vez después de cambiar algo a propósito en un puerto de prueba (por ejemplo, desconectar un cable) y revisar la comparación en la pestaña Cambios.
+5. Generar el informe para el cliente y las exportaciones anonimizadas, y buscar en el texto el número de serie y las descripciones de interfaz: no tienen que aparecer.
+6. Anotar el resultado en la tabla de la §5 de [compatibilidad.md](compatibilidad.md), con el modelo y el firmware exactos, y aquí lo que no coincida. Con el SRX345 se cierra también la aceptación SNMP pendiente de la §8.

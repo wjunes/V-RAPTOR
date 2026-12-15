@@ -293,7 +293,7 @@ La diferencia entre la VLAN que declaró el usuario y la observada sigue en la s
 2. Crear `src/services/intel/adapters/<id>.js` con el objeto del contrato. No puede importar `net-snmp`, `electron`, `node:net`, `node:dgram`, `node:http(s)`, `node:tls`, `node:fs`, `node:child_process` ni nada de `persistence/`, `main/` o `platform/`. Lo verifica una prueba.
 3. Agregarlo a `VENDOR_ADAPTERS` en `registry.js`.
 4. Pruebas unitarias de `match()`, `normalize()` y `capabilities()` con muestras (ver `tests/unit/intel-adapters.test.js`). Las muestras armadas desde documentación se marcan como **sintéticas**.
-5. Anotarlo en la matriz de compatibilidad (desde 15.7) como «sin probar con equipo real» hasta que se pruebe uno.
+5. Anotarlo en la [matriz de compatibilidad](compatibilidad.md) como «sin probar con equipo real» hasta que se pruebe uno.
 
 ## 11. Adaptadores incluidos
 
@@ -305,7 +305,7 @@ La diferencia entre la VLAN que declaró el usuario y la observada sigue en la s
 | `cisco`: Cisco IOS / IOS XE (SNMP) | 1.6.0 (15.5) | Muestras sintéticas y un cliente falso para los contextos; **sin probar con equipo real** |
 | `mikrotik`: MikroTik RouterOS (SNMP) | 1.6.0 (15.5) | Muestras sintéticas; **sin probar con equipo real** |
 
-Las muestras se armaron a mano con la forma que documentan las MIB de cada fabricante. No se capturaron de un equipo real (N-D8). Los OID se verificaron contra las MIB publicadas por cada fabricante, en la copia del repositorio de LibreNMS.
+Las muestras se armaron a mano con la forma que documentan las MIB de cada fabricante. No se capturaron de un equipo real (N-D8). Lo probado por fabricante, modelo y firmware está en la [matriz de compatibilidad](compatibilidad.md). Los OID se verificaron contra las MIB publicadas por cada fabricante, en la copia del repositorio de LibreNMS.
 
 ### 11.1 Qué lee cada uno
 

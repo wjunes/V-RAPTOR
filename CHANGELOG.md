@@ -4,6 +4,30 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+## [1.6.0] - 2026-12-15
+
+Para Windows. **Ningún equipo real se probó todavía** (N-D8): los adaptadores de Juniper, Fortinet, Cisco y MikroTik se validaron solo con muestras sintéticas armadas desde la documentación de sus MIB, y lo estándar con el agente SNMP de prueba local. Lo que se probó, por fabricante, está en la [matriz de compatibilidad](docs/compatibilidad.md). La aceptación con equipos reales (SRX345, FortiGate, TP-Link) y SNMP en Linux están pendientes (ver [validacion.md §11](docs/validacion.md#11-network-intelligence-multi-vendor-fase-15)).
+
+### Agregado
+
+- **Network Intelligence Multi-Vendor** (fase 15; ver [la especificación](docs/fase-15-network-intelligence-especificacion.md)):
+  - 15.1: **arquitectura por adaptadores** con un contrato verificado al arrancar ([adaptadores.md](docs/adaptadores.md)). La lectura SNMP de 1.3.0 pasa a ser el adaptador genérico, sin cambiar resultados.
+  - 15.2: **modelo unificado** de cada equipo leído, calculado al leer, con la procedencia de cada bloque; las lecturas anteriores se convierten igual. Migración v8 de la base (método `api`, credenciales de API, huellas TLS y estado de las discrepancias).
+  - 15.3: **identificación** del fabricante, modelo, firmware, sistema y número de serie, cada dato con su fuente y su certeza (número de empresa de IANA y ENTITY-MIB), y **perfil de capacidades** de cada equipo (qué se pudo leer y qué no, y por qué). Contexto SNMPv3 por consulta.
+  - 15.4: **analizadores** de interfaces (clase física o lógica, pila, MTU, dúplex, contadores, errores y descartes), VLAN (modo de cada puerto y cuatro clases de VLAN), tabla de reenvío con su antigüedad y **rutas** (IP-FORWARD-MIB).
+  - 15.5: **adaptadores SNMP de Juniper, Fortinet, Cisco y MikroTik** (número de serie y versión del sistema; en FortiGate, alta disponibilidad y dominios virtuales; en Cisco, VLAN y troncales de VTP y la tabla de reenvío de cada VLAN, por contexto SNMPv3 o comunidad indexada; en MikroTik, los vecinos de RouterOS). TP-Link, HPE/Aruba y Ubiquiti se identifican y se leen con el genérico.
+  - 15.6: **correlación entre equipos** con clase de evidencia (corroborada, confirmada o inferida) y **discrepancias entre fuentes** con su estado (abierta, revisada, esperada o falsa) y una nota.
+    - En el inventario y el mapa: la evidencia de cada enlace, el troncal y sus VLAN, las discrepancias y filtros por capa y por VLAN observada.
+    - En Seguridad: hallazgos de interfaces con errores, dúplex medio, troncales sin vecino y velocidades distintas en las dos puntas, y la lista de discrepancias.
+    - **Antigüedad** de la tabla de reenvío: una ubicación de una lectura más vieja que el umbral (7 días por omisión, de 1 a 90 en Configuración) se muestra como histórica y el plan no la usa.
+    - En la comparación entre relevamientos: modelo, firmware o sistema, estado y modo de las interfaces, VLAN de los troncales y rutas, como cambios informativos.
+    - En el informe para el cliente y las exportaciones: identificación, capacidades, interfaces y discrepancias. La anonimización quita también los números de serie y las descripciones de interfaz.
+- **Matriz de compatibilidad** ([compatibilidad.md](docs/compatibilidad.md)): qué se probó con equipo real y qué solo con muestras. Nada figura como compatible sin una prueba real.
+
+### Corregido
+
+- La VLAN de cada MAC en la tabla de reenvío de Q-BRIDGE: se leía la columna 4 de `dot1qVlanCurrentTable` en lugar de la 3 (`dot1qVlanFdbId`, RFC 4363). Con un equipo real, la VLAN quedaba desconocida. El agente de prueba tenía el mismo error, así que las pruebas no lo detectaban.
+
 ## [1.5.0] - 2026-12-12
 
 Para Windows. El escaneo se validó con la radio real del equipo de desarrollo y la app completa, con la muestra real anonimizada; la aceptación en la red del usuario (varios puntos de medición y el informe revisado) está pendiente (ver [validacion.md §10](docs/validacion.md#10-análisis-wi-fi-e-informe-para-el-cliente-fase-14)). El Wi-Fi en Linux (salida real de `nmcli`) se valida en Ubuntu: ver la §11 de [la especificación](docs/fase-14-wifi-informe-especificacion.md).
@@ -16,6 +40,7 @@ Para Windows. El escaneo se validó con la radio real del equipo de desarrollo y
   - 14.3: **análisis** derivado al leer: ocupación por canal y banda (superposición en 2,4 GHz y mismo canal aparte, canales cubiertos y DFS en 5 GHz), **cobertura por punto de medición** clasificada solo con dBm, **sugerencia de canal** con su cálculo y sus límites (nunca se aplica) y puntos de acceso propios en el mismo canal. Reglas de **Seguridad Wi-Fi** sobre los SSID propios: red abierta, WEP, solo WPA o TKIP, WPA2 sin WPA3 y BSSID desconocido con un SSID propio.
   - 14.4: **vista Wi-Fi**: escaneo con red y punto de medición, SSID propios (también desde la tabla de redes vistas), BSSID aprobados, gráfico de ocupación, cobertura, sugerencia, redes vistas con filtros, historial y **exportación** del escaneo y de la cobertura (CSV, CSV en español, JSON, PDF y Markdown), anonimizada por defecto (SSID, BSSID y puntos de medición). La vista **Adaptadores** muestra el canal de la conexión Wi-Fi actual también en Windows.
 - **Informe para el cliente** (14.5): pestaña **Informe** en Topología. Un documento por red con resumen calculado de los datos, inventario, seguridad, cambios, Wi-Fi, rendimiento (las pruebas que elige el técnico en un período, con mediana, mínimo y máximo), propuesta aceptada, conclusiones del técnico (rotuladas como tales) y metodología y limitaciones; una sección sin datos se omite y el índice lo dice. Vista previa, PDF A4 vertical con el nombre de la red y la página, Markdown y JSON, anonimización, borrador por red y registro de cada informe generado con su SHA-256 (sin copia). «Elaborado por» en Configuración.
+
 ## [1.4.0] - 2026-12-11
 
 Para Windows. El monitoreo se validó con relevamientos de prueba y la autoverificación; la aceptación en una red real está pendiente (ver [validacion.md §9](docs/validacion.md#9-monitoreo-de-la-red-fase-13)). En Linux, el monitoreo, SNMP y el relevamiento de topología todavía no se validaron en un equipo real.

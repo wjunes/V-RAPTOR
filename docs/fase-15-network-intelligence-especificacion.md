@@ -1,6 +1,6 @@
 # Fase 15: Network Intelligence Multi-Vendor (especificación)
 
-> Estado: **aprobada** por el usuario (2026-12-13), decisiones N-D1 a N-D9 de la §12 tal como están. · Versiones objetivo: **1.6.0** (núcleo multi fabricante por SNMP) y **1.7.0** (APIs de solo lectura de Juniper y Fortinet) · Base: 1.5.0 (`58d32a6`) · Amplía [el bloque 11 de la fase 12](fase-12-bloque-11-snmp-especificacion.md) (SNMP)
+> Estado: **aprobada** por el usuario (2026-12-13), decisiones N-D1 a N-D9 de la §12 tal como están; bloques 15.1 a 15.7 hechos y **versión 1.6.0** (2026-12-15) en Windows, validada solo con muestras sintéticas y el agente de prueba local; aceptación con equipos reales, revisión visual y Linux pendientes · Versiones objetivo: **1.6.0** (núcleo multi fabricante por SNMP) y **1.7.0** (APIs de solo lectura de Juniper y Fortinet) · Base: 1.5.0 (`58d32a6`) · Amplía [el bloque 11 de la fase 12](fase-12-bloque-11-snmp-especificacion.md) (SNMP)
 
 ## 1. Objetivo
 
@@ -514,8 +514,8 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | 15.3 ✔ | **Hecho** (2026-12-13), ver §17. Identificación (empresas, ENTITY-MIB) y perfil de capacidades; contexto SNMPv3 en el cliente | 3 | 1.6.0 |
 | 15.4 ✔ | **Hecho** (2026-12-14), ver §17. Analizadores de interfaces, VLAN (cuatro clases, modo de puerto), tabla MAC con antigüedad y rutas | 7, 8, 9 | 1.6.0 |
 | 15.5 ✔ | **Hecho** (2026-12-14), ver §17. Adaptadores SNMP de Juniper, Fortinet y Cisco (VTP, contextos), e identificación de MikroTik, TP-Link, HPE/Aruba y Ubiquiti | 4, 5, 6 (SNMP) | 1.6.0 |
-| 15.6 | **En curso**, en cuatro sub-bloques (ver §17): 15.6.1 ✔ (motor de correlación y discrepancias), 15.6.2 ✔ (inventario y mapa), 15.6.3 ✔ (Seguridad, discrepancias y antigüedad de la tabla MAC), 15.6.4 ✔ (comparación, informe y exportaciones). Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
-| 15.7 | Validación final, documentación y matriz de compatibilidad; versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
+| 15.6 ✔ | **Hecho** (2026-12-15), en cuatro sub-bloques (ver §17): 15.6.1 ✔ (motor de correlación y discrepancias), 15.6.2 ✔ (inventario y mapa), 15.6.3 ✔ (Seguridad, discrepancias y antigüedad de la tabla MAC), 15.6.4 ✔ (comparación, informe y exportaciones). Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
+| 15.7 ✔ | **Hecho** (2026-12-15), ver §17. Validación final, documentación y matriz de compatibilidad (`compatibilidad.md`); versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
 | 15.8 | Cliente HTTPS de solo lectura, credenciales de API, huellas TLS, servidor de prueba | 4, 5 (API) | 1.7.0 |
 | 15.9 | API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
 | 15.10 | Análisis de firewall, aislamiento de invitados con sus cuatro capas, integración con el planificador y el informe | 12, §16 | 1.7.0 |
@@ -854,3 +854,14 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
   - en `tests/unit/intel-labels.test.js`: las etiquetas de los reportes cubren los valores del servicio y los tipos de cambio tienen el mismo texto en la interfaz y en los reportes;
   - de integración: las tres tablas nuevas y el inventario exportados, con y sin anonimizar, y los datos del informe.
 - **Resultado:** `npm test`: las pruebas unitarias y de integración pasan (614: 609 pasan, 0 fallan, 5 se omiten). Ver la autoverificación de Electron en el informe del sub-bloque. **Pendiente:** la revisión visual de la comparación, el informe y las exportaciones.
+
+### 15.7 (2026-12-15)
+
+- **Matriz de compatibilidad** (`docs/compatibilidad.md`): estado por fabricante, por dato leído, riesgos conocidos sin equipo real y la tabla donde se anota cada prueba con un equipo real (fecha, modelo, firmware, versión de V-RAPTOR, SNMP, resultado y diferencias). Hoy no tiene ninguna: todo figura como **«sin probar con equipo real»**.
+- **Documentación:** CHANGELOG (1.6.0), README, manual, limitaciones (lo que leen los adaptadores, la identificación, la antigüedad, la correlación y los contadores), privacidad (la anonimización de los números de serie, las descripciones de interfaz y las notas de las discrepancias), arquitectura, base de datos, `adaptadores.md` (enlace a la matriz) y [validacion.md §11](validacion.md#11-network-intelligence-multi-vendor-fase-15), con los pasos de la aceptación con equipos reales.
+- **Versión 1.6.0** en `package.json`.
+- **Resultado:** ver [validacion.md §11](validacion.md#11-network-intelligence-multi-vendor-fase-15). Las pruebas unitarias, de integración, de empaquetado y del instalador pasan. **Pendientes:**
+  - la autoverificación de Electron con el límite de 150 s: pasó sin límite, pero con el equipo al 100 % de CPU por otros programas no termina a tiempo;
+  - la revisión visual de 15.6;
+  - la aceptación con equipos reales (N-D8);
+  - SNMP en Linux.

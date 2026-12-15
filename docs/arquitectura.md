@@ -1,6 +1,6 @@
 # Arquitectura implementada
 
-> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 10 (2026-11-26) · versión 1.0.0 (2026-11-27) · versión 1.1.0 (2026-11-27), fase 11 (Linux): ver [Linux (Fase 11)](#linux-fase-11) · versión 1.2.0 (2026-12-10), fase 12: ver [Topología y segmentación](#topología-y-segmentación-fase-12) · versión 1.3.0 (2026-12-11), bloque 11 (SNMP de solo lectura) · versión 1.4.0 (2026-12-11), fase 13 (monitoreo de la red) · versión 1.5.0 (2026-12-12), fase 14 (análisis Wi-Fi e informe para el cliente).
+> Describe solo lo que existe en el código. Actualizado al cierre de la Fase 10 (2026-11-26) · versión 1.0.0 (2026-11-27) · versión 1.1.0 (2026-11-27), fase 11 (Linux): ver [Linux (Fase 11)](#linux-fase-11) · versión 1.2.0 (2026-12-10), fase 12: ver [Topología y segmentación](#topología-y-segmentación-fase-12) · versión 1.3.0 (2026-12-11), bloque 11 (SNMP de solo lectura) · versión 1.4.0 (2026-12-11), fase 13 (monitoreo de la red) · versión 1.5.0 (2026-12-12), fase 14 (análisis Wi-Fi e informe para el cliente) · versión 1.6.0 (2026-12-15), fase 15 (Network Intelligence Multi-Vendor por SNMP).
 > La metodología de cada dato está en [metodologia-medicion.md](metodologia-medicion.md).
 
 ## Runtime verificado
@@ -213,7 +213,7 @@ Especificación y plan por bloques: [fase-12-topologia-especificacion.md](fase-1
     - PDF A4 vertical con el nombre de la red en el encabezado y la página en el pie (`renderPdf(html, { landscape, headerText })`); también Markdown y JSON. La ruta la elige el diálogo del proceso principal.
     - `persistence/client-reports.js` (tabla `client_reports`): un borrador por red (opciones y conclusiones) y el registro de cada informe generado (opciones, formato y SHA-256 del archivo, sin copia; inmutable), anotado en `activity_log` como `report-generated` sin el texto.
     - Canales `report:*` en `ipc/handlers/report.js`; «Elaborado por» es `reportAuthor` en la configuración (hasta 120 caracteres, sin caracteres de control).
-- **Network Intelligence (fase 15, versión objetivo 1.6.0):** contrato y adaptadores en [adaptadores.md](adaptadores.md).
+- **Network Intelligence (fase 15, versión 1.6.0):** contrato y adaptadores en [adaptadores.md](adaptadores.md); lo probado por fabricante, en [compatibilidad.md](compatibilidad.md).
   - `services/intel/contract.js` (15.1): `checkAdapter` verifica el contrato (campos, OID, tablas sin repetir las estándar, límites solo más estrictos, API solo GET).
   - `services/intel/registry.js` (15.1): `createRegistry` verifica los adaptadores al crearse y elige uno por equipo según `sysObjectID` y `sysDescr` (mayor puntaje; el genérico siempre aplica y es el respaldo). `VENDOR_ADAPTERS` tiene, desde 15.5, los de Juniper, Fortinet, Cisco y MikroTik (`services/intel/adapters/`), todos sin probar con equipo real.
   - `services/intel/adapters/generic-snmp.js` (15.1): las MIB estándar de 1.3.0, sin cambios.
