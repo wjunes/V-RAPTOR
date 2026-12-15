@@ -49,7 +49,20 @@ function addressingOf(s) {
 function observedState(segmentation, snmp) {
   if (!snmp?.available) return null;
   return {
-    switches: snmp.queried.map((q) => ({ ip: q.ip, deviceName: q.system.name ?? null, type: q.type?.value ?? null, layer3: q.type?.layer3 ?? false, observedAt: q.observedAt, vlans: q.vlans.length })),
+    switches: snmp.queried.map((q) => ({
+      ip: q.ip,
+      deviceName: q.system.name ?? null,
+      type: q.type?.value ?? null,
+      layer3: q.type?.layer3 ?? false,
+      observedAt: q.observedAt,
+      vlans: q.vlans.length,
+      // Fase 15 (15.6.4): identificación leída; `serial` se quita al anonimizar.
+      vendor: q.identification?.vendor?.value ?? null,
+      model: q.identification?.model?.value ?? null,
+      firmware: q.identification?.firmware?.value ?? q.identification?.os?.value ?? null,
+      serial: q.identification?.serial?.value ?? null,
+      identityCertainty: q.identification?.model?.certainty ?? q.identification?.vendor?.certainty ?? null,
+    })),
     vlans: (segmentation.observedVlans ?? []).map((v) => ({ id: v.id, name: v.name, switches: v.switches.map((sw) => sw.name ?? sw.ip), devices: v.deviceIds.length, unknownMacs: v.unknownMacs, subnets: v.subnets.map((x) => `${x.cidr ?? '—'} (${x.devices})`) })),
   };
 }
@@ -429,7 +442,8 @@ export function anonymize(value, { names = [], networkName = null, extra = [], a
     if (typeof v === 'object') {
       const out = {};
       for (const [k, x] of Object.entries(v)) {
-        if (['mac', 'deviceName', 'hostname', 'userName', 'userNotes', 'client', 'location'].includes(k)) out[k] = null;
+        // Fase 15 (15.6.4): número de serie y descripción de interfaz (ifAlias, la escribe quien administra el equipo).
+        if (['mac', 'deviceName', 'hostname', 'userName', 'userNotes', 'client', 'location', 'serial', 'alias'].includes(k)) out[k] = null;
         else out[k] = walk(x);
       }
       return out;

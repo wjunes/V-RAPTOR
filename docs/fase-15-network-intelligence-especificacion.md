@@ -514,7 +514,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | 15.3 ✔ | **Hecho** (2026-12-13), ver §17. Identificación (empresas, ENTITY-MIB) y perfil de capacidades; contexto SNMPv3 en el cliente | 3 | 1.6.0 |
 | 15.4 ✔ | **Hecho** (2026-12-14), ver §17. Analizadores de interfaces, VLAN (cuatro clases, modo de puerto), tabla MAC con antigüedad y rutas | 7, 8, 9 | 1.6.0 |
 | 15.5 ✔ | **Hecho** (2026-12-14), ver §17. Adaptadores SNMP de Juniper, Fortinet y Cisco (VTP, contextos), e identificación de MikroTik, TP-Link, HPE/Aruba y Ubiquiti | 4, 5, 6 (SNMP) | 1.6.0 |
-| 15.6 | **En curso**, en cuatro sub-bloques (ver §17): 15.6.1 ✔ (motor de correlación y discrepancias), 15.6.2 ✔ (inventario y mapa), 15.6.3 ✔ (Seguridad, discrepancias y antigüedad de la tabla MAC), 15.6.4 (comparación, informe y exportaciones). Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
+| 15.6 | **En curso**, en cuatro sub-bloques (ver §17): 15.6.1 ✔ (motor de correlación y discrepancias), 15.6.2 ✔ (inventario y mapa), 15.6.3 ✔ (Seguridad, discrepancias y antigüedad de la tabla MAC), 15.6.4 ✔ (comparación, informe y exportaciones). Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
 | 15.7 | Validación final, documentación y matriz de compatibilidad; versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
 | 15.8 | Cliente HTTPS de solo lectura, credenciales de API, huellas TLS, servidor de prueba | 4, 5 (API) | 1.7.0 |
 | 15.9 | API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
@@ -766,7 +766,7 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
 | 15.6.1 ✔ | Motor de correlación `intel/correlate.js` (§8): asociación con el inventario, enlaces con su clase de evidencia, tipo de enlace y troncal, capa lógica y discrepancias. Estado de las discrepancias por huella (`intel_discrepancies`) y canales `topo:getIntel` y `topo:setDiscrepancyStatus` |
 | 15.6.2 ✔ | Inventario (fabricante, modelo, firmware, capacidades e interfaces) y mapa (clase de evidencia de cada enlace con la marca de «corroborada», evidencias y discrepancias al elegirlo, filtros por VLAN y por capa) |
 | 15.6.3 ✔ | Seguridad: los hallazgos de 15.4, la velocidad distinta en las dos puntas de un enlace y la lista de discrepancias con su estado. Antigüedad de la tabla MAC en la pantalla y en el plan (una ubicación histórica no se usa), y el umbral de días en la Configuración (N-D7) |
-| 15.6.4 | Comparación (firmware o modelo, estado y modo de las interfaces, VLAN permitidas en troncales, rutas), informe para el cliente y exportaciones (fabricante, modelo y firmware; capacidades, interfaces y discrepancias; anonimización de números de serie y descripciones de interfaz) |
+| 15.6.4 ✔ | Comparación (firmware o modelo, estado y modo de las interfaces, VLAN permitidas en troncales, rutas), informe para el cliente y exportaciones (fabricante, modelo y firmware; capacidades, interfaces y discrepancias; anonimización de números de serie y descripciones de interfaz) |
 
 ### 15.6.1 (2026-12-14)
 
@@ -832,3 +832,25 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
   - en `tests/unit/settings.test.js`: el umbral de 1 a 90, entero;
   - de integración, en `tests/integration/topology.test.js`: Seguridad con la discrepancia revisada y el hallazgo de velocidades, que desaparece al marcarla falsa, y el umbral inyectado (30 días).
 - **Resultado:** `npm test` con 604 pruebas: 599 pasan, 0 fallan y 5 se omiten (las mismas); la autoverificación de Electron pasa. **Pendiente:** la revisión visual de la pestaña Seguridad, del inventario con una ubicación histórica y de la Configuración.
+
+### 15.6.4 (2026-12-15)
+
+- **Comparación** (`services/topology/compare.js`, `compareReadings`): para cada equipo leído por SNMP en los dos momentos (misma IP), con el modelo unificado:
+  - **identificación** (`snmp-identity-changed`): fabricante, modelo, firmware y sistema, solo si los dos valores salen de la misma fuente; sin distinguir mayúsculas ni espacios;
+  - **interfaces** (`snmp-interface-changed`): estado (activa o caída) y modo (acceso, troncal o enrutada) de las físicas y los agregados, emparejadas por nombre si es único y si no por índice. Un cambio por equipo con la lista; el texto muestra hasta 10;
+  - **troncales** (`snmp-trunk-vlans-changed`): VLAN agregadas y quitadas, solo si el puerto era troncal en los dos momentos;
+  - **rutas** (`snmp-routes-changed`): redes agregadas, quitadas o con otro siguiente salto (incluida la ruta por omisión), solo si las dos tablas se leyeron completas.
+- **Informe para el cliente:** el inventario suma el fabricante, el modelo, el firmware y el número de serie de cada equipo leído (en el documento de arquitectura, desde `applySnmp` con `identify`), la tabla de capacidades, un resumen de las interfaces físicas y agregadas por equipo y las discrepancias con su estado.
+- **Exportaciones:** tablas nuevas **Capacidades**, **Interfaces** y **Discrepancias entre fuentes**; el inventario suma fabricante, modelo, firmware y número de serie.
+- **Anonimización:** vacía las claves `serial` y `alias` (descripción de interfaz) y reemplaza en los textos los números de serie (de todas las fuentes) por «[número de serie]» y las descripciones por «[descripción]». Una descripción igual al nombre de una interfaz, o de menos de 3 caracteres, no se reemplaza, para no borrar los nombres de los puertos. La nota del usuario de cada discrepancia se exporta como nota y se quita.
+- **Precisiones:**
+  - **cambio respecto de §9:** los cambios nuevos de la comparación son **informativos**: no se marcan para revisar y no generan avisos. Así `monitor_events` no cambia y no hace falta una migración. Sus tipos están en `SNMP_DETAIL_CHANGE_KINDS`, aparte de `CHANGE_KINDS`;
+  - **las políticas** de firewall se suman a la comparación con la API (1.7.0), y las tablas de **aislamiento** con su análisis (15.10);
+  - el informe no lleva el detalle de cada interfaz (un switch de 48 puertos lo haría ilegible): se exporta como tabla;
+  - una identificación de fuentes distintas en los dos momentos (por ejemplo, una lectura de antes de 1.6.0 y una nueva) no se compara, porque el formato del dato puede cambiar sin que cambie el equipo.
+- **Pruebas:**
+  - unitarias, `tests/unit/compare-intel.test.js` (7 pruebas, muestras sintéticas): tipos de cambio, sin diferencias, identificación (misma fuente, otra fuente, mayúsculas), interfaces por nombre con otro índice y sin las lógicas, troncales, más de 10 cambios, rutas (tabla ausente y cortada) y `compareRuns` de punta a punta sin avisos;
+  - en `tests/unit/client-report.test.js`: el inventario con capacidades, interfaces y discrepancias, y anonimizado; `intelAliases` y la anonimización de las claves y de los textos;
+  - en `tests/unit/intel-labels.test.js`: las etiquetas de los reportes cubren los valores del servicio y los tipos de cambio tienen el mismo texto en la interfaz y en los reportes;
+  - de integración: las tres tablas nuevas y el inventario exportados, con y sin anonimizar, y los datos del informe.
+- **Resultado:** `npm test`: las pruebas unitarias y de integración pasan (614: 609 pasan, 0 fallan, 5 se omiten). Ver la autoverificación de Electron en el informe del sub-bloque. **Pendiente:** la revisión visual de la comparación, el informe y las exportaciones.

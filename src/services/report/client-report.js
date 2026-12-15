@@ -7,7 +7,7 @@
  * - Una sección elegida sin datos no se incluye vacía: se omite y el índice lo dice.
  * - Las conclusiones del técnico son el único texto que no sale de los datos, y se rotulan así.
  */
-import { documentBlocks, CHANGE_KIND_LABEL, LABELS, TABLES } from '../../reports/topology.js';
+import { documentBlocks, CHANGE_KIND_LABEL, INTEL_LABEL, LABELS, TABLES } from '../../reports/topology.js';
 import { analysisBlocks, coverageRows, COVERAGE_COLUMNS, SCAN_LIMITATIONS } from '../../reports/wifi.js';
 import { LIMITATIONS } from '../../reports/definitions.js';
 
@@ -170,7 +170,15 @@ export function buildClientReport({ network, author = null, generatedAt, appVers
 
   /* ---------- Metodología ---------- */
   const methodology = [];
-  if (included.has('inventory')) methodology.push({ section: 'Inventario', items: inv.architecture?.limitations ?? [] });
+  if (included.has('inventory')) {
+    methodology.push({
+      section: 'Inventario',
+      items: [
+        ...(inv.architecture?.limitations ?? []),
+        ...(inv.intel ? ['Fabricante, modelo, firmware, capacidades e interfaces son los que informó cada equipo en su última lectura SNMP. Una capacidad «disponible y verificada» se leyó de verdad; una discrepancia dice que dos fuentes informan distinto, no cuál tiene razón.'] : []),
+      ],
+    });
+  }
   if (included.has('security')) methodology.push({ section: 'Seguridad', items: ['La severidad dice qué tan grave sería el problema; la certeza, qué tan probado está el hecho. Un riesgo potencial nunca se presenta como una vulnerabilidad confirmada.', 'Cada hallazgo indica sus propias limitaciones.'] });
   if (included.has('changes')) methodology.push({ section: 'Cambios', items: TABLES.comparison.limitations });
   if (included.has('wifi')) methodology.push({ section: 'Wi-Fi', items: [...SCAN_LIMITATIONS, wifi.analysis.signalReference, ...wifi.analysis.suggestionLimits] });
@@ -189,7 +197,7 @@ export function buildClientReport({ network, author = null, generatedAt, appVers
     period: { from: options.period?.from ?? null, to: options.period?.to ?? null },
     sections,
     summary,
-    inventory: included.has('inventory') ? { lastRun: inv.lastRun, deviceCount: inv.deviceCount, segmentCount: inv.segmentCount, typeCounts: inv.typeCounts ?? {}, architecture: inv.architecture } : null,
+    inventory: included.has('inventory') ? { lastRun: inv.lastRun, deviceCount: inv.deviceCount, segmentCount: inv.segmentCount, typeCounts: inv.typeCounts ?? {}, architecture: inv.architecture, intel: inv.intel ?? null } : null,
     security: included.has('security') ? { active, accepted, falsePositive, resolved } : null,
     changes: included.has('changes') ? { events } : null,
     wifi: included.has('wifi') ? { analysis: wifi.analysis, findings: wifi.findings ?? [] } : null,
@@ -232,7 +240,7 @@ export function clientReportBlocks(doc, { timeZone } = {}) {
   const table = (headers, rows) => b.push({ table: { headers, rows: rows.map((r) => r.map(v)) } });
 
   b.push({ h: 1, text: doc.title });
-  if (doc.anonymized) b.push({ notice: 'Informe anonimizado: sin nombres de equipos, MAC, SSID, BSSID, puntos de medición ni datos del cliente.' });
+  if (doc.anonymized) b.push({ notice: 'Informe anonimizado: sin nombres de equipos, MAC, números de serie, descripciones de interfaz, SSID, BSSID, puntos de medición ni datos del cliente.' });
   list([
     `Red: ${doc.network.name}`,
     doc.network.client ? `Cliente: ${doc.network.client}` : null,
@@ -262,6 +270,20 @@ export function clientReportBlocks(doc, { timeZone } = {}) {
     const types = Object.entries(i.typeCounts).sort((a, c) => c[1] - a[1]);
     if (types.length) table(['Tipo de equipo', 'Cantidad'], types.map(([t, c]) => [TYPE[t] ?? t, c]));
     b.push(...inventoryBlocks(i.architecture, timeZone));
+    if (i.intel?.devices.length) {
+      const who = (x) => [x.ip, x.deviceName].filter(Boolean).join(' · ');
+      const caps = (x, states) => x.capabilities.filter((c) => states.includes(c.state)).map((c) => INTEL_LABEL.capability[c.id] ?? c.id).join(', ') || '—';
+      b.push({ h: 3, text: 'Capacidades de los equipos leídos (SNMP)' });
+      table(['Equipo', 'Disponibles y verificadas', 'No accesibles', 'No soportadas o no habilitadas', 'Lectura'], i.intel.devices.map((x) => [who(x), caps(x, ['verified']), caps(x, ['unreachable']), caps(x, ['unsupported', 'disabled']), when(x.observedAt)]));
+      b.push({ h: 3, text: 'Interfaces físicas y agregados (SNMP)' });
+      table(['Equipo', 'Interfaces', 'Activas', 'Troncales', 'De acceso', 'En dúplex medio'], i.intel.devices.map((x) => [who(x), x.interfaces.total, x.interfaces.up, x.interfaces.trunks, x.interfaces.access, x.interfaces.halfDuplex]));
+      p('El detalle de cada interfaz se exporta desde el Plan de implementación (tabla «Interfaces de los equipos leídos»).');
+    }
+    if (i.intel?.discrepancies.length) {
+      const src = (s) => (typeof s === 'string' && s.startsWith('snmp:') ? `SNMP de ${s.slice(5)}` : s);
+      b.push({ h: 3, text: 'Discrepancias entre fuentes' });
+      table(['Estado', 'Tipo', 'Discrepancia', 'Una fuente', 'Otra fuente', 'Nota'], i.intel.discrepancies.map((x) => [INTEL_LABEL.discrepancyStatus[x.status] ?? x.status, INTEL_LABEL.discrepancyKind[x.kind] ?? x.kind, x.title, `${src(x.a?.source)}: ${v(x.a?.value)}`, `${src(x.b?.source)}: ${v(x.b?.value)}`, x.userNotes ?? null]));
+    }
   }
 
   if (doc.security) {

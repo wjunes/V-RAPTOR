@@ -20,6 +20,7 @@
  *   **históricas**: se muestran como tales y el plan no las usa (simulation.bestLocation).
  */
 import { forwardingAge } from '../intel/forwarding.js';
+import { identify } from '../intel/identify.js';
 
 const TYPE_RANK = { confirmed: 0, probable: 1, possible: 2, unverifiable: 3 };
 const USABLE_FDB = new Set(['learned', 'other', null]);
@@ -255,7 +256,18 @@ function readingSummary(q) {
     neighbors: (q.data.lldp?.neighbors?.length ?? 0) + (q.data.cdp?.length ?? 0),
     fdbEntries: q.data.fdb?.length ?? 0,
     fdbAge: q.age,
+    // Identificación (fase 15, 15.3): el valor y la certeza de cada campo, para el documento de
+    // arquitectura, el informe y las exportaciones (15.6.4). El número de serie se quita al anonimizar.
+    identification: identificationOf(q.data),
   };
+}
+
+/** Fabricante, modelo, firmware, sistema y número de serie de una lectura, con su certeza. */
+function identificationOf(data) {
+  const id = identify(data);
+  const out = {};
+  for (const f of ['vendor', 'model', 'firmware', 'os', 'serial']) out[f] = id[f]?.value ? { value: id[f].value, certainty: id[f].certainty } : null;
+  return out;
 }
 
 /** Nombre de un puerto de bridge: nombre de la interfaz (IF-MIB) o descripción LLDP; si no, el número. */

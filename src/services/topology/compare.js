@@ -17,13 +17,19 @@
  * - SNMP: solo si hay lecturas para los dos momentos. Ubicación y VLAN se comparan cuando las
  *   dos lecturas ubican al equipo (la tabla de reenvío olvida las MAC inactivas); los enlaces,
  *   solo los de LLDP/CDP (los de la tabla de reenvío cambian con el tráfico).
+ * - Fase 15 (15.6.4), con el modelo unificado de las lecturas de un mismo equipo (misma IP) en los
+ *   dos momentos: fabricante, modelo, firmware y sistema (solo si los dos valores salen de la misma
+ *   fuente); estado y modo de las interfaces físicas y agregadas; VLAN permitidas en los troncales;
+ *   y rutas (solo si las dos tablas se leyeron completas). Son cambios informativos: no se marcan
+ *   para revisar y no generan avisos.
  */
 import { parseCidr } from '../../core/cidr.js';
 import { classifyDevice } from './classify.js';
 import { isLocallyAdministeredMac } from './neighbors.js';
 import { analyzeScope, inScope } from './scope.js';
 import { applySnmp } from '../snmp/model.js';
-import { CHANGE_KINDS } from '../../core/topology-model.js';
+import { CHANGE_KINDS, COMPARISON_KINDS } from '../../core/topology-model.js';
+import { toUnified } from '../intel/model.js';
 
 const OS_NAME = { win32: 'Windows', linux: 'Linux' };
 const RANK = { unverifiable: 0, possible: 1, probable: 2, confirmed: 3 };
@@ -33,7 +39,7 @@ const INFRA = new Set(['router', 'switch', 'firewall', 'access-point']);
 export const REVIEW_PORTS = Object.freeze([22, 80, 443, 445, 3389, 5060, 8080, 8443]);
 const PRESENCE = new Set(['interface', 'route', 'neighbor', 'icmp', 'tcp']);
 
-export { CHANGE_KINDS };
+export { CHANGE_KINDS, COMPARISON_KINDS };
 
 const identityOf = (h) => (h.mac ? `mac:${h.mac}` : `ip:${h.ip}`);
 
@@ -229,8 +235,8 @@ export function compareRuns({ before, after, earlier = { macs: new Set(), ips: n
   const snmpResult = compareSnmp({ before, after, pairs, snmp, push, critical });
 
   const order = { true: 0, false: 1 };
-  changes.sort((x, y) => order[x.review] - order[y.review] || CHANGE_KINDS.indexOf(x.kind) - CHANGE_KINDS.indexOf(y.kind) || ipSort(x.device.ip, y.device.ip));
-  const counts = Object.fromEntries(CHANGE_KINDS.map((k) => [k, changes.filter((c) => c.kind === k).length]));
+  changes.sort((x, y) => order[x.review] - order[y.review] || COMPARISON_KINDS.indexOf(x.kind) - COMPARISON_KINDS.indexOf(y.kind) || ipSort(x.device.ip, y.device.ip));
+  const counts = Object.fromEntries(COMPARISON_KINDS.map((k) => [k, changes.filter((c) => c.kind === k).length]));
   return {
     before: summary(before),
     after: summary(after),
@@ -328,7 +334,125 @@ function compareSnmp({ before, after, pairs, snmp, push, critical }) {
   const fake = (l) => ({ ip: l.from.ip, mac: null, macRandom: false, hostnames: l.from.name ? [l.from.name] : [], identity: `ip:${l.from.ip}`, type: 'unknown' });
   for (const [k, l] of la) if (!lb.has(k)) push('snmp-link-added', fake(l), 'confirmed', `Enlace ${l.source.toUpperCase()} nuevo: ${k}.`, { link: k });
   for (const [k, l] of lb) if (!la.has(k)) push('snmp-link-removed', fake(l), 'probable', `Enlace ${l.source.toUpperCase()} que ya no se informa: ${k}. Puede estar desconectado o el vecino dejó de anunciarse.`, { link: k });
-  return { available: true, readings: { before: snmp.before.length, after: snmp.after.length } };
+
+  // Fase 15 (15.6.4): lo leído de cada equipo consultado en los dos momentos.
+  const readB = new Map(snmp.before.map((r) => [r.ip, r]));
+  let devicesCompared = 0;
+  for (const r of snmp.after) {
+    const rb = readB.get(r.ip);
+    if (!rb?.data || !r.data) continue;
+    devicesCompared++;
+    const h = after.hosts.find((x) => x.ip === r.ip) ?? { ip: r.ip, mac: null, macRandom: false, hostnames: r.data.system?.name ? [r.data.system.name] : [], identity: `ip:${r.ip}`, type: 'unknown' };
+    for (const c of compareReadings(toUnified(rb.data, { ip: rb.ip, observedAt: rb.observedAt }), toUnified(r.data, { ip: r.ip, observedAt: r.observedAt }), { before: rb.data, after: r.data })) {
+      push(c.kind, h, c.certainty, c.detail, c.extra);
+    }
+  }
+  return { available: true, readings: { before: snmp.before.length, after: snmp.after.length }, devicesCompared };
+}
+
+const IDENTITY_LABEL = { vendor: 'Fabricante', model: 'Modelo', firmware: 'Firmware', os: 'Sistema' };
+const OPER = { up: 'activa', down: 'caída', lowerLayerDown: 'caída', dormant: 'en espera', notPresent: 'ausente' };
+const MODE = { access: 'acceso', trunk: 'troncal', routed: 'enrutada' };
+const COMPARED_CLASSES = new Set(['physical', 'aggregate']);
+const MAX_LISTED = 10;
+const listText = (items) => (items.length > MAX_LISTED ? `${items.slice(0, MAX_LISTED).join('; ')}; y ${items.length - MAX_LISTED} más` : items.join('; '));
+const ifName = (i) => i.name ?? i.descr ?? `interfaz ${i.index}`;
+const vlanText = (list) => (list.length ? list.join(', ') : '—');
+
+/** Si la tabla de rutas de una lectura está completa (ni cortada ni con error). */
+function routesComplete(data) {
+  const t = data?.tables ?? {};
+  const st = ['inetCidrRouteTable', 'ipCidrRouteTable'].map((k) => t[k]?.status).filter(Boolean);
+  return st.includes('ok') && !st.includes('truncated');
+}
+
+/**
+ * Cambios entre dos lecturas del mismo equipo (fase 15, 15.6.4), sobre el modelo unificado.
+ * @returns {Array<{ kind: string, certainty: string, detail: string, extra: object }>}
+ */
+export function compareReadings(ub, ua, { before = null, after = null } = {}) {
+  const out = [];
+  const who = ua.device.name ?? ua.ip ?? 'el equipo';
+
+  // Identificación: solo si las dos lecturas sacan el dato de la misma fuente.
+  for (const field of Object.keys(IDENTITY_LABEL)) {
+    const b = ub.device.identity?.[field];
+    const a = ua.device.identity?.[field];
+    if (!b?.value || !a?.value || b.source !== a.source) continue;
+    if (String(b.value).trim().toLowerCase() === String(a.value).trim().toLowerCase()) continue;
+    out.push({
+      kind: 'snmp-identity-changed',
+      certainty: lower(b.certainty === 'confirmed' ? 'confirmed' : 'probable', a.certainty === 'confirmed' ? 'confirmed' : 'probable'),
+      detail: `${who}: ${IDENTITY_LABEL[field]} distinto: ${b.value} → ${a.value}.`,
+      extra: { field, source: a.source, before: { value: b.value }, after: { value: a.value } },
+    });
+  }
+
+  // Interfaces físicas y agregadas: por nombre si es único en las dos lecturas; si no, por índice.
+  const keyed = (list) => {
+    const names = new Map();
+    for (const i of list) names.set(ifName(i), (names.get(ifName(i)) ?? 0) + 1);
+    return new Map(list.map((i) => [names.get(ifName(i)) === 1 ? `n:${ifName(i)}` : `i:${i.index}`, i]));
+  };
+  const ib = keyed(ub.interfaces ?? []);
+  const ia = keyed(ua.interfaces ?? []);
+  const state = [];
+  const trunks = [];
+  for (const [k, a] of ia) {
+    const b = ib.get(k);
+    if (!b || !COMPARED_CLASSES.has(a.class) || !COMPARED_CLASSES.has(b.class)) continue;
+    const parts = {};
+    if (OPER[b.operStatus] && OPER[a.operStatus] && OPER[b.operStatus] !== OPER[a.operStatus]) parts.operStatus = [b.operStatus, a.operStatus];
+    if (MODE[b.mode] && MODE[a.mode] && b.mode !== a.mode) parts.mode = [b.mode, a.mode];
+    if (Object.keys(parts).length) state.push({ name: ifName(a), index: a.index, ...parts });
+    if (b.mode === 'trunk' && a.mode === 'trunk' && Array.isArray(b.allowedVlans) && Array.isArray(a.allowedVlans)) {
+      const added = a.allowedVlans.filter((v) => !b.allowedVlans.includes(v));
+      const removed = b.allowedVlans.filter((v) => !a.allowedVlans.includes(v));
+      if (added.length || removed.length) trunks.push({ name: ifName(a), index: a.index, added, removed });
+    }
+  }
+  if (state.length) {
+    const text = state.map((x) => [x.operStatus && `${OPER[x.operStatus[0]]} → ${OPER[x.operStatus[1]]}`, x.mode && `${MODE[x.mode[0]]} → ${MODE[x.mode[1]]}`].filter(Boolean).join(', ')).map((t, n) => `${state[n].name}: ${t}`);
+    out.push({
+      kind: 'snmp-interface-changed',
+      certainty: 'confirmed',
+      detail: `${who}: ${state.length} interfaz(es) cambiaron de estado o de modo: ${listText(text)}.`,
+      extra: { interfaces: state },
+    });
+  }
+  for (const t of trunks) {
+    out.push({
+      kind: 'snmp-trunk-vlans-changed',
+      certainty: 'confirmed',
+      detail: `${who}, troncal ${t.name}: ${[t.added.length && `VLAN agregadas ${vlanText(t.added)}`, t.removed.length && `VLAN quitadas ${vlanText(t.removed)}`].filter(Boolean).join('; ')}.`,
+      extra: { interface: t.name, index: t.index, added: t.added, removed: t.removed },
+    });
+  }
+
+  // Rutas: red de destino → siguientes saltos, solo con las dos tablas completas.
+  if (ub.routing && ua.routing && (!before || routesComplete(before)) && (!after || routesComplete(after))) {
+    const table = (u) => {
+      const m = new Map();
+      const add = (network, hop) => m.set(network, [...new Set([...(m.get(network) ?? []), hop])].sort());
+      for (const g of u.routing.defaultGateways) add(g.nextHop.includes(':') ? '::/0' : '0.0.0.0/0', g.nextHop);
+      for (const x of u.routing.routed) add(x.network, x.nextHop);
+      return m;
+    };
+    const rb = table(ub);
+    const ra = table(ua);
+    const added = [...ra.keys()].filter((n) => !rb.has(n)).map((n) => ({ network: n, nextHops: ra.get(n) }));
+    const removed = [...rb.keys()].filter((n) => !ra.has(n)).map((n) => ({ network: n, nextHops: rb.get(n) }));
+    const changed = [...ra.keys()].filter((n) => rb.has(n) && rb.get(n).join() !== ra.get(n).join()).map((n) => ({ network: n, before: rb.get(n), after: ra.get(n) }));
+    if (added.length || removed.length || changed.length) {
+      const parts = [
+        added.length && `agregadas ${listText(added.map((x) => `${x.network} por ${x.nextHops.join(', ')}`))}`,
+        removed.length && `quitadas ${listText(removed.map((x) => `${x.network} por ${x.nextHops.join(', ')}`))}`,
+        changed.length && `con otro siguiente salto ${listText(changed.map((x) => `${x.network}: ${x.before.join(', ')} → ${x.after.join(', ')}`))}`,
+      ].filter(Boolean);
+      out.push({ kind: 'snmp-routes-changed', certainty: 'confirmed', detail: `${who}: rutas ${parts.join('; ')}.`, extra: { added, removed, changed } });
+    }
+  }
+  return out;
 }
 
 /**

@@ -385,15 +385,16 @@ test('programación (fase 13, 13.4): corridas con un reloj falso, postergación,
   for (const a of ['schedule-created', 'schedule-updated', 'schedule-deleted', 'run-skipped']) assert.ok(actions.includes(a), `${a}: ${actions.join(',')}`);
 });
 
-test('correlación (fase 15, 15.6): discrepancias derivadas al leer y su estado guardado por huella', () => {
-  const { repo, service } = setup({ fdbStaleDays: () => 30 });
+test('correlación (fase 15, 15.6): discrepancias derivadas al leer y su estado guardado por huella', async () => {
+  const { repo, service, saved: files } = setup({ fdbStaleDays: () => 30 });
   const net = service.createNetwork({ name: 'Correlación', client: null, location: null, notes: null });
   // Dos switches de muestra (sintéticos) que se ven por LLDP, con velocidades distintas en el enlace.
   const sw = (name, mac, otherMac, otherPort, speedMbps) => ({
     status: 'ok',
     tables: { ifTable: { status: 'ok', values: 3 }, lldpRemTable: { status: 'ok', values: 3 } },
     system: { name, descr: 'Switch de muestra', objectId: '1.3.6.1.4.1.99999.1', enterprise: 99999 },
-    interfaces: [{ index: 1, name: `${name}-p1`, descr: null, alias: null, type: 6, adminStatus: 'up', operStatus: 'up', speedMbps, mac: null }],
+    interfaces: [{ index: 1, name: `${name}-p1`, descr: null, alias: `Enlace ${name} sala Norte`, type: 6, adminStatus: 'up', operStatus: 'up', speedMbps, mac: null }],
+    entities: [{ index: 1, containedIn: 0, class: 'chassis', descr: 'Chasis', name: 'Chasis', model: 'MS-1', serial: `SN-MUESTRA-${name}`, mfgName: 'Fabricante de muestra', softwareRev: '1.0' }],
     bridge: { address: mac, numPorts: 1, ports: [{ port: 1, ifIndex: 1 }] },
     lldp: {
       local: { chassisIdSubtype: 'macAddress', chassisId: mac, sysName: name },
@@ -457,6 +458,33 @@ test('correlación (fase 15, 15.6): discrepancias derivadas al leer y su estado 
   sec = service.getSecurity({ networkId: net.id });
   assert.equal(sec.findings.find((f) => f.rule === 'link-speed-mismatch'), undefined, 'falsa: sin hallazgo');
   assert.equal(sec.discrepancies[0].status, 'false-positive', 'la discrepancia se sigue listando');
+
+  // 15.6.4: exportaciones con fabricante, modelo, firmware, capacidades, interfaces y discrepancias;
+  // la anonimización quita los números de serie y las descripciones de interfaz.
+  const exportOf = async (kind, format, anonymize) => files.get((await service.exportTable({ networkId: net.id, kind, proposalId: null, version: null, format, anonymize })).fileName);
+  const inv = await exportOf('inventory', 'csv', false);
+  assert.match(inv, /Fabricante \(SNMP\),Modelo \(SNMP\),Firmware o sistema \(SNMP\),Número de serie \(SNMP\)/);
+  assert.match(inv, /MS-1,1\.0,SN-MUESTRA-sw1/);
+  assert.doesNotMatch(await exportOf('inventory', 'csv', true), /SN-MUESTRA/);
+  const ifs = JSON.parse(await exportOf('snmp-interfaces', 'json', false));
+  assert.deepEqual(ifs.rows.map((r) => [r.IP, r.Interfaz, r['Descripción'], r['Velocidad (Mb/s)']]), [['10.0.0.2', 'sw1-p1', 'Enlace sw1 sala Norte', 1000], ['10.0.0.3', 'sw2-p1', 'Enlace sw2 sala Norte', 100]]);
+  const ifsAnon = await exportOf('snmp-interfaces', 'json', true);
+  assert.doesNotMatch(ifsAnon, /sala Norte/);
+  assert.equal(JSON.parse(ifsAnon).rows[0]['Descripción'], null);
+  const caps = JSON.parse(await exportOf('snmp-capabilities', 'json', false));
+  assert.ok(caps.rows.some((r) => r.Capacidad === 'Interfaces' && r.Estado === 'Disponible y verificada'));
+  const disc = JSON.parse(await exportOf('discrepancies', 'json', false));
+  assert.deepEqual(disc.rows.map((r) => [r.Tipo, r.Estado, r['Nota del estado'], r['Fuente A']]), [['Velocidad distinta en las dos puntas', 'Falsa', 'convertidor de medios', 'SNMP de 10.0.0.2']]);
+  assert.equal(JSON.parse(await exportOf('discrepancies', 'json', true)).rows[0]['Nota del estado'], null, 'la nota del usuario se quita al anonimizar');
+
+  // Informe para el cliente: los datos del inventario suman lo leído por SNMP.
+  const rd = service.reportData({ networkId: net.id });
+  assert.deepEqual(rd.inventory.intel.devices.map((x) => [x.ip, x.interfaces.total, x.interfaces.up]), [['10.0.0.2', 1, 1], ['10.0.0.3', 1, 1]]);
+  assert.equal(rd.inventory.intel.discrepancies[0].userNotes, 'convertidor de medios');
+  assert.ok(rd.anonymizeOptions.aliases.some(([from, to]) => from === 'SN-MUESTRA-sw1' && to === '[número de serie]'));
+  assert.ok(rd.anonymizeOptions.aliases.some(([from, to]) => from === 'Enlace sw2 sala Norte' && to === '[descripción]'));
+  const sw1Arch = rd.inventory.architecture.current.observed.switches.find((x) => x.ip === '10.0.0.2');
+  assert.deepEqual([sw1Arch.vendor, sw1Arch.model, sw1Arch.firmware, sw1Arch.serial], ['Fabricante de muestra', 'MS-1', '1.0', 'SN-MUESTRA-sw1']);
 
 
   service.deleteNetwork({ id: net.id });

@@ -32,3 +32,24 @@ test('etiquetas del renderer: cubren los valores de la información de red', () 
     }
   }
 });
+
+test('etiquetas de los reportes y tipos de cambio (fase 15, 15.6.4): cubren los valores del servicio', async () => {
+  const { INTEL_LABEL, CHANGE_KIND_LABEL } = await import('../../src/reports/topology.js');
+  const { COMPARISON_KINDS } = await import('../../src/core/topology-model.js');
+  const pairs = [
+    ['capability', CAPABILITIES],
+    ['capabilityState', CAPABILITY_STATES],
+    ['interfaceClass', INTERFACE_CLASSES],
+    ['portMode', PORT_MODES],
+    ['discrepancyKind', DISCREPANCY_KINDS],
+    ['discrepancyStatus', DISCREPANCY_STATUSES],
+  ];
+  for (const [name, values] of pairs) for (const v of values) assert.ok(INTEL_LABEL[name][v], `INTEL_LABEL.${name}.${v}`);
+  for (const k of COMPARISON_KINDS) {
+    assert.ok(CHANGE_KIND_LABEL[k], `reportes: ${k}`);
+    assert.equal(L.CHANGE_KIND[k], CHANGE_KIND_LABEL[k], `interfaz y reportes con el mismo texto: ${k}`);
+  }
+  // Los textos de la interfaz y de los reportes son los mismos.
+  for (const [k, t] of Object.entries(INTEL_LABEL.capability)) assert.equal(L.CAPABILITY[k], t);
+  for (const [k, t] of Object.entries(INTEL_LABEL.discrepancyKind)) assert.equal(L.DISCREPANCY_KIND[k], t);
+});

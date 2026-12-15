@@ -120,3 +120,34 @@ test('anonimizado: aviso en la portada y período legible', () => {
   assert.doesNotMatch(md, /Elaborado por/);
   assert.match(md, /Período: 1\/12\/26 a hoy/);
 });
+
+test('inventario con lo leído por SNMP (fase 15, 15.6.4): capacidades, interfaces y discrepancias; anonimizado sin serie ni descripciones', async () => {
+  const { anonymize } = await import('../../src/services/topology/plan.js');
+  // Datos sintéticos con la forma de reportIntel (no son lecturas de un equipo real).
+  const intel = {
+    devices: [{ ip: '10.0.0.2', deviceName: 'sw-sintetico', observedAt: '2026-12-15T10:00:00.000Z', capabilities: [{ id: 'interfaces', state: 'verified', reason: null }, { id: 'fdb', state: 'unreachable', reason: 'sin permiso' }, { id: 'cdp', state: 'unsupported', reason: null }], interfaces: { total: 24, up: 10, trunks: 2, access: 22, halfDuplex: 1 } }],
+    discrepancies: [{ kind: 'link-speed-mismatch', title: 'Las dos puntas del enlace tienen velocidades distintas', status: 'reviewed', userNotes: 'se cambia el cable de la oficina de Ana', a: { source: 'snmp:10.0.0.2', value: '1000 Mb/s' }, b: { source: 'snmp:10.0.0.3', value: '100 Mb/s' }, observedAt: '2026-12-15T10:00:00.000Z' }],
+  };
+  const inventory = { lastRun: { startedAt: '2026-12-15T09:00:00.000Z' }, deviceCount: 3, segmentCount: 1, typeCounts: { switch: 2 }, architecture: null, intel };
+  const md = blocksToMarkdown(clientReportBlocks(buildClientReport(base({ data: { ...base().data, inventory } })), { timeZone: 'UTC' }));
+  assert.match(md, /Capacidades de los equipos leídos \(SNMP\)/);
+  assert.match(md, /10\.0\.0\.2 · sw-sintetico \| Interfaces \| Tablas MAC \| CDP/);
+  assert.match(md, /\| 10\.0\.0\.2 · sw-sintetico \| 24 \| 10 \| 2 \| 22 \| 1 \|/);
+  assert.match(md, /Revisada \| Velocidad distinta en las dos puntas .* SNMP de 10\.0\.0\.2: 1000 Mb\/s/);
+  const anon = anonymize({ inventory }, { names: ['sw-sintetico'] });
+  const mdAnon = blocksToMarkdown(clientReportBlocks(buildClientReport(base({ data: { ...base().data, inventory: anon.inventory } })), { timeZone: 'UTC' }));
+  assert.doesNotMatch(mdAnon, /sw-sintetico|oficina de Ana/);
+});
+
+test('anonimización (fase 15, 15.6.4): quita el número de serie y la descripción de interfaz, también en los textos', async () => {
+  const { anonymize } = await import('../../src/services/topology/plan.js');
+  const { intelAliases } = await import('../../src/main/topology.js');
+  // Muestra sintética con la forma de los equipos de la correlación.
+  const devices = [{ identity: { serial: { value: 'SN-123456', others: [{ value: 'SN-OTRA-FUENTE' }] } }, interfaces: [{ name: 'ge-0/0/1', descr: null, alias: 'Uplink oficina de Ana' }, { name: 'ge-0/0/2', descr: null, alias: 'ge-0/0/2' }, { name: 'ge-0/0/3', alias: 'ab' }] }];
+  const aliases = intelAliases(devices);
+  assert.deepEqual(aliases, [['SN-123456', '[número de serie]'], ['SN-OTRA-FUENTE', '[número de serie]'], ['Uplink oficina de Ana', '[descripción]']], 'una descripción igual al nombre de la interfaz, o muy corta, no se reemplaza');
+  const out = anonymize({ serial: 'SN-123456', interfaces: [{ name: 'ge-0/0/1', alias: 'Uplink oficina de Ana' }], text: 'Dos fuentes dan SN-123456 y SN-OTRA-FUENTE; ge-0/0/1 (Uplink oficina de Ana).' }, { aliases });
+  assert.equal(out.serial, null);
+  assert.deepEqual(out.interfaces, [{ name: 'ge-0/0/1', alias: null }]);
+  assert.equal(out.text, 'Dos fuentes dan [número de serie] y [número de serie]; ge-0/0/1 ([descripción]).');
+});

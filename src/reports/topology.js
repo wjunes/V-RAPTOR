@@ -46,7 +46,35 @@ export const CHANGE_KIND_LABEL = Object.freeze({
   'snmp-vlan-changed': 'Otra VLAN (SNMP)',
   'snmp-link-added': 'Enlace LLDP/CDP nuevo',
   'snmp-link-removed': 'Enlace LLDP/CDP que ya no se informa',
+  'snmp-identity-changed': 'Otro modelo, firmware o sistema (SNMP)',
+  'snmp-interface-changed': 'Interfaces con otro estado o modo (SNMP)',
+  'snmp-trunk-vlans-changed': 'Otras VLAN en un troncal (SNMP)',
+  'snmp-routes-changed': 'Rutas distintas (SNMP)',
 });
+/**
+ * Información de red (fase 15, 15.6.4): los mismos textos que la interfaz (renderer/js/lib/labels.js).
+ * tests/unit/intel-labels.test.js exige que cubran todos los valores del servicio.
+ */
+export const INTEL_LABEL = Object.freeze({
+  capability: { snmp: 'SNMP', lldp: 'LLDP', cdp: 'CDP', api: 'API del fabricante', interfaces: 'Interfaces', vlans: 'VLAN', fdb: 'Tablas MAC', arp: 'ARP', routes: 'Rutas', firewall: 'Zonas y políticas de firewall' },
+  capabilityState: { verified: 'Disponible y verificada', unverified: 'Disponible, no verificada', unsupported: 'No soportada', disabled: 'No habilitada', 'no-credentials': 'Sin credenciales', unreachable: 'No accesible', unknown: 'Desconocida' },
+  interfaceClass: { physical: 'Física', logical: 'Lógica', loopback: 'Loopback', virtual: 'Virtual', vlan: 'VLAN', aggregate: 'Agregado', tunnel: 'Túnel', bridge: 'Bridge', other: 'Otra' },
+  portMode: { access: 'Acceso', trunk: 'Troncal', routed: 'Enrutada', unknown: 'Desconocido' },
+  discrepancyKind: {
+    'neighbor-port-mismatch': 'Vecino y tabla de reenvío en puertos distintos',
+    'identity-mismatch': 'Identificación distinta entre fuentes',
+    'link-speed-mismatch': 'Velocidad distinta en las dos puntas',
+    'native-vlan-mismatch': 'VLAN nativa distinta en las dos puntas',
+    'allowed-vlans-mismatch': 'VLAN permitidas distintas en las dos puntas',
+    'neighbor-name-mismatch': 'Nombre del vecino distinto del inventario',
+  },
+  discrepancyStatus: { open: 'Abierta', reviewed: 'Revisada', expected: 'Esperada', 'false-positive': 'Falsa' },
+  operStatus: { up: 'Activa', down: 'Caída', testing: 'En prueba', unknown: 'Desconocido', dormant: 'En espera', notPresent: 'Ausente', lowerLayerDown: 'Caída (capa inferior)' },
+  duplex: { full: 'Completo', half: 'Medio', unknown: 'Desconocido' },
+});
+const sourceText = (s) => (typeof s === 'string' && s.startsWith('snmp:') ? `SNMP de ${s.slice(5)}` : ({ lldp: 'LLDP', cdp: 'CDP', fdb: 'Tabla de reenvío', discovery: 'Relevamiento' })[s] ?? s ?? null);
+const vlanList = (list) => (Array.isArray(list) ? (list.length ? list.join(' ') : '—') : null);
+
 const APPROVED = (a) => (a === true ? 'Aprobado' : a === false ? 'Desconocido' : 'Sin línea base');
 
 const v = (x) => (x === null || x === undefined || x === '' ? '—' : String(x));
@@ -98,6 +126,9 @@ export function documentBlocks(doc, { timeZone } = {}) {
   if (cur.observed) {
     h(3, 'Leído por SNMP');
     list(cur.observed.switches.map((sw) => `${sw.ip}${sw.deviceName ? ` (${sw.deviceName})` : ''} · ${sw.type ? `${TYPE[sw.type] ?? sw.type}${sw.layer3 ? ' de capa 3' : ''} (probable)` : 'tipo sin estimar'} · ${sw.vlans} VLAN · leído el ${date(sw.observedAt)}`));
+    // Fase 15 (15.6.4): fabricante, modelo y firmware leídos (anonimizado, sin número de serie).
+    const ided = cur.observed.switches.filter((sw) => sw.vendor || sw.model || sw.firmware);
+    if (ided.length) table(['Equipo', 'Fabricante', 'Modelo', 'Firmware o sistema', 'Número de serie', 'Certeza'], ided.map((sw) => [`${sw.ip}${sw.deviceName ? ` (${sw.deviceName})` : ''}`, v(sw.vendor), v(sw.model), v(sw.firmware), v(sw.serial), CERTAINTY[sw.identityCertainty] ?? '—']));
     if (cur.observed.vlans.length) table(['VLAN observada', 'Nombre', 'Switches', 'Equipos', 'MAC sin relevar', 'Subred (inferida, equipos)'], cur.observed.vlans.map((x) => [x.id, x.name, x.switches.join(', '), x.devices, x.unknownMacs, x.subnets.join(', ')]));
   }
   if (cur.findings) {
@@ -284,12 +315,71 @@ export const TABLES = Object.freeze({
       ['Switch y puerto (SNMP)', (d) => (d.snmp?.locations ?? []).map((l) => `${l.switchName ?? l.switchIp}, ${l.port}${l.vlan ? ` (VLAN ${l.vlan})` : ''}, ${CERTAINTY[l.certainty] ?? l.certainty}`).join(' | ') || null],
       ['VLAN observadas (SNMP)', (d) => [...new Set((d.snmp?.vlans ?? []).map((x) => x.vlan))].join(' ') || null],
       ['Consultado por SNMP', (d) => (d.snmp?.reading ? `Sí: ${d.snmp.reading.system.name ?? 'sin nombre'}` : null)],
+      ['Fabricante (SNMP)', (d) => d.intel?.vendor ?? null],
+      ['Modelo (SNMP)', (d) => d.intel?.model ?? null],
+      ['Firmware o sistema (SNMP)', (d) => d.intel?.firmware ?? d.intel?.os ?? null],
+      ['Número de serie (SNMP)', (d) => d.intel?.serial ?? null],
       ['Puertos abiertos', (d) => (d.tcpProbed === false ? (d.openPorts?.length ? `${d.openPorts.join(' ')} (prueba incompleta)` : 'no probados') : (d.openPorts ?? []).join(' '))],
       ['Visto por primera vez', (d) => d.firstSeenAt, 'date'],
       ['Visto por última vez', (d) => d.lastSeenAt, 'date'],
       ['Notas', (d) => d.userNotes],
     ],
-    limitations: ['Lo que se ve desde este equipo: un equipo que no responde y no está en la tabla de vecinos no aparece.', 'El tipo y el sistema son estimaciones con su certeza; la VLAN indicada es la del usuario. El switch, el puerto y las VLAN observadas salen de la última lectura SNMP de cada switch.'],
+    limitations: ['Lo que se ve desde este equipo: un equipo que no responde y no está en la tabla de vecinos no aparece.', 'El tipo y el sistema son estimaciones con su certeza; la VLAN indicada es la del usuario. El switch, el puerto y las VLAN observadas salen de la última lectura SNMP de cada switch.', 'Fabricante, modelo, firmware y número de serie son los que informa el equipo leído por SNMP; la anonimización quita el número de serie.'],
+  },
+  // Fase 15 (15.6.4): lo leído de cada equipo consultado por SNMP y las discrepancias entre fuentes.
+  'snmp-capabilities': {
+    title: 'Capacidades de los equipos leídos (SNMP)',
+    columns: [
+      ['IP', (c) => c.ip],
+      ['Equipo', (c) => c.deviceName],
+      ['Capacidad', (c) => INTEL_LABEL.capability[c.id] ?? c.id],
+      ['Estado', (c) => INTEL_LABEL.capabilityState[c.state] ?? c.state],
+      ['Motivo', (c) => c.reason],
+      ['Fuente', (c) => c.source],
+      ['Lectura', (c) => c.observedAt, 'date'],
+    ],
+    limitations: ['«Disponible y verificada» sale solo de una lectura real del equipo. Lo que un modelo suele tener no se muestra como verificado.'],
+  },
+  'snmp-interfaces': {
+    title: 'Interfaces de los equipos leídos (SNMP)',
+    columns: [
+      ['IP', (i) => i.ip],
+      ['Equipo', (i) => i.deviceName],
+      ['Índice', (i) => i.index, 'num'],
+      ['Interfaz', (i) => i.name],
+      ['Descripción', (i) => i.alias],
+      ['Clase', (i) => INTEL_LABEL.interfaceClass[i.class] ?? i.class],
+      ['Estado', (i) => INTEL_LABEL.operStatus[i.operStatus] ?? i.operStatus],
+      ['Habilitada', (i) => (i.adminStatus === 'up' ? 'Sí' : i.adminStatus === 'down' ? 'No' : null)],
+      ['Velocidad (Mb/s)', (i) => i.speedMbps, 'num'],
+      ['Dúplex', (i) => INTEL_LABEL.duplex[i.duplex] ?? i.duplex],
+      ['MTU', (i) => i.mtu, 'num'],
+      ['Modo', (i) => INTEL_LABEL.portMode[i.mode] ?? i.mode],
+      ['VLAN nativa', (i) => i.nativeVlan, 'num'],
+      ['VLAN permitidas', (i) => vlanList(i.allowedVlans)],
+      ['Errores de entrada', (i) => i.errors?.inErrors ?? null],
+      ['Errores de salida', (i) => i.errors?.outErrors ?? null],
+      ['Descartes de entrada', (i) => i.errors?.inDiscards ?? null],
+      ['Descartes de salida', (i) => i.errors?.outDiscards ?? null],
+      ['Lectura', (i) => i.observedAt, 'date'],
+    ],
+    limitations: ['Los errores y descartes son acumulados desde el último arranque del equipo, no tasas.', 'El modo y las VLAN salen de las tablas de VLAN del equipo (Q-BRIDGE o la MIB del fabricante); si no las informa, quedan sin dato. La anonimización quita la descripción de cada interfaz.'],
+  },
+  discrepancies: {
+    title: 'Discrepancias entre fuentes',
+    columns: [
+      ['Tipo', (x) => INTEL_LABEL.discrepancyKind[x.kind] ?? x.kind],
+      ['Título', (x) => x.title],
+      ['Estado', (x) => INTEL_LABEL.discrepancyStatus[x.status] ?? x.status],
+      ['Nota del estado', (x) => x.userNotes],
+      ['Fuente A', (x) => sourceText(x.a?.source)],
+      ['Valor A', (x) => x.a?.value],
+      ['Fuente B', (x) => sourceText(x.b?.source)],
+      ['Valor B', (x) => x.b?.value],
+      ['Equipos', (x) => (x.devices ?? []).join(' ')],
+      ['Lectura', (x) => x.observedAt, 'date'],
+    ],
+    limitations: ['Una discrepancia dice que dos fuentes informan distinto, no cuál tiene razón. Las lecturas de cada equipo pueden ser de fechas distintas.'],
   },
   'snmp-vlans': {
     title: 'VLAN observadas (SNMP)',

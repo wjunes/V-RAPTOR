@@ -317,6 +317,10 @@ export const CHANGE_KIND = Object.freeze({
   'snmp-vlan-changed': 'Otra VLAN (SNMP)',
   'snmp-link-added': 'Enlace LLDP/CDP nuevo',
   'snmp-link-removed': 'Enlace LLDP/CDP que ya no se informa',
+  'snmp-identity-changed': 'Otro modelo, firmware o sistema (SNMP)',
+  'snmp-interface-changed': 'Interfaces con otro estado o modo (SNMP)',
+  'snmp-trunk-vlans-changed': 'Otras VLAN en un troncal (SNMP)',
+  'snmp-routes-changed': 'Rutas distintas (SNMP)',
 });
 export const EVENT_STATUS = Object.freeze({
   new: ['Nuevo', 'warn'],

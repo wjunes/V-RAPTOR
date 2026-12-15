@@ -80,6 +80,14 @@ export const CHANGE_KINDS = Object.freeze([
   'snmp-link-added',
   'snmp-link-removed',
 ]);
+/**
+ * Tipos de cambio que solo muestra la comparación (fase 15, 15.6.4): salen de las lecturas SNMP de
+ * los dos momentos y nunca se marcan para revisar, así que no generan avisos (`monitor_events` no
+ * los admite). Se comparan al leer; no se guardan.
+ */
+export const SNMP_DETAIL_CHANGE_KINDS = Object.freeze(['snmp-identity-changed', 'snmp-interface-changed', 'snmp-trunk-vlans-changed', 'snmp-routes-changed']);
+/** Todos los tipos de cambio de una comparación, en el orden en que se muestran. */
+export const COMPARISON_KINDS = Object.freeze([...CHANGE_KINDS, ...SNMP_DETAIL_CHANGE_KINDS]);
 export const EVENT_STATUS = Object.freeze(['new', 'reviewed', 'expected']);
 export const SCHEDULE_STATUS = Object.freeze(['active', 'paused', 'expired']);
 /** Límites de una programación (M-D3): intervalo mínimo y máximo en minutos y vigencia máxima en días. */

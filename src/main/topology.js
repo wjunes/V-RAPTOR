@@ -1125,6 +1125,8 @@ export function createTopologyService({
     // Fase 14 (§5): los SSID propios y los puntos de medición aparecen en los hallazgos Wi-Fi;
     // pasan a «Red propia N» y «Punto N».
     const aliases = wifiRepo ? [...wifiRepo.listSsids(networkId).map((x, i) => [x.ssid, `Red propia ${i + 1}`]), ...wifiRepo.listLocations(networkId).map((x, i) => [x, `Punto ${i + 1}`])] : [];
+    // Fase 15 (15.6.4): números de serie y descripciones de interfaz, también dentro de los textos.
+    if (snmp.available) aliases.push(...intelAliases(intelOf(networkId, repo.listDevices(networkId)).devices));
     return { names, networkName: network?.name ?? null, extra: [network?.client, network?.location].filter(Boolean), aliases };
   }
 
@@ -1197,6 +1199,20 @@ export function createTopologyService({
       const { model } = currentDevices(networkId);
       return [...model.links, ...model.unsurveyed.map((n) => ({ kind: 'physical', certainty: 'confirmed', source: n.protocol.toLowerCase(), from: n.from, to: { name: n.name ? `${n.name} (no relevado)` : null, ip: n.addresses[0] ?? null, chassis: n.chassis, port: n.port }, basis: n.basis }))];
     }
+    // Fase 15 (15.6.4): lo leído de cada equipo consultado y las discrepancias de la correlación.
+    if (kind === 'snmp-capabilities' || kind === 'snmp-interfaces' || kind === 'discrepancies') {
+      const { devices: base, model } = currentDevices(networkId);
+      if (!model.available) return [];
+      const intel = intelOf(networkId, base);
+      if (kind === 'discrepancies') return intel.discrepancies.map(({ note, ...x }) => ({ ...x, userNotes: note }));
+      const rows = [];
+      for (const d of intel.devices) {
+        const who = { ip: d.ip, deviceName: d.name, observedAt: d.observedAt };
+        if (kind === 'snmp-capabilities') rows.push(...d.capabilities.map((c) => ({ ...who, ...c })));
+        else rows.push(...inventoryIntel(d).interfaces.map((i) => ({ ...who, ...i })));
+      }
+      return rows;
+    }
     if (kind === 'baseline') {
       // Nota del usuario como userNotes: la anonimización la quita, como las notas de los equipos.
       const inv = repo.listDevices(networkId);
@@ -1220,7 +1236,7 @@ export function createTopologyService({
     const needsProposal = ['vlans', 'addressing', 'matrix'].includes(kind);
     if (needsProposal && !proposalId) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Elija una propuesta para exportar esta tabla.', detail: 'sin propuesta' });
     const pv = proposalId ? proposalVersionFor(networkId, proposalId, version) : null;
-    const what = { baseline: 'linea-base', inventory: 'inventario', vlans: 'vlan', addressing: 'direccionamiento', matrix: 'matriz', findings: 'hallazgos', 'snmp-vlans': 'vlan-observadas', 'snmp-links': 'enlaces-fisicos' }[kind];
+    const what = { baseline: 'linea-base', inventory: 'inventario', vlans: 'vlan', addressing: 'direccionamiento', matrix: 'matriz', findings: 'hallazgos', 'snmp-vlans': 'vlan-observadas', 'snmp-links': 'enlaces-fisicos', 'snmp-capabilities': 'capacidades', 'snmp-interfaces': 'interfaces', discrepancies: 'discrepancias' }[kind];
     const build = () => {
       let rows = tableRows(networkId, kind, pv);
       if (anon) rows = anonymize(rows, anonymizeOptions(networkId));
@@ -1272,9 +1288,11 @@ export function createTopologyService({
         plan: plan ? { createdAt: plan.createdAt, steps: plan.document.steps?.length ?? 0, affected: plan.document.affected?.length ?? 0 } : null,
       };
     }
+    // Fase 15 (15.6.4): capacidades e interfaces de los equipos leídos y discrepancias entre fuentes.
+    const intel = ctx.snmp.available ? reportIntel(intelOf(networkId, repo.listDevices(networkId))) : null;
     return {
       network,
-      inventory: { architecture, lastRun: lastRun && { startedAt: lastRun.startedAt }, deviceCount: ctx.devices.length, segmentCount: ctx.segmentation.segments.length, typeCounts },
+      inventory: { architecture, lastRun: lastRun && { startedAt: lastRun.startedAt }, deviceCount: ctx.devices.length, segmentCount: ctx.segmentation.segments.length, typeCounts, intel },
       findings: getSecurity({ networkId }).findings,
       events: repo.listEvents(networkId, { limit: 5000 }),
       proposal,
@@ -1405,6 +1423,49 @@ export function createTopologyService({
  * y certeza, perfil de capacidades, interfaces del modelo unificado, VLAN y antigüedad de la tabla
  * de reenvío. Sin contadores de tráfico por interfaz más que los de errores.
  */
+/**
+ * Reemplazos de la anonimización para lo leído por SNMP (fase 15, 15.6.4): los números de serie
+ * (también los de otras fuentes) y las descripciones de interfaz (ifAlias), que escribe quien
+ * administra el equipo y suelen nombrar lugares o personas. Una descripción igual al nombre de una
+ * interfaz no se reemplaza, para no borrar los nombres de los puertos.
+ */
+/**
+ * Lo leído por SNMP para el informe para el cliente (fase 15, 15.6.4): por equipo, las capacidades
+ * y un resumen de las interfaces físicas y agregadas; y las discrepancias con su estado. El nombre
+ * va como `deviceName` y la nota como `userNotes`, para que la anonimización los quite.
+ */
+export function reportIntel(intel) {
+  const counted = (list) => list.filter((i) => i.class === 'physical' || i.class === 'aggregate');
+  return {
+    devices: intel.devices.map((d) => {
+      const ifs = counted(d.interfaces ?? []);
+      return {
+        ip: d.ip,
+        deviceName: d.name,
+        observedAt: d.observedAt,
+        capabilities: d.capabilities.map((c) => ({ id: c.id, state: c.state, reason: c.reason })),
+        interfaces: { total: ifs.length, up: ifs.filter((i) => i.operStatus === 'up').length, trunks: ifs.filter((i) => i.mode === 'trunk').length, access: ifs.filter((i) => i.mode === 'access').length, halfDuplex: ifs.filter((i) => i.duplex === 'half').length },
+      };
+    }),
+    discrepancies: intel.discrepancies.map((x) => ({ kind: x.kind, title: x.title, status: x.status, userNotes: x.note, a: x.a, b: x.b, observedAt: x.observedAt })),
+  };
+}
+
+export function intelAliases(devices) {
+  const serials = new Set();
+  const descriptions = new Set();
+  const names = new Set();
+  for (const d of devices ?? []) {
+    const s = d.identity?.serial;
+    for (const x of [s?.value, ...(s?.others ?? []).map((o) => o.value)]) if (typeof x === 'string' && x.trim().length >= 3) serials.add(x.trim());
+    for (const i of d.interfaces ?? []) {
+      for (const n of [i.name, i.descr]) if (n) names.add(n.trim().toLowerCase());
+      if (typeof i.alias === 'string' && i.alias.trim().length >= 3) descriptions.add(i.alias.trim());
+    }
+  }
+  return [...[...serials].map((x) => [x, '[número de serie]']), ...[...descriptions].filter((x) => !names.has(x.toLowerCase())).map((x) => [x, '[descripción]'])];
+}
+
 function inventoryIntel(x) {
   if (!x) return null;
   return {

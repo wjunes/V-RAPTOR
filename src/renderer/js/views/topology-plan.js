@@ -34,6 +34,9 @@ const EXPORTS = [
   ['matrix', 'Matriz de comunicación', 'required'],
   ['snmp-vlans', 'VLAN observadas (SNMP)', 'none'],
   ['snmp-links', 'Enlaces físicos (SNMP)', 'none'],
+  ['snmp-capabilities', 'Capacidades de los equipos leídos (SNMP)', 'none'],
+  ['snmp-interfaces', 'Interfaces de los equipos leídos (SNMP)', 'none'],
+  ['discrepancies', 'Discrepancias entre fuentes (SNMP)', 'none'],
   ['baseline', 'Línea base (equipos aprobados)', 'none'],
 ];
 
