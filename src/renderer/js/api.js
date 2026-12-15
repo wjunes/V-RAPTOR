@@ -171,4 +171,15 @@ export const api = Object.freeze({
     updateCredential: (input) => unwrap(bridge.snmp.updateCredential(input)),
     deleteCredential: (id) => unwrap(bridge.snmp.deleteCredential({ id })),
   }),
+  /** APIs de los equipos (15.8.2): credenciales (el secreto nunca vuelve) y huellas TLS aceptadas. */
+  intel: Object.freeze({
+    getApiStorage: () => unwrap(bridge.intel.getApiStorage()),
+    listApiCredentials: (networkId) => unwrap(bridge.intel.listApiCredentials({ networkId })),
+    createApiCredential: (input) => unwrap(bridge.intel.createApiCredential(input)),
+    updateApiCredential: (input) => unwrap(bridge.intel.updateApiCredential(input)),
+    deleteApiCredential: (id) => unwrap(bridge.intel.deleteApiCredential({ id })),
+    listTlsPins: (networkId) => unwrap(bridge.intel.listTlsPins({ networkId })),
+    probeCertificate: (input) => unwrap(bridge.intel.probeCertificate(input)),
+    acceptTlsPin: (input) => unwrap(bridge.intel.acceptTlsPin(input)),
+  }),
 });

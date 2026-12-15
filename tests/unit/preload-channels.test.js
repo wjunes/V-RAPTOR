@@ -11,6 +11,7 @@ import { registerDiagnosticsHandlers } from '../../src/main/ipc/handlers/diagnos
 import { registerHistoryHandlers } from '../../src/main/ipc/handlers/history.js';
 import { registerTopologyHandlers } from '../../src/main/ipc/handlers/topology.js';
 import { registerSnmpHandlers } from '../../src/main/ipc/handlers/snmp.js';
+import { registerIntelHandlers } from '../../src/main/ipc/handlers/intel.js';
 import { registerWifiHandlers } from '../../src/main/ipc/handlers/wifi.js';
 import { registerReportHandlers } from '../../src/main/ipc/handlers/report.js';
 
@@ -27,6 +28,7 @@ test('el preload expone exactamente los canales registrados en el main', () => {
   registerHistoryHandlers(router, {});
   registerTopologyHandlers(router, {});
   registerSnmpHandlers(router, {});
+  registerIntelHandlers(router, {});
   registerWifiHandlers(router, {});
   registerReportHandlers(router, {});
   const registered = new Set(router.channels());

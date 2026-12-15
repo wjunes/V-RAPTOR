@@ -29,6 +29,10 @@ export async function createSelfTestTargets() {
   // Agente SNMP de prueba (net-snmp) en 127.0.0.1: vive en tests/ y no se empaqueta; la app no crea agentes.
   const { startAgent, USERS } = await import('../../tests/helpers/snmp-agent.js');
   const snmpAgent = await startAgent();
+  // Equipo con API (fase 15, bloque 15.8.2): servidor HTTPS de prueba en 127.0.0.1 con un
+  // certificado de prueba; vive en tests/ y no se empaqueta.
+  const { startHttpsServer, fixtureFingerprint } = await import('../../tests/helpers/https-server.js');
+  const apiServer = await startHttpsServer();
   return {
     targets: { tcp: [{ host: '127.0.0.1', port, label: 'Local (autoverificación)' }], dnsName: 'localhost' },
     ndt7: { baseUrl: ndt7.baseUrl },
@@ -47,7 +51,9 @@ export async function createSelfTestTargets() {
       prefixArgs: [fileURLToPath(new URL('../../tests/helpers/fake-iperf3.js', import.meta.url))],
       env: { ELECTRON_RUN_AS_NODE: '1', FAKE_IPERF_SECOND_MS: '40' },
     },
+    api: { port: apiServer.port, sha256: fixtureFingerprint('equipo-a'), requests: () => apiServer.requests.length },
     close: () => {
+      apiServer.close();
       server.close();
       ndt7.close();
       snmpAgent.close();
@@ -319,6 +325,44 @@ async function rendererProbe(args = {}) {
       const sec = main.querySelector('#topo-snmp-reading section');
       return sec && sec.textContent.includes('camaras') ? { title: sec.querySelector('h2')?.textContent, neighbors: sec.textContent.includes('router-prueba') } : null;
     }, 5000);
+  }
+
+  // Fase 15, bloque 15.8.2: panel de API. Credencial desde la interfaz, huella leída, comparada y aceptada.
+  if (args.api) {
+    const apiSecret = 'Tok3n-autoverif-9917';
+    main.querySelector('#topo-api-new-cred')?.click();
+    const setValue = (sel, v) => {
+      const c = main.querySelector(sel);
+      if (c) {
+        c.value = v;
+        c.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    };
+    setValue('#topo-api-c-name', 'Equipo API de prueba');
+    setValue('#topo-api-c-adapter', 'fortinet');
+    setValue('#topo-api-c-kind', 'token');
+    setValue('#topo-api-c-secret', apiSecret);
+    setValue('#topo-api-c-port', String(args.api.port));
+    main.querySelector('#topo-api-cred-form .btn-primary')?.click();
+    r.apiCredUi = await waitFor(() => [...main.querySelectorAll('#topo-api-creds li')].map((li) => li.textContent).find((t) => t.includes('Equipo API de prueba')) ?? null, 5000);
+    r.apiCredLeak = main.textContent.includes(apiSecret) || main.querySelector('#topo-api-c-secret')?.value === apiSecret;
+    const apiList = await window.vraptor.intel.listApiCredentials({ networkId: topoNetId });
+    r.apiCredListLeak = JSON.stringify(apiList).includes(apiSecret);
+    r.apiCredId = apiList.data?.find((c) => c.name === 'Equipo API de prueba')?.id ?? null;
+    r.apiSecret = apiSecret;
+    setValue('#topo-api-ip', '127.0.0.1');
+    setValue('#topo-api-port', String(args.api.port));
+    main.querySelector('#topo-api-probe')?.click();
+    r.apiProbe = await waitFor(() => {
+      const box = main.querySelector('#topo-api-cert [data-sha256]');
+      return box ? { sha256: box.dataset.sha256, status: box.dataset.status, shown: box.querySelector('.fingerprint')?.textContent ?? null, acceptDisabled: main.querySelector('#topo-api-accept')?.disabled ?? null } : null;
+    }, 10000);
+    main.querySelector('#topo-api-confirm')?.click();
+    main.querySelector('#topo-api-accept')?.click();
+    r.apiPinRow = await waitFor(() => main.querySelector('#topo-api-pins tr[data-ip="127.0.0.1"]')?.textContent ?? null, 10000);
+    main.querySelector('#topo-api-probe')?.click();
+    r.apiProbeSame = await waitFor(() => (main.querySelector('#topo-api-cert [data-status="same"]') ? true : null), 10000);
+    r.apiPublic = await window.vraptor.intel.probeCertificate({ networkId: topoNetId, ip: '8.8.8.8', port: 443 });
   }
 
   // Topología: mapa, selección, tabla equivalente y exportación.
@@ -639,7 +683,7 @@ async function rendererProbe(args = {}) {
   return r;
 }
 
-export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir = null, startupMs = null, getMetrics = () => [], logFile = null, snmpCredentials = null, monitorScheduler = null, selfTestNotifications = [], forceSchedulesDue = null, probeArgs = null } = {}) {
+export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir = null, startupMs = null, getMetrics = () => [], logFile = null, snmpCredentials = null, apiCredentials = null, monitorScheduler = null, selfTestNotifications = [], forceSchedulesDue = null, probeArgs = null } = {}) {
   const checks = [];
   const check = (name, pass, detail) => checks.push({ name, pass: Boolean(pass), ...(pass ? {} : { detail }) });
 
@@ -657,7 +701,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('renderer sin module', r.typeofModule === 'undefined');
     check('renderer sin Buffer', r.typeofBuffer === 'undefined');
     check('renderer sin ipcRenderer', r.typeofIpcRenderer === 'undefined');
-    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","diag","history","internet","lan","network","settings","topo","wifi","report","snmp"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
+    check('API expuesta mínima', JSON.stringify(r.vraptorKeys) === '["app","diag","history","internet","lan","network","settings","topo","wifi","report","snmp","intel"]' && JSON.stringify(r.vraptorSettingsKeys) === '["get","update"]', r);
     check('API congelada', r.vraptorFrozen);
     check('origen app://vraptor', isTrustedOrigin(r.origin + '/'), r.origin);
     check('IPC app:getInfo responde datos reales', r.info?.ok === true && r.info.data.electron === process.versions.electron, r.info);
@@ -723,6 +767,21 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
       check('SNMP: el mapa lista el vecino LLDP no relevado', /router-prueba/.test(r.snmpUnsurveyed ?? ''), r.snmpUnsurveyed);
       check('SNMP: la segmentación muestra las VLAN observadas', /camaras/.test(r.snmpSegVlans ?? '') && /Observada/.test(r.snmpSegVlans), r.snmpSegVlans);
       check('SNMP: el inventario y la segmentación usan lo leído (switch probable, VLAN observadas)', r.snmpModel?.type === 'switch' && r.snmpModel.certainty === 'probable' && r.snmpModel.reading === 'agente-prueba' && JSON.stringify(r.snmpModel.vlans) === '[1,20]', r.snmpModel);
+    }
+    if (probeArgs?.api) {
+      const want = probeArgs.api.sha256;
+      check('API (15.8.2): credencial creada desde el panel, sin el secreto en la interfaz ni en la lista', /Equipo API de prueba/.test(r.apiCredUi ?? '') && /Fortinet FortiOS/.test(r.apiCredUi) && r.apiCredLeak === false && r.apiCredListLeak === false, { ui: r.apiCredUi, leak: r.apiCredLeak, list: r.apiCredListLeak });
+      check('API (15.8.2): huella leída con solo el saludo TLS, mostrada y aceptada después de confirmar la comparación', r.apiProbe?.sha256 === want && r.apiProbe.status === 'new' && r.apiProbe.acceptDisabled === true && r.apiProbe.shown === want.toUpperCase().match(/.{2}/g).join(':') && /127\.0\.0\.1/.test(r.apiPinRow ?? '') && r.apiProbeSame === true && probeArgs.api.requests() === 0, { probe: r.apiProbe, row: r.apiPinRow, same: r.apiProbeSame, requests: probeArgs.api.requests() });
+      check('API (15.8.2): rechaza leer el certificado de una dirección pública', r.apiPublic?.ok === false && r.apiPublic.error?.code === 'E_INVALID_ARG', r.apiPublic);
+      if (apiCredentials) {
+        let auth = null;
+        try {
+          auth = apiCredentials.resolve(r.apiCredId).auth;
+        } catch (err) {
+          auth = { error: String(err?.detail ?? err?.message) };
+        }
+        check('API (15.8.2): el proceso principal descifra el token con safeStorage', auth?.kind === 'token' && auth.token === r.apiSecret, auth?.error ?? 'token distinto');
+      }
     }
     check('Monitoreo: «Repetir» carga el alcance y los métodos en Relevamiento', r.monRepeatForm === '127.0.0.1', r.monRepeatForm);
     check('Monitoreo: al terminar se ofrece la comparación con el relevamiento repetido', /respecto del relevamiento repetido/.test(r.monResultText ?? '') && /cambio\(s\) para revisar/.test(r.monResultText), r.monResultText);

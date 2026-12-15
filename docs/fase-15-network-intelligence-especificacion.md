@@ -924,3 +924,30 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
   - de integración, `tests/integration/api-client.test.js` (11 pruebas, respuestas sintéticas): la huella sin enviar nada, GET con token y con usuario, la huella cambiada (el servidor no recibe nada), fuera de fechas, 401, 403, 404, 500, redirección, no JSON, errores sin el token ni el cuerpo, respuesta demasiado grande con y sin `Content-Length`, tiempo agotado, cancelación, sin servicio en el puerto y una petición a la vez con la pausa;
   - en `tests/unit/intel-contract.test.js`: `query` en las rutas.
 - **Resultado:** `npm test` completo: 633 pruebas de unitarias e integración (628 pasan, 0 fallan, 5 se omiten, las mismas) y las 2 de Electron, con la autoverificación.
+
+### 15.8.2 (2026-12-15)
+
+- **Credenciales de API** (`persistence/api-credentials.js`, `main/api-credentials.js`):
+  - token, o usuario y contraseña, para los adaptadores `juniper` y `fortinet` (`API_ADAPTERS`), con un puerto opcional (443 por omisión);
+  - el secreto se cifra con el mismo almacén seguro que SNMP; sin almacén seguro no se guarda. La interfaz recibe nombre, equipo, tipo, usuario y puerto, nunca el secreto;
+  - `resolve` (solo proceso principal) da la autenticación para el cliente de 15.8.1;
+  - registro de actividad: `api-credential-created`, `-updated` (con qué cambió) y `-deleted`, sin el secreto.
+- **Huellas TLS** (`main/tls-pins.js`):
+  - `probe`: solo IP privada o de enlace local; el certificado con solo el saludo TLS y su comparación con la huella aceptada: `new`, `same` o `changed`;
+  - `accept`: vuelve a leer el certificado y exige que el equipo presente esa misma huella; la misma huella otra vez solo cambia la nota; una distinta reemplaza la anterior;
+  - registro de actividad: `tls-pin-accepted` y `tls-pin-changed` (con la huella anterior).
+- **Canales** `intel:*` (8; 118 en total): `getApiStorage`, `listApiCredentials`, `createApiCredential`, `updateApiCredential`, `deleteApiCredential`, `listTlsPins`, `probeCertificate` y `acceptTlsPin`, con esquemas cerrados.
+- **Panel «API de los equipos (solo lectura)»** en Relevamiento (`views/topology-api.js`), debajo de SNMP:
+  - credenciales de la red;
+  - leer la huella de un equipo: huella en pares hexadecimales, sujeto, emisor, si es autofirmado, fechas y estado;
+  - aceptarla solo después de marcar que se comparó con la del equipo, con una nota opcional;
+  - huellas aceptadas.
+- **Precisiones:**
+  - **no hay acción para olvidar una huella:** `activity_log` no tiene una acción para eso y agregarla requiere una migración. Una huella se reemplaza aceptando la nueva, y se borra con la red;
+  - **leer la huella no registra una autorización:** es solo el saludo TLS, sin petición ni credencial. La autorización se registra al consultar (15.9), como en SNMP;
+  - el panel dice que todavía no se consulta ningún equipo por API.
+- **Pruebas:**
+  - unitarias, `tests/unit/api-credentials.test.js` (8 pruebas): el secreto cifrado, fuera de la lista, de la base en claro y del registro; cambiar sin tocar el secreto y reemplazarlo; nombre repetido, red inexistente, borrar y la cascada con la red; sin almacén seguro; el esquema cerrado de la definición; aceptar, repetir y cambiar huellas con el registro; el servicio de huellas (destino privado y la huella que el equipo ya no presenta); los canales `intel:*`, sin repetir el secreto en el error;
+  - de integración, `tests/integration/tls-pins.test.js`: con el servidor local, leer la huella sin enviar nada, aceptarla, consultar con la credencial guardada y la huella aceptada, el cambio de certificado (distinta, la consulta no envía nada, no se vuelve a fijar la vieja) y reemplazarla;
+  - autoverificación de Electron (4 controles nuevos, 162 en total): la credencial desde el panel sin el secreto en pantalla, la huella leída y mostrada sin que el servidor reciba nada, aceptada solo después de confirmar la comparación, la dirección pública rechazada y el token descifrado con el `safeStorage` real.
+- **Resultado:** `npm test` completo en 94 s: 642 pruebas de unitarias e integración (637 pasan, 0 fallan, 5 se omiten, las mismas) y las 2 de Electron, con la autoverificación 162/162. **Pendiente:** la revisión visual del panel.

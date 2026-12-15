@@ -61,6 +61,12 @@ export const ACTIVITY_ACTIONS = Object.freeze([
 ]);
 
 /**
+ * APIs de los equipos (fase 15, bloque 15.8.2): adaptadores que pueden tener credencial de API, los
+ * de 1.7.0 (§7.2 y §7.3 de la especificación). Los tipos de autenticación están en API_AUTH_KINDS.
+ */
+export const API_ADAPTERS = Object.freeze(['juniper', 'fortinet']);
+
+/**
  * Monitoreo (fase 13, migración v6). Tipos de cambio entre dos relevamientos (§3.1), estado de un
  * evento (§6) y de una programación (§5.2).
  */

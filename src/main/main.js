@@ -36,6 +36,10 @@ import { createSnmpCredentialRepository } from '../persistence/snmp-credentials.
 import { createSecretVault } from './secret-vault.js';
 import { createSnmpCredentialService } from './snmp-credentials.js';
 import { registerSnmpHandlers } from './ipc/handlers/snmp.js';
+import { createApiCredentialRepository, createTlsPinRepository } from '../persistence/api-credentials.js';
+import { createApiCredentialService } from './api-credentials.js';
+import { createTlsPinService } from './tls-pins.js';
+import { registerIntelHandlers } from './ipc/handlers/intel.js';
 import { createTopologyService } from './topology.js';
 import { registerTopologyHandlers } from './ipc/handlers/topology.js';
 import { createMonitorScheduler } from './monitor-scheduler.js';
@@ -150,6 +154,8 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     let historyRepo;
     let topoRepo;
     let snmpRepo;
+    let apiCredRepo;
+    let tlsPinRepo;
     let wifiRepo;
     let reportsRepo;
     try {
@@ -161,6 +167,8 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       historyRepo = createHistoryRepository(db);
       topoRepo = createTopologyRepository(db);
       snmpRepo = createSnmpCredentialRepository(db);
+      apiCredRepo = createApiCredentialRepository(db);
+      tlsPinRepo = createTlsPinRepository(db);
       wifiRepo = createWifiRepository(db);
       reportsRepo = createClientReportRepository(db);
     } catch (err) {
@@ -171,6 +179,8 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       historyRepo = unavailableRepository(err);
       topoRepo = unavailableRepository(err);
       snmpRepo = unavailableRepository(err);
+      apiCredRepo = unavailableRepository(err);
+      tlsPinRepo = unavailableRepository(err);
       wifiRepo = unavailableRepository(err);
       reportsRepo = unavailableRepository(err);
     }
@@ -239,7 +249,12 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       png: [{ name: 'Imagen PNG', extensions: ['png'] }],
     };
     // Credenciales SNMP (bloque 11): secretos cifrados con safeStorage, que ya está listo (app ready).
-    const snmpCredentials = createSnmpCredentialService({ repo: snmpRepo, vault: createSecretVault({ safeStorage }) });
+    const secretVault = createSecretVault({ safeStorage });
+    const snmpCredentials = createSnmpCredentialService({ repo: snmpRepo, vault: secretVault });
+    // APIs de los equipos (fase 15, bloque 15.8.2): credenciales con el mismo almacén y huellas TLS
+    // aceptadas. En la autoverificación, el equipo es el servidor HTTPS de prueba en 127.0.0.1.
+    const apiCredentials = createApiCredentialService({ repo: apiCredRepo, vault: secretVault });
+    const tlsPins = createTlsPinService({ repo: tlsPinRepo, allowLoopback: Boolean(selfTestTargets) });
     // Wi-Fi (fase 14): en la autoverificación el escaneo usa una captura de prueba (sin la radio) y
     // las exportaciones van a la carpeta temporal de la prueba, sin diálogo.
     registerWifiHandlers(
@@ -338,6 +353,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     app.on('before-quit', () => monitorScheduler.stop());
 
     registerSnmpHandlers(router, snmpCredentials);
+    registerIntelHandlers(router, { apiCredentials, tlsPins });
 
     registerHistoryHandlers(
       router,
@@ -398,7 +414,7 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
       mainWindow.webContents.once('did-finish-load', async () => {
         const loaded = new URL(mainWindow.webContents.getURL());
         loaded.hash = '';
-        const ok = loaded.href === APP_ENTRY_URL && (await runSelfTest(mainWindow, selfTestOut, { consoleErrors, exportDir: selfTestTargets?.exportDir, startupMs: process.uptime() * 1000, getMetrics: () => app.getAppMetrics(), logFile: log.file, snmpCredentials, monitorScheduler, selfTestNotifications, forceSchedulesDue, probeArgs: { snmpCredential: selfTestTargets?.snmp?.credential ?? null } }));
+        const ok = loaded.href === APP_ENTRY_URL && (await runSelfTest(mainWindow, selfTestOut, { consoleErrors, exportDir: selfTestTargets?.exportDir, startupMs: process.uptime() * 1000, getMetrics: () => app.getAppMetrics(), logFile: log.file, snmpCredentials, apiCredentials, monitorScheduler, selfTestNotifications, forceSchedulesDue, probeArgs: { snmpCredential: selfTestTargets?.snmp?.credential ?? null, api: selfTestTargets?.api ?? null } }));
         app.exit(ok ? 0 : 1);
       });
       mainWindow.webContents.once('did-fail-load', () => app.exit(1));

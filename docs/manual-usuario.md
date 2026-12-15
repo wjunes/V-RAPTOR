@@ -167,6 +167,18 @@ Desde 1.6.0, con equipos **Juniper, Fortinet, Cisco y MikroTik**, V-RAPTOR lee a
 
 Lo que no se ve: lo que el equipo no publica en las tablas estándar (por ejemplo, un switch sin la tabla de VLAN Q-BRIDGE no informa sus VLAN), los equipos que no transmitieron hace rato (la tabla de reenvío los olvida) y los switches no administrables.
 
+#### API de los equipos (en preparación)
+
+> Fase 15, bloque 15.8.2. **Todavía no se consulta ningún equipo por API:** en este panel se preparan las credenciales y se aceptan los certificados. Las consultas a Juniper y Fortinet llegan en una versión próxima.
+
+Panel debajo de SNMP, para leer firewalls y routers **Juniper** (Junos) y **Fortinet** (FortiOS) por su API REST, **solo con consultas de lectura**.
+
+1. **Credenciales de API de esta red:** con **Nueva credencial de API** elija el equipo y la autenticación: un **token** (FortiOS) o **usuario y contraseña** (Junos). Use en el equipo un usuario o un perfil de API **de solo lectura**, limitado a la dirección de su equipo. El secreto se guarda **cifrado** con el almacén seguro del sistema, como el de SNMP, y la pantalla no lo vuelve a mostrar. El puerto es opcional (443 si queda vacío).
+2. **Certificado del equipo:** escriba la IP (solo direcciones privadas) y el puerto, y pulse **Leer huella**. V-RAPTOR solo hace el saludo TLS: no envía ninguna consulta ni credencial. Muestra la **huella SHA-256**, el sujeto, el emisor (y si es autofirmado) y las fechas de validez.
+3. **Compare la huella** con la que muestra el equipo en su consola o su interfaz web. Si es la misma, marque la casilla y pulse **Aceptar huella**. V-RAPTOR vuelve a leer el certificado antes de guardarla: si el equipo ya presenta otro, no la acepta.
+
+**Por qué la huella:** casi todos los equipos usan un certificado propio, que Windows no reconoce. V-RAPTOR solo se va a conectar a un equipo cuyo certificado tenga **exactamente** la huella que usted aceptó y esté vigente; si cambia, no envía nada y lo avisa. Si un equipo renovó su certificado, al leer la huella aparece **Distinta de la aceptada**: verifíquelo en el equipo antes de aceptar la nueva. Aceptar o reemplazar una huella queda en el registro de actividad.
+
 ### Cambios
 
 Qué cambió en la red entre un relevamiento y otro, calculado con lo observado en cada uno. El título de la pestaña indica cuántos avisos nuevos hay.

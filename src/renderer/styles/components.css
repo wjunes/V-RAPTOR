@@ -513,3 +513,6 @@ select.input { padding-right: 28px; }
 .report-block h4 { margin: 10px 0 6px; font-size: 0.95rem; }
 .report-checks { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .report-checks .choice { width: 100%; }
+
+/* Huella SHA-256 de un certificado (fase 15, bloque 15.8.2): monoespaciada, cortable. */
+.fingerprint { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.85rem; overflow-wrap: anywhere; }

@@ -28,6 +28,7 @@ import { createPlannerPanel } from './topology-planner.js';
 import { createSecurityPanel } from './topology-security.js';
 import { createImplementationPanel } from './topology-plan.js';
 import { createSnmpPanel } from './topology-snmp.js';
+import { createApiPanel } from './topology-api.js';
 import { createMonitorPanel } from './topology-monitor.js';
 import { createReportPanel } from './topology-report.js';
 import { check, field, selectField, setError } from './topology-forms.js';
@@ -305,6 +306,8 @@ export async function render({ signal }) {
       });
     },
   });
+  // APIs de los equipos (fase 15, bloque 15.8.2): credenciales y huellas TLS, debajo de SNMP.
+  const apiPanel = createApiPanel({ signal });
   // Actualiza la pestaña visible (mapa o segmentación) después de un cambio de red o de datos.
   const refreshMap = () => {
     if (activeTab === 'cambios') monitorPanel.load(networkId);
@@ -515,12 +518,14 @@ export async function render({ signal }) {
     readingSlot.replaceChildren();
     if (!networkId) {
       snmpPanel.load(null, []);
+      apiPanel.load(null);
       return inventorySlot.replaceChildren();
     }
     try {
       const devices = await api.topo.listDevices(networkId);
       if (signal.aborted) return;
       snmpPanel.load(networkId, devices);
+      apiPanel.load(networkId);
       inventorySlot.replaceChildren(el('section', { class: 'panel', 'aria-labelledby': 'topo-inv-title' }, el('div', { class: 'panel-header' }, el('h2', { id: 'topo-inv-title', text: 'Inventario' }), el('p', { text: 'Datos observados en el último relevamiento de cada equipo, más lo leído por SNMP (switch y puerto donde se vio cada equipo; tipo de los equipos consultados). Tipo y sistema son estimaciones con su certeza, salvo que usted indique el tipo. Con "Editar" puede agregar nombre, tipo, criticidad y notas.' })), inventoryTable(devices, state.ports, openDeviceForm, showReading)));
     } catch (err) {
       inventorySlot.replaceChildren(errorState(err, { title: 'No se pudo leer el inventario' }));
@@ -819,6 +824,7 @@ export async function render({ signal }) {
     liveSection,
     resultSlot,
     snmpPanel.node,
+    apiPanel.node,
     inventorySlot,
     readingSlot,
     deviceForm,

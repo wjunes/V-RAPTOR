@@ -163,6 +163,16 @@ const api = Object.freeze({
     updateCredential: invoke('snmp:updateCredential'),
     deleteCredential: invoke('snmp:deleteCredential'),
   }),
+  intel: Object.freeze({
+    getApiStorage: invoke('intel:getApiStorage'),
+    listApiCredentials: invoke('intel:listApiCredentials'),
+    createApiCredential: invoke('intel:createApiCredential'),
+    updateApiCredential: invoke('intel:updateApiCredential'),
+    deleteApiCredential: invoke('intel:deleteApiCredential'),
+    listTlsPins: invoke('intel:listTlsPins'),
+    probeCertificate: invoke('intel:probeCertificate'),
+    acceptTlsPin: invoke('intel:acceptTlsPin'),
+  }),
 });
 
 contextBridge.exposeInMainWorld('vraptor', api);

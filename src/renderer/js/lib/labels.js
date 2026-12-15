@@ -232,6 +232,12 @@ export const ISOLATION_OUTCOME = Object.freeze({
 /* ---------- SNMP (fase 12, bloque 11) ---------- */
 
 export const SNMP_VERSION = Object.freeze({ '2c': 'SNMPv2c', 3: 'SNMPv3' });
+
+/** APIs de los equipos (fase 15, bloque 15.8.2). Valores de src/core/topology-model.js. */
+export const API_ADAPTER = Object.freeze({ juniper: 'Juniper Junos (API REST)', fortinet: 'Fortinet FortiOS (API REST)' });
+export const API_AUTH_KIND = Object.freeze({ token: 'Token', basic: 'Usuario y contraseña' });
+/** Comparación del certificado leído con la huella aceptada. */
+export const TLS_PIN_STATUS = Object.freeze({ new: 'Sin huella aceptada', same: 'Coincide con la aceptada', changed: 'Distinta de la aceptada' });
 export const SNMP_LEVEL = Object.freeze({ noAuthNoPriv: 'Sin autenticación ni cifrado', authNoPriv: 'Autenticación, sin cifrado', authPriv: 'Autenticación y cifrado' });
 export const SNMP_AUTH = Object.freeze({ md5: 'MD5', sha: 'SHA-1', sha224: 'SHA-224', sha256: 'SHA-256', sha384: 'SHA-384', sha512: 'SHA-512' });
 export const SNMP_PRIV = Object.freeze({ des: 'DES', aes128: 'AES-128', aes256b: 'AES-256 (Blumenthal)', aes256r: 'AES-256 (Reeder)' });
