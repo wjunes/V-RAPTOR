@@ -71,7 +71,14 @@ Hay 118 canales (2026-12-15, con los de topología de la fase 12, los de SNMP de
   - Canales `intel:*` con esquema cerrado: adaptador de una lista cerrada (`juniper`, `fortinet`), secreto imprimible de hasta 512 caracteres, IP con solo dígitos hexadecimales, puntos y «:», huella de 64 hexadecimales en minúsculas. Los errores de validación no repiten el valor.
   - **Leer la huella** (`intel:probeCertificate`): solo IP privada o de enlace local (el bucle local, solo en la autoverificación); hace solo el saludo TLS, sin petición ni credencial.
   - **Aceptar la huella** (`intel:acceptTlsPin`): exige que el usuario marque que la comparó con la del equipo, y el proceso principal vuelve a leer el certificado: si el equipo ya no presenta esa huella, no se acepta. Aceptarla o cambiarla queda en el registro de actividad, con la huella anterior.
-  - Todavía no se consulta ningún equipo por API: las consultas llegan con los adaptadores (15.9).
+  - Las consultas llegan con los adaptadores (15.9).
+- **Consulta por API (fase 15, bloque 15.9.1):** `services/api/run.js` y `startApi` en `main/topology.js`. Todavía sin canal IPC: se usa solo desde las pruebas.
+  - Solo las rutas GET que declara el adaptador, en el orden y con el plan del adaptador; la lista cerrada de Junos tiene diez RPC de consulta (`/rpc/get-…`). Ninguna excepción de método: Junos acepta GET para las RPC de consulta.
+  - Destinos: IP privada (el bucle local solo en la autoverificación y las pruebas), hasta 32, cada uno con una credencial de API de la red. La credencial se descifra solo en el proceso principal y solo para esa corrida.
+  - Sin huella TLS aceptada para esa IP y ese puerto, ese equipo no se consulta: el cliente no conecta.
+  - La autorización (quién autorizó y la confirmación) queda en el registro de actividad antes de enviar nada, con la IP, el puerto, el nombre de la credencial, el adaptador y si tenía huella; nunca el secreto.
+  - Credencial rechazada, TLS o sin conexión cortan la lectura de ese equipo: no se insiste con las demás rutas.
+  - Se guarda solo lo normalizado. El cuerpo crudo, los encabezados y la credencial no llegan a la base ni al registro (lo verifica la prueba de integración).
 - **Credenciales SNMP (bloque 11.2):**
   - Los secretos se cifran con `safeStorage` (DPAPI en Windows, llavero en Linux) antes de llegar a la base, y solo se descifran en el proceso principal para consultar un equipo.
   - Sin almacén seguro (o en Linux con `basic_text`) no se guardan (S-D4).

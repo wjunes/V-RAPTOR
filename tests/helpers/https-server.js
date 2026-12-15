@@ -28,8 +28,12 @@ export const BASIC = Object.freeze({ user: 'lector', password: 'clave-de-prueba'
  * @param {object} [o]
  * @param {string} [o.certificate]  'equipo-a' (por omisión) o 'equipo-b'
  * @param {number} [o.bigBytes]     tamaño de /grande
+ * @param {Record<string, object>} [o.routes]  rutas adicionales (desde 15.9.1): `{ ruta: cuerpo }`
+ *   responde 200 con ese JSON; `{ ruta: { status, body } }` con `status` responde ese código. Se
+ *   pueden cambiar después con `setRoute`.
  */
-export async function startHttpsServer({ certificate = 'equipo-a', bigBytes = 4096 } = {}) {
+export async function startHttpsServer({ certificate = 'equipo-a', bigBytes = 4096, routes = {} } = {}) {
+  const extra = new Map(Object.entries(routes));
   const requests = [];
   const authorized = (h) => h === `Bearer ${TOKEN}` || h === `Basic ${Buffer.from(`${BASIC.user}:${BASIC.password}`).toString('base64')}`;
   const json = (res, status, body) => {
@@ -44,6 +48,10 @@ export async function startHttpsServer({ certificate = 'equipo-a', bigBytes = 40
     req.resume();
     if (req.method !== 'GET') return json(res, 405, { error: 'solo GET' });
     if (!authorized(req.headers.authorization)) return json(res, 401, { error: 'sin autorización' });
+    if (extra.has(url.pathname)) {
+      const r = extra.get(url.pathname);
+      return Number.isInteger(r?.status) ? json(res, r.status, r.body ?? { error: 'error de prueba' }) : json(res, 200, r);
+    }
     switch (url.pathname) {
       case '/api/estado':
         return json(res, 200, { muestra: 'sintética, no capturada de un equipo real', version: '7.4.3', vdom: url.searchParams.get('vdom'), interfaces: [{ name: 'port1', status: 'up' }] });
@@ -86,6 +94,11 @@ export async function startHttpsServer({ certificate = 'equipo-a', bigBytes = 40
   return {
     port: server.address().port,
     requests,
+    /** Cambia o agrega una ruta adicional (`null` la quita). */
+    setRoute(pathname, response) {
+      if (response === null) extra.delete(pathname);
+      else extra.set(pathname, response);
+    },
     /** Cambia el certificado que presenta el servidor (cambio de huella). */
     useCertificate(name) {
       server.setSecureContext({ ...pair(name), minVersion: 'TLSv1.2' });

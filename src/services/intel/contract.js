@@ -15,9 +15,16 @@
  *   opcionales `fallbackFor`, `skipIfData` y `mib`, el nombre de la MIB para la procedencia).
  *   Sus `key` no pueden repetir las estándar.
  * - `normalize(raw)` → datos normalizados. Función pura: recibe `{ scalars, walks }`.
- * - Opcionales: `snmp.contexts` (función), `capabilities` (función), `api` (rutas solo GET,
- *   desde 15.8: `{ method: 'GET', path, query? }`, con `query` los nombres de los parámetros
- *   de consulta permitidos) y `limits` (solo más estrictos que los globales, §3.1).
+ * - Opcionales: `snmp.contexts` (función), `capabilities` (función), `api` y `limits` (solo más
+ *   estrictos que los globales, §3.1).
+ * - `api` (desde 15.8; completo desde 15.9.1): `{ routes, defaultPort, plan, normalize }`.
+ *   - `routes`: rutas solo GET, `{ method: 'GET', path, query? }`, con `query` los nombres de los
+ *     parámetros de consulta permitidos. La primera es la que se lee primero (la versión).
+ *   - `defaultPort`: el puerto HTTPS si la credencial no indica otro.
+ *   - `plan(first)`: función pura. Recibe el cuerpo de la primera ruta y devuelve
+ *     `{ version, paths }`: la versión del sistema (texto o null) y qué rutas declaradas leer después.
+ *   - `normalize({ responses, version })`: función pura. `responses` = `{ ruta: cuerpo }` de las
+ *     rutas que respondieron; devuelve la lectura de API (docs/adaptadores.md §12).
  *
  * `snmp.contexts(reading)` (desde 15.5) recibe la lectura interpretada sin los contextos y
  * devuelve las lecturas por VLAN: `[{ vlan, tables: [{ key, columns }] }]`. El núcleo las hace con
@@ -38,6 +45,7 @@ const SNMP_FIELDS = new Set(['scalars', 'tables', 'contexts']);
 const LIMIT_FIELDS = new Set(['pauseMs', 'maxRepetitions', 'maxValues']);
 const HTTP_METHODS = new Set(['GET']);
 const ROUTE_FIELDS = new Set(['method', 'path', 'query']);
+const API_FIELDS = new Set(['routes', 'defaultPort', 'plan', 'normalize']);
 const QUERY_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,31}$/;
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
@@ -105,16 +113,40 @@ export function checkAdapter(a, { reservedTableKeys = [], reservedScalarOids = [
     }
   }
 
-  // API (desde 15.8): solo GET a rutas relativas fijas.
+  // API (desde 15.8): solo GET a rutas relativas fijas; desde 15.9.1, con puerto, plan y normalize.
   if (a.api !== undefined) {
-    if (!isPlainObject(a.api) || !Array.isArray(a.api.routes)) errors.push('api.routes debe ser una lista');
-    else for (const r of a.api.routes) {
+    if (!isPlainObject(a.api) || !Array.isArray(a.api.routes) || a.api.routes.length === 0) errors.push('api.routes debe ser una lista con al menos una ruta');
+    else {
+      for (const k of Object.keys(a.api)) if (!API_FIELDS.has(k)) errors.push(`api: campo desconocido «${k}»`);
+      if (!Number.isInteger(a.api.defaultPort) || a.api.defaultPort < 1 || a.api.defaultPort > 65535) errors.push('api.defaultPort debe ser un puerto');
+      if (typeof a.api.plan !== 'function') errors.push('falta api.plan()');
+      if (typeof a.api.normalize !== 'function') errors.push('falta api.normalize()');
+      const paths = a.api.routes.map((r) => r?.path);
+      if (new Set(paths).size !== paths.length) errors.push('api: ruta repetida');
+    }
+    if (isPlainObject(a.api) && Array.isArray(a.api.routes)) for (const r of a.api.routes) {
       if (!isPlainObject(r) || typeof r.path !== 'string' || !r.path.startsWith('/') || /[\s?#]|\.\./.test(r.path) || Object.keys(r).some((k) => !ROUTE_FIELDS.has(k))) errors.push('api: ruta inválida');
       else if (r.query !== undefined && (!Array.isArray(r.query) || !r.query.every((q) => typeof q === 'string' && QUERY_NAME.test(q)))) errors.push(`api ${r.path}: parámetros de consulta inválidos`);
       else if (!HTTP_METHODS.has(r.method)) errors.push(`api ${r.path}: método ${String(r.method)} no permitido (solo GET)`);
     }
   }
   return errors;
+}
+
+/**
+ * Valida el resultado de `api.plan()`: la versión (texto de hasta 80 caracteres o null) y las rutas
+ * a leer después de la primera, solo entre las declaradas, sin repetir y sin la primera.
+ * Lo inválido se descarta.
+ */
+export function apiPlan(adapter, result) {
+  const declared = adapter.api.routes.map((r) => r.path);
+  const first = declared[0];
+  const version = typeof result?.version === 'string' && result.version.trim() ? result.version.trim().slice(0, 80) : null;
+  const paths = [];
+  for (const p of Array.isArray(result?.paths) ? result.paths : []) {
+    if (typeof p === 'string' && p !== first && declared.includes(p) && !paths.includes(p)) paths.push(p);
+  }
+  return { version, paths };
 }
 
 /** Normaliza el resultado de match(): `{ score, reason }` válido o null. */

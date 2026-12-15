@@ -56,14 +56,15 @@ const sortedNums = (list) => [...new Set(list)].sort((a, b) => a - b);
  * @param {number|null} [input.now]  milisegundos, para la antigüedad de la tabla de reenvío (N-D7)
  * @param {number} [input.staleDays]
  * @param {Map<string, {status: string, note: string|null, updatedAt: string}>} [input.statuses]  estado de cada discrepancia por huella
+ * @param {Set<string>} [input.apiAdapters]  adaptadores con una credencial de API en la red (15.9.1), para el perfil de capacidades
  */
-export function correlate({ devices = [], readings = [], now = null, staleDays, statuses = new Map() } = {}) {
+export function correlate({ devices = [], readings = [], now = null, staleDays, statuses = new Map(), apiAdapters = null } = {}) {
   const byIp = new Map(devices.filter((d) => d.ip).map((d) => [d.ip, d]));
   const byMac = new Map(devices.filter((d) => d.mac).map((d) => [d.mac, d]));
 
   // 1. Cada lectura en el modelo unificado, con las direcciones y las MAC propias del equipo.
   const nodes = readings.map((r) => {
-    const u = toUnified(r.data, { ip: r.ip, observedAt: r.observedAt, now, staleDays });
+    const u = toUnified(r.data, { ip: r.ip, observedAt: r.observedAt, now, staleDays, apiCredential: apiAdapters ?? false });
     const ips = new Set([r.ip, ...u.addresses.map((a) => a.ip)].filter(Boolean));
     const chassis = new Set([u.device.chassisMac, u.device.lldpChassisId].filter((m) => typeof m === 'string' && MAC_RE.test(m)));
     const portMacs = new Set(u.interfaces.map((i) => i.mac).filter(Boolean));

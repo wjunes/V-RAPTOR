@@ -278,6 +278,8 @@ if (!selfTest && !smokeOut && !app.requestSingleInstanceLock()) {
     );
     const topology = createTopologyService({
       snmpCredentials,
+      apiCredentials,
+      tlsPins,
       wifiRepo,
       fdbStaleDays: () => settings.get().fdbStaleDays,
       exec,

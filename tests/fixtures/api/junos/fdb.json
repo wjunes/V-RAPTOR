@@ -1,0 +1,52 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma documentada por Juniper)",
+  "l2ng-l2ald-rtb-macdb": [
+    {
+      "l2ng-l2ald-mac-entry-vlan": [
+        {
+          "l2ng-l2-mac-vlan-name": [
+            {
+              "data": "invitados"
+            }
+          ],
+          "l2ng-mac-entry": [
+            {
+              "l2ng-l2-mac-address": [
+                {
+                  "data": "02:00:5e:00:20:01"
+                }
+              ],
+              "l2ng-l2-mac-flags": [
+                {
+                  "data": "D"
+                }
+              ],
+              "l2ng-l2-mac-logical-interface": [
+                {
+                  "data": "ge-0/0/2.0"
+                }
+              ]
+            },
+            {
+              "l2ng-l2-mac-address": [
+                {
+                  "data": "02:00:5e:00:20:02"
+                }
+              ],
+              "l2ng-l2-mac-flags": [
+                {
+                  "data": "S"
+                }
+              ],
+              "l2ng-l2-mac-logical-interface": [
+                {
+                  "data": "ge-0/0/2.0"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

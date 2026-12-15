@@ -1,0 +1,27 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma documentada por Juniper)",
+  "software-information": [
+    {
+      "host-name": [
+        {
+          "data": "srx-sintetico"
+        }
+      ],
+      "product-model": [
+        {
+          "data": "srx345"
+        }
+      ],
+      "product-name": [
+        {
+          "data": "srx345"
+        }
+      ],
+      "junos-version": [
+        {
+          "data": "21.4R3-S5.4"
+        }
+      ]
+    }
+  ]
+}

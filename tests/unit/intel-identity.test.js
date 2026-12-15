@@ -10,6 +10,7 @@ import { ENTERPRISES, ENTERPRISES_REGISTRY_DATE, vendorByEnterprise } from '../.
 import { identify, mainChassis } from '../../src/services/intel/identify.js';
 import { CAPABILITIES, CAPABILITY_LABELS, CAPABILITY_STATES, STATE_LABELS, capabilityProfile } from '../../src/services/intel/capabilities.js';
 import { TABLES, interpret } from '../../src/services/snmp/mibs.js';
+import { toUnified } from '../../src/services/intel/model.js';
 
 const hex = (text) => Buffer.from(text, 'utf8').toString('hex');
 const col = (key, name) => TABLES.find((t) => t.key === key).columns[name];
@@ -186,6 +187,15 @@ test('capacidades: API y firewall según el adaptador y la credencial', () => {
   assert.deepEqual([c.api, c.firewall], ['unknown', 'unknown']);
   const n = states(capabilityProfile(base()));
   assert.deepEqual([n.api, n.firewall], ['unknown', 'unknown']);
+});
+
+test('capacidades en el modelo: la credencial de API se busca por el adaptador del equipo (15.9.1)', () => {
+  const reading = { ...base(), adapter: { id: 'juniper', name: 'Juniper Junos (SNMP)', version: 1 } };
+  const api = (o) => states(toUnified(reading, o).capabilities).api;
+  assert.equal(api({}), 'no-credentials');
+  assert.equal(api({ apiCredential: new Set(['fortinet']) }), 'no-credentials', 'una credencial de otro fabricante no cuenta');
+  assert.equal(api({ apiCredential: new Set(['juniper']) }), 'unknown');
+  assert.equal(api({ apiCredential: true }), 'unknown');
 });
 
 test('capacidades: expectativas del adaptador, nunca verificadas y solo sobre lo desconocido', () => {

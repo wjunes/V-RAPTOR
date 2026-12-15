@@ -35,6 +35,9 @@ import { localDay } from '../core/dates.js';
 import { createClient as defaultSnmpClient } from '../services/snmp/client.js';
 import { SNMP_LIMITS, runSnmp, runStatus, validateSnmpTargets } from '../services/snmp/run.js';
 import { applySnmp } from '../services/snmp/model.js';
+import { createApiClient as defaultApiClient } from '../services/api/client.js';
+import { API_RUN_LIMITS, runApi, validateApiTargets } from '../services/api/run.js';
+import { createRegistry } from '../services/intel/registry.js';
 import { correlate } from '../services/intel/correlate.js';
 import { FDB_STALE_DAYS, staleDaysOf } from '../services/intel/forwarding.js';
 import { compareRuns as compareSnapshots, eventsFromComparison, snapshotRun } from '../services/topology/compare.js';
@@ -122,6 +125,10 @@ export function createTopologyService({
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
   snmpCredentials = null,
   createSnmpClient = defaultSnmpClient,
+  apiCredentials = null,
+  tlsPins = null,
+  createApiClient = defaultApiClient,
+  registry = null,
   wifiRepo = null,
   fdbStaleDays = () => FDB_STALE_DAYS.default,
 }) {
@@ -284,7 +291,9 @@ export function createTopologyService({
    * lógica y discrepancias, con el estado que el usuario les dio. Se calcula al leer.
    */
   function intelOf(networkId, devices) {
-    return correlate({ devices, readings: repo.listSnmpReadings(networkId), now: now().getTime(), staleDays: staleDays(), statuses: repo.listDiscrepancyStatuses(networkId) });
+    // Adaptadores con credencial de API en la red (15.9.1): el perfil de capacidades no dice «sin credenciales» si hay una.
+    const apiAdapters = new Set((apiCredentials?.list({ networkId }) ?? []).map((c) => c.adapter));
+    return correlate({ devices, readings: repo.listSnmpReadings(networkId), now: now().getTime(), staleDays: staleDays(), statuses: repo.listDiscrepancyStatuses(networkId), apiAdapters });
   }
 
   function getIntel({ networkId }) {
@@ -482,7 +491,7 @@ export function createTopologyService({
 
   /* ---------- SNMP (bloque 11.3) ---------- */
 
-  const busyMessage = () => ({ discovery: 'Hay un relevamiento en curso.', isolation: 'Hay una verificación de aislamiento en curso.', snmp: 'Ya hay una consulta SNMP en curso.' })[running?.kind] ?? 'Hay una tarea de topología en curso.';
+  const busyMessage = () => ({ discovery: 'Hay un relevamiento en curso.', isolation: 'Hay una verificación de aislamiento en curso.', snmp: 'Ya hay una consulta SNMP en curso.', api: 'Ya hay una consulta por API en curso.' })[running?.kind] ?? 'Hay una tarea de topología en curso.';
 
   /**
    * Consulta SNMP de solo lectura (especificación §4 y §8). Cada destino usa una credencial
@@ -596,6 +605,130 @@ export function createTopologyService({
       if (running?.jobId === id) running = null;
     });
     return { jobId: id, targets: plan.map((p) => ({ ip: p.ip, credential: p.label.name, version: p.label.version })) };
+  }
+
+  /* ---------- API de los equipos (fase 15, bloque 15.9.1) ---------- */
+
+  let adapters = registry;
+  const adapterRegistry = () => (adapters ??= createRegistry());
+
+  /**
+   * Consulta por API de solo lectura (§17 de la especificación de la fase 15, «15.9: plan y
+   * decisiones»). Cada equipo usa una credencial de API guardada de la red; el puerto es el de la
+   * credencial o el del adaptador. Sin huella TLS aceptada para esa IP y ese puerto, ese equipo no
+   * se consulta (el cliente no envía nada) y los demás siguen. La autorización queda registrada
+   * antes de enviar nada. Lo guardado es lo normalizado: nunca el cuerpo crudo.
+   */
+  async function startApi({ networkId, targets, authorization }) {
+    if (running) throw new VRaptorError(ErrorCode.BUSY, { message: busyMessage() });
+    if (!apiCredentials || !tlsPins) throw new VRaptorError(ErrorCode.INTERNAL, { detail: 'credenciales de API no disponibles' });
+    requireNetwork(networkId);
+    if (!authorization?.confirmed || !authorization.by?.trim()) {
+      throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Indique quién autorizó la consulta por API y confirme que tiene autorización.', detail: 'sin autorización' });
+    }
+    const limits = { ...API_RUN_LIMITS, ...testOverrides?.apiLimits };
+    const v = validateApiTargets(targets, { allowLoopback, maxTargets: limits.maxTargets });
+    if (!v.ok) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: v.errors[0], detail: v.errors.join(' | ') });
+    // Credenciales resueltas antes de empezar: un error de descifrado, de otra red o de un adaptador
+    // sin API se informa ya, sin consultar ningún equipo.
+    const plan = v.targets.map((t) => {
+      const { meta, auth } = apiCredentials.resolve(t.credentialId);
+      if (meta.networkId !== networkId) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La credencial indicada no es de esta red.', detail: `api credential ${t.credentialId}` });
+      const adapter = adapterRegistry().get(meta.adapter);
+      if (!adapter?.api) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: `El adaptador «${adapter?.name ?? meta.adapter}» todavía no consulta por API.`, detail: `adapter ${meta.adapter}` });
+      const port = meta.port ?? adapter.api.defaultPort;
+      const pin = tlsPins.pinFor({ networkId, ip: t.ip, port });
+      return { ip: t.ip, port, adapter, auth, pin, query: {}, label: { credentialId: meta.id, name: meta.name, adapter: meta.adapter, kind: meta.kind, pinned: pin !== null } };
+    });
+
+    repo.logRunAuthorized(networkId, { kind: 'api', targets: plan.map((p) => ({ ip: p.ip, port: p.port, credential: p.label.name, adapter: p.label.adapter, pinned: p.label.pinned })), authorizedBy: authorization.by.trim(), note: authorization.note || null });
+
+    const startedAt = now().toISOString();
+    const t0 = performance.now();
+    let release;
+    const finished = new Promise((r) => (release = r));
+    const { id } = jobs.start(
+      'topology-api',
+      async ({ id: jobId, signal }) => {
+        const emit = (event) => broadcast('topo:event', { jobId, kind: 'api', networkId, ...event });
+        let outcome = { results: [], cancelled: false };
+        let error = null;
+        try {
+          outcome = await runApi({ targets: plan, createClient: createApiClient, signal, clientOptions: testOverrides?.apiClientOptions ?? {}, progress: (data) => {
+            if (running) running.progress = data;
+            emit({ type: 'progress', data });
+          } });
+        } catch (err) {
+          error = serializeError(err);
+        }
+        const reasonCode = signal.aborted ? serializeError(signal.reason).code : null;
+        if (signal.aborted) error ??= serializeError(signal.reason);
+        const status = error && outcome.results.length === 0 && !signal.aborted ? 'failed' : runStatus(outcome.results, { aborted: signal.aborted, timedOut: reasonCode === ErrorCode.TIMEOUT });
+        const byIp = new Map(plan.map((p) => [p.ip, p.label]));
+        const summaries = outcome.results.map((r) => ({
+          ip: r.ip,
+          port: r.port,
+          credential: byIp.get(r.ip),
+          adapter: r.adapter,
+          status: r.status,
+          reason: r.reason,
+          error: r.error,
+          version: r.version,
+          routeStatus: r.routeStatus,
+          requests: r.requests,
+          bytes: r.bytes,
+          durationMs: r.durationMs,
+          system: r.data ? { name: r.data.system?.name ?? null, model: r.data.system?.model ?? null } : null,
+        }));
+        let saved = null;
+        try {
+          saved = repo.saveRun(
+            {
+              networkId,
+              kind: 'api',
+              startedAt,
+              durationMs: performance.now() - t0,
+              status,
+              errorCode: error?.code ?? null,
+              errorMessage: error?.message ?? null,
+              scope: plan.map((p) => p.ip),
+              addressCount: plan.length,
+              methods: ['api'],
+              authorizedBy: authorization.by.trim(),
+              authorizationNote: authorization.note || null,
+              interfaceName: null,
+              details: { platform, limits, targets: summaries },
+            },
+            {
+              observations: outcome.results
+                .filter((r) => r.data)
+                .map((r) => ({ observedAt: startedAt, method: 'api', ip: r.ip, mac: null, hostname: r.data.system?.name ?? null, data: { status: r.status, port: r.port, adapter: r.adapter, version: r.version, ...r.data, routeStatus: r.routeStatus } })),
+            },
+          );
+        } catch (err) {
+          error ??= serializeError(new VRaptorError(ErrorCode.DB_UNAVAILABLE, { detail: err?.message }));
+        }
+        emit({ type: 'finished', status, error, runId: saved?.runId ?? null, targets: summaries.map((x) => ({ ip: x.ip, status: x.status, reason: x.reason })) });
+        release();
+        return saved;
+      },
+      { timeoutMs: limits.runTimeoutMs },
+    );
+    running = { jobId: id, kind: 'api', networkId, startedAt, progress: null };
+    finished.then(() => {
+      if (running?.jobId === id) running = null;
+    });
+    return { jobId: id, targets: plan.map((p) => ({ ip: p.ip, port: p.port, credential: p.label.name, adapter: p.label.adapter, pinned: p.label.pinned })) };
+  }
+
+  /** Consultas por API de una red (sin observaciones). */
+  const listApiRuns = ({ networkId }) => repo.listRuns(networkId, { kind: 'api' });
+
+  /** Una consulta por API con lo leído de cada equipo (lo normalizado, nunca el cuerpo crudo). */
+  function getApiRun({ runId }) {
+    const run = repo.getRun(runId);
+    if (!run || run.kind !== 'api') throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'La consulta por API indicada no existe.', detail: `run ${runId}` });
+    return { run, observations: repo.listObservations(runId).filter((o) => o.method === 'api') };
   }
 
   /** Ventana para asociar una lectura SNMP a un relevamiento (fase 13, M-D6). */
@@ -1392,6 +1525,9 @@ export function createTopologyService({
     start,
     startSnmp,
     listSnmpRuns,
+    startApi,
+    listApiRuns,
+    getApiRun,
     compareRuns,
     listBaseline,
     approveBaseline,

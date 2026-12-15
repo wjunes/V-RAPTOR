@@ -128,9 +128,10 @@ const uniq = (list) => [...new Set(list)];
 
 /**
  * @param {object} reading  `data` de una observación SNMP
- * @param {{ ip?: string|null, observedAt?: string|null, registry?: object, apiCredential?: boolean,
+ * @param {{ ip?: string|null, observedAt?: string|null, registry?: object, apiCredential?: boolean|Set<string>,
  *   now?: number|null, staleDays?: number }} [o]  `now` (milisegundos) y `staleDays` (N-D7) para la
- *   antigüedad de la tabla de reenvío; sin `now` no se calcula
+ *   antigüedad de la tabla de reenvío; sin `now` no se calcula. `apiCredential`: si hay una
+ *   credencial de API para el equipo, o (desde 15.9.1) los adaptadores con credencial en la red
  */
 export function toUnified(reading, { ip = null, observedAt = null, registry = null, apiCredential = false, now = null, staleDays } = {}) {
   const r = reading ?? {};
@@ -375,7 +376,7 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
     routes,
     routing: routingSummary(routes, addresses),
     firewall: null,
-    capabilities: capabilityProfile(r, { adapter: reg.get(adapter.id), apiCredential }),
+    capabilities: capabilityProfile(r, { adapter: reg.get(adapter.id), apiCredential: apiCredential instanceof Set ? apiCredential.has(adapter.id) : Boolean(apiCredential) }),
     provenance: provenance(r, adapter.id),
   };
   unified.findings = deviceFindings(unified);

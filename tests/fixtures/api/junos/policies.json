@@ -1,0 +1,464 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma documentada por Juniper)",
+  "security-policies": [
+    {
+      "security-context": [
+        {
+          "context-information": [
+            {
+              "source-zone-name": [
+                {
+                  "data": "trust"
+                }
+              ],
+              "destination-zone-name": [
+                {
+                  "data": "untrust"
+                }
+              ]
+            }
+          ],
+          "policies": [
+            {
+              "policy-information": [
+                {
+                  "policy-name": [
+                    {
+                      "data": "salida-lan"
+                    }
+                  ],
+                  "policy-state": [
+                    {
+                      "data": "enabled"
+                    }
+                  ],
+                  "policy-identifier": [
+                    {
+                      "data": "4"
+                    }
+                  ],
+                  "policy-sequence-number": [
+                    {
+                      "data": "1"
+                    }
+                  ],
+                  "source-addresses": [
+                    {
+                      "source-address": [
+                        {
+                          "address-name": [
+                            {
+                              "data": "any"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "destination-addresses": [
+                    {
+                      "destination-address": [
+                        {
+                          "address-name": [
+                            {
+                              "data": "any"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "applications": [
+                    {
+                      "application": [
+                        {
+                          "application-name": [
+                            {
+                              "data": "any"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "policy-action": [
+                    {
+                      "action-type": [
+                        {
+                          "data": "permit"
+                        }
+                      ],
+                      "log": [
+                        {
+                          "log-session-close": [
+                            null
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "context-information": [
+            {
+              "source-zone-name": [
+                {
+                  "data": "invitados"
+                }
+              ],
+              "destination-zone-name": [
+                {
+                  "data": "untrust"
+                }
+              ]
+            }
+          ],
+          "policies": [
+            {
+              "policy-information": [
+                {
+                  "policy-name": [
+                    {
+                      "data": "salida-invitados"
+                    }
+                  ],
+                  "policy-state": [
+                    {
+                      "data": "enabled"
+                    }
+                  ],
+                  "policy-identifier": [
+                    {
+                      "data": "5"
+                    }
+                  ],
+                  "policy-sequence-number": [
+                    {
+                      "data": "1"
+                    }
+                  ],
+                  "source-addresses": [
+                    {
+                      "source-address": [
+                        {
+                          "address-name": [
+                            {
+                              "data": "red-invitados"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "destination-addresses": [
+                    {
+                      "destination-address": [
+                        {
+                          "address-name": [
+                            {
+                              "data": "any"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "applications": [
+                    {
+                      "application": [
+                        {
+                          "application-name": [
+                            {
+                              "data": "junos-http"
+                            }
+                          ]
+                        },
+                        {
+                          "application-name": [
+                            {
+                              "data": "junos-https"
+                            }
+                          ]
+                        },
+                        {
+                          "application-name": [
+                            {
+                              "data": "junos-dns-udp"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "policy-action": [
+                    {
+                      "action-type": [
+                        {
+                          "data": "permit"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "context-information": [
+            {
+              "source-zone-name": [
+                {
+                  "data": "invitados"
+                }
+              ],
+              "destination-zone-name": [
+                {
+                  "data": "trust"
+                }
+              ]
+            }
+          ],
+          "policies": [
+            {
+              "policy-information": [
+                {
+                  "policy-name": [
+                    {
+                      "data": "invitados-a-lan"
+                    }
+                  ],
+                  "policy-state": [
+                    {
+                      "data": "enabled"
+                    }
+                  ],
+                  "policy-identifier": [
+                    {
+                      "data": "6"
+                    }
+                  ],
+                  "policy-sequence-number": [
+                    {
+                      "data": "1"
+                    }
+                  ],
+                  "source-addresses": [
+                    {
+                      "source-address": [
+                        {
+                          "address-name": [
+                            {
+                              "data": "any"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "destination-addresses": [
+                    {
+                      "destination-address": [
+                        {
+                          "address-name": [
+                            {
+                              "data": "any"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "applications": [
+                    {
+                      "application": [
+                        {
+                          "application-name": [
+                            {
+                              "data": "any"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "policy-action": [
+                    {
+                      "action-type": [
+                        {
+                          "data": "deny"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "policy-name": [
+                    {
+                      "data": "prueba-vieja"
+                    }
+                  ],
+                  "policy-state": [
+                    {
+                      "data": "disabled"
+                    }
+                  ],
+                  "policy-identifier": [
+                    {
+                      "data": "7"
+                    }
+                  ],
+                  "policy-sequence-number": [
+                    {
+                      "data": "2"
+                    }
+                  ],
+                  "source-addresses": [
+                    {
+                      "source-address": [
+                        {
+                          "address-name": [
+                            {
+                              "data": "any"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "destination-addresses": [
+                    {
+                      "destination-address": [
+                        {
+                          "address-name": [
+                            {
+                              "data": "any"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "applications": [
+                    {
+                      "application": [
+                        {
+                          "application-name": [
+                            {
+                              "data": "any"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "policy-action": [
+                    {
+                      "action-type": [
+                        {
+                          "data": "permit"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "context-information": [
+            {}
+          ],
+          "policies": [
+            {
+              "policy-information": [
+                {
+                  "policy-name": [
+                    {
+                      "data": "denegar-resto"
+                    }
+                  ],
+                  "policy-state": [
+                    {
+                      "data": "enabled"
+                    }
+                  ],
+                  "policy-identifier": [
+                    {
+                      "data": "8"
+                    }
+                  ],
+                  "policy-sequence-number": [
+                    {
+                      "data": "1"
+                    }
+                  ],
+                  "source-addresses": [
+                    {
+                      "source-address": [
+                        {
+                          "address-name": [
+                            {
+                              "data": "any"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "destination-addresses": [
+                    {
+                      "destination-address": [
+                        {
+                          "address-name": [
+                            {
+                              "data": "any"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "applications": [
+                    {
+                      "application": [
+                        {
+                          "application-name": [
+                            {
+                              "data": "any"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "policy-action": [
+                    {
+                      "action-type": [
+                        {
+                          "data": "deny"
+                        }
+                      ],
+                      "log": [
+                        {
+                          "log-session-close": [
+                            null
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

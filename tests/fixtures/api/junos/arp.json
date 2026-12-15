@@ -1,0 +1,60 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma documentada por Juniper)",
+  "arp-table-information": [
+    {
+      "arp-table-entry": [
+        {
+          "mac-address": [
+            {
+              "data": "02:00:5e:00:10:00"
+            }
+          ],
+          "ip-address": [
+            {
+              "data": "192.168.10.2"
+            }
+          ],
+          "interface-name": [
+            {
+              "data": "ge-0/0/1.0"
+            }
+          ]
+        },
+        {
+          "mac-address": [
+            {
+              "data": "02:00:5e:00:20:01"
+            }
+          ],
+          "ip-address": [
+            {
+              "data": "192.168.20.15"
+            }
+          ],
+          "interface-name": [
+            {
+              "data": "irb.20 [ge-0/0/2.0]"
+            }
+          ]
+        },
+        {
+          "mac-address": [
+            {
+              "data": "02:00:5e:00:00:fe"
+            }
+          ],
+          "ip-address": [
+            {
+              "data": "192.168.0.1"
+            }
+          ],
+          "interface-name": [
+            {
+              "data": "ge-0/0/0.0"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

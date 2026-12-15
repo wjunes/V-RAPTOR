@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkAdapter, matchResult } from '../../src/services/intel/contract.js';
+import { checkAdapter, matchResult, apiPlan } from '../../src/services/intel/contract.js';
 import { createRegistry, adapterLabel, VENDOR_ADAPTERS } from '../../src/services/intel/registry.js';
 import { genericSnmp } from '../../src/services/intel/adapters/generic-snmp.js';
 import { interpret, SCALARS, TABLES } from '../../src/services/snmp/mibs.js';
@@ -70,19 +70,39 @@ test('checkAdapter: rechaza formas inválidas', () => {
   assert.match(problems(fake({ limits: { maxValues: 0 } })), /valor inválido/);
 });
 
+/** Parte `api` completa (15.9.1) con las rutas indicadas. */
+const api = (routes, extra = {}) => ({ routes, defaultPort: 443, plan: () => ({ version: null, paths: [] }), normalize: () => ({ system: {} }), ...extra });
+
 test('checkAdapter: una API solo puede declarar GET a rutas fijas', () => {
-  assert.deepEqual(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: '/api/v2/monitor/system/status' }] } })), []);
+  assert.deepEqual(checkAdapter(fake({ api: api([{ method: 'GET', path: '/api/v2/monitor/system/status' }]) })), []);
   for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'get', undefined]) {
-    assert.match(checkAdapter(fake({ api: { routes: [{ method, path: '/x' }] } })).join(), /solo GET/, String(method));
+    assert.match(checkAdapter(fake({ api: api([{ method, path: '/x' }]) })).join(), /solo GET/, String(method));
   }
-  assert.match(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: 'relativa' }] } })).join(), /ruta inválida/);
-  assert.match(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: '/a/../b' }] } })).join(), /ruta inválida/);
+  assert.match(checkAdapter(fake({ api: api([{ method: 'GET', path: 'relativa' }]) })).join(), /ruta inválida/);
+  assert.match(checkAdapter(fake({ api: api([{ method: 'GET', path: '/a/../b' }]) })).join(), /ruta inválida/);
   // 15.8.1: los parámetros de consulta se declaran por nombre; la ruta no lleva consulta incrustada.
-  assert.deepEqual(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: '/api/v2/monitor/system/status', query: ['vdom'] }] } })), []);
-  assert.match(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: '/a?vdom=root' }] } })).join(), /ruta inválida/);
-  assert.match(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: '/a', body: '{}' }] } })).join(), /ruta inválida/);
-  assert.match(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: '/a', query: ['1x'] }] } })).join(), /parámetros de consulta inválidos/);
-  assert.match(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: '/a', query: 'vdom' }] } })).join(), /parámetros de consulta inválidos/);
+  assert.deepEqual(checkAdapter(fake({ api: api([{ method: 'GET', path: '/api/v2/monitor/system/status', query: ['vdom'] }]) })), []);
+  assert.match(checkAdapter(fake({ api: api([{ method: 'GET', path: '/a?vdom=root' }]) })).join(), /ruta inválida/);
+  assert.match(checkAdapter(fake({ api: api([{ method: 'GET', path: '/a', body: '{}' }]) })).join(), /ruta inválida/);
+  assert.match(checkAdapter(fake({ api: api([{ method: 'GET', path: '/a', query: ['1x'] }]) })).join(), /parámetros de consulta inválidos/);
+  assert.match(checkAdapter(fake({ api: api([{ method: 'GET', path: '/a', query: 'vdom' }]) })).join(), /parámetros de consulta inválidos/);
+});
+
+test('checkAdapter: la API lleva puerto, plan y normalize (15.9.1)', () => {
+  const r = [{ method: 'GET', path: '/a' }];
+  assert.match(checkAdapter(fake({ api: { routes: r } })).join(), /defaultPort.*plan.*normalize/s);
+  assert.match(checkAdapter(fake({ api: api(r, { defaultPort: 0 }) })).join(), /defaultPort/);
+  assert.match(checkAdapter(fake({ api: api(r, { plan: 'x' }) })).join(), /api\.plan/);
+  assert.match(checkAdapter(fake({ api: api(r, { extra: 1 }) })).join(), /api: campo desconocido «extra»/);
+  assert.match(checkAdapter(fake({ api: api([]) })).join(), /al menos una ruta/);
+  assert.match(checkAdapter(fake({ api: api([...r, ...r]) })).join(), /ruta repetida/);
+});
+
+test('apiPlan: solo rutas declaradas, sin la primera ni repetidas; versión acotada', () => {
+  const a = fake({ api: api([{ method: 'GET', path: '/v' }, { method: 'GET', path: '/a' }, { method: 'GET', path: '/b' }]) });
+  assert.deepEqual(apiPlan(a, { version: ' 7.2.8 ', paths: ['/a', '/v', '/a', '/x', 3, '/b'] }), { version: '7.2.8', paths: ['/a', '/b'] });
+  assert.deepEqual(apiPlan(a, null), { version: null, paths: [] });
+  assert.equal(apiPlan(a, { version: 'x'.repeat(200) }).version.length, 80);
 });
 
 test('matchResult: solo puntajes enteros de 1 a 100', () => {

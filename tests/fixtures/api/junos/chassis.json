@@ -1,0 +1,43 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma documentada por Juniper)",
+  "chassis-inventory": [
+    {
+      "chassis": [
+        {
+          "attributes": {
+            "junos:style": "inventory"
+          },
+          "name": [
+            {
+              "data": "Chassis"
+            }
+          ],
+          "serial-number": [
+            {
+              "data": "SINTETICO0001"
+            }
+          ],
+          "description": [
+            {
+              "data": "SRX345"
+            }
+          ],
+          "chassis-module": [
+            {
+              "name": [
+                {
+                  "data": "Routing Engine"
+                }
+              ],
+              "description": [
+                {
+                  "data": "RE-SRX345"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

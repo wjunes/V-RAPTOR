@@ -21,8 +21,11 @@ export const CRITICALITY = Object.freeze(['critical', 'normal', 'low']);
 /** Tipos de enlace entre equipos. Los propuestos viven en las propuestas, no en `links`. */
 export const LINK_KINDS = Object.freeze(['physical', 'logical', 'inferred', 'unknown']);
 
-/** Corridas: relevamiento, verificación de aislamiento (§3.6) o consulta SNMP (bloque 11, migración v5). */
-export const RUN_KINDS = Object.freeze(['discovery', 'isolation', 'snmp']);
+/**
+ * Corridas: relevamiento, verificación de aislamiento (§3.6), consulta SNMP (bloque 11, migración v5)
+ * o consulta por API de los equipos (fase 15, bloque 15.9.1, migración v9).
+ */
+export const RUN_KINDS = Object.freeze(['discovery', 'isolation', 'snmp', 'api']);
 export const RUN_STATUS = Object.freeze(['completed', 'partial', 'failed', 'cancelled', 'timeout']);
 
 /** Métodos de observación (de menor a mayor impacto). */

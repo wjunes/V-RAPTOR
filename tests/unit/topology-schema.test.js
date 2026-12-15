@@ -103,7 +103,7 @@ test('actualiza una base 1.1.0 (v3) a la versión actual sin perder datos', (t) 
   db.close();
 
   db = openDatabase(file);
-  assert.equal(currentSchemaVersion(db), 8);
+  assert.equal(currentSchemaVersion(db), MIGRATIONS.at(-1).version);
   assert.equal(count(db, 'diagnostics'), 1);
   for (const table of ['networks', 'discovery_runs', 'observations', 'segments', 'devices', 'device_evidence', 'links', 'segment_profiles', 'proposals', 'proposal_versions', 'findings', 'plans', 'activity_log', 'snmp_credentials', 'baseline_devices', 'monitor_events', 'monitor_schedules', 'wifi_scans', 'wifi_bss', 'network_ssids', 'wifi_bssid_approvals', 'client_reports', 'api_credentials', 'tls_pins', 'intel_discrepancies']) {
     assert.equal(count(db, table), 0, table);
@@ -274,7 +274,7 @@ test('migración v6: actualiza una base 1.3.0 (v5) con datos; línea base, event
   db.close();
 
   db = openDatabase(file);
-  assert.equal(currentSchemaVersion(db), 8);
+  assert.equal(currentSchemaVersion(db), MIGRATIONS.at(-1).version);
   assert.deepEqual(Object.fromEntries(tables.map((x) => [x, count(db, x)])), before);
   assert.deepEqual(db.prepare('SELECT * FROM activity_log ORDER BY id').all().map((r) => ({ ...r })), logRows);
   assert.equal(db.prepare('SELECT schedule_id FROM discovery_runs WHERE id = ?').get(ids.runId).schedule_id, null, 'los relevamientos anteriores son manuales');
@@ -322,7 +322,7 @@ test('migración v8: actualiza una base 1.5.0 (v7) con datos; credenciales de AP
   const logRows = db.prepare('SELECT * FROM activity_log ORDER BY id').all().map((r) => ({ ...r }));
   db.close();
 
-  db = openDatabase(file);
+  db = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 8) });
   assert.equal(currentSchemaVersion(db), 8);
   assert.deepEqual(Object.fromEntries(tables.map((x) => [x, count(db, x)])), before);
   assert.deepEqual(db.prepare('SELECT * FROM observations ORDER BY id').all().map((r) => ({ ...r })), obsRows, 'las observaciones quedan iguales');
@@ -367,5 +367,46 @@ test('migración v8: actualiza una base 1.5.0 (v7) con datos; credenciales de AP
   // Borrar la red borra sus credenciales de API, huellas y discrepancias.
   db.prepare('DELETE FROM networks WHERE id = ?').run(ids.net);
   for (const table of ['api_credentials', 'tls_pins', 'intel_discrepancies']) assert.equal(count(db, table), 0, table);
+  db.close();
+});
+
+test('migración v9: actualiza una base 1.6.0 (v8) con datos; consultas por API (A-D1)', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'vraptor-v9-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'v.db');
+  let db = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 8) });
+  const ids = seed(db);
+  const sched = insertSchedule(db, ids.net);
+  db.prepare('UPDATE discovery_runs SET schedule_id = ? WHERE id = ?').run(sched, ids.runId);
+  db.prepare(`INSERT INTO observations (run_id, observed_at, method, ip, data_json) VALUES (?, ?, 'snmp', '10.0.0.2', '{"system":{"name":"sw"}}')`).run(ids.runId, NOW);
+  const tables = ['networks', 'discovery_runs', 'observations', 'devices', 'device_evidence', 'findings', 'plans', 'proposal_versions', 'monitor_schedules', 'activity_log'];
+  const before = Object.fromEntries(tables.map((x) => [x, count(db, x)]));
+  const runRows = db.prepare('SELECT * FROM discovery_runs ORDER BY id').all().map((r) => ({ ...r }));
+  db.close();
+
+  db = openDatabase(file);
+  assert.equal(currentSchemaVersion(db), 9);
+  assert.deepEqual(Object.fromEntries(tables.map((x) => [x, count(db, x)])), before);
+  assert.deepEqual(db.prepare('SELECT * FROM discovery_runs ORDER BY id').all().map((r) => ({ ...r })), runRows, 'las corridas quedan iguales, con su programación');
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  const names = db.prepare(`SELECT name FROM sqlite_schema WHERE type IN ('index', 'trigger')`).all().map((r) => r.name);
+  assert.ok(names.includes('idx_discovery_runs_network'));
+  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM sqlite_schema WHERE name GLOB '*_v9'`).get().n, 0, 'sin tablas temporales');
+
+  // El tipo nuevo y nada más.
+  const insRun = (kind) => attempt(db, () => db.prepare(`INSERT INTO discovery_runs (network_id, kind, started_at, duration_ms, status, scope_json, address_count, methods_json, authorized_by, details_json) VALUES (?, ?, ?, 1, 'completed', '[]', 1, '["api"]', 'Responsable TI', '{}')`).run(ids.net, kind, NOW));
+  assert.ok(insRun('api'));
+  assert.ok(!insRun('rest'));
+  // Las claves foráneas hacia discovery_runs siguen funcionando: borrar la corrida borra sus observaciones y suelta las referencias.
+  db.prepare('DELETE FROM discovery_runs WHERE id = ?').run(ids.runId);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM observations WHERE run_id = ?').get(ids.runId).n, 0);
+  assert.equal(db.prepare('SELECT based_on_run_id FROM proposal_versions').get().based_on_run_id, null);
+  // Y la de la programación: borrarla deja la corrida sin programación.
+  const other = Number(db.prepare(`INSERT INTO discovery_runs (network_id, kind, started_at, duration_ms, status, scope_json, address_count, methods_json, authorized_by, details_json) VALUES (?, 'api', ?, 1, 'completed', '[]', 1, '["api"]', 'Responsable TI', '{}')`).run(ids.net, NOW).lastInsertRowid);
+  const sched2 = insertSchedule(db, ids.net);
+  db.prepare('UPDATE discovery_runs SET schedule_id = ? WHERE id = ?').run(sched2, other);
+  db.prepare('DELETE FROM monitor_schedules WHERE id = ?').run(sched2);
+  assert.equal(db.prepare('SELECT schedule_id FROM discovery_runs WHERE id = ?').get(other).schedule_id, null);
   db.close();
 });

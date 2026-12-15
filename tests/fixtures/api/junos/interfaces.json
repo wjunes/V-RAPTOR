@@ -1,0 +1,398 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma documentada por Juniper)",
+  "interface-information": [
+    {
+      "physical-interface": [
+        {
+          "name": [
+            {
+              "data": "ge-0/0/0"
+            }
+          ],
+          "admin-status": [
+            {
+              "data": "up",
+              "attributes": {
+                "junos:format": "Enabled"
+              }
+            }
+          ],
+          "oper-status": [
+            {
+              "data": "up"
+            }
+          ],
+          "snmp-index": [
+            {
+              "data": "513"
+            }
+          ],
+          "description": [
+            {
+              "data": "Enlace a Internet"
+            }
+          ],
+          "mtu": [
+            {
+              "data": "1514"
+            }
+          ],
+          "speed": [
+            {
+              "data": "1000mbps"
+            }
+          ],
+          "link-mode": [
+            {
+              "data": "Full-duplex"
+            }
+          ],
+          "current-physical-address": [
+            {
+              "data": "02:00:5e:00:00:01"
+            }
+          ],
+          "traffic-statistics": [
+            {
+              "input-packets": [
+                {
+                  "data": "150000"
+                }
+              ],
+              "output-packets": [
+                {
+                  "data": "120000"
+                }
+              ]
+            }
+          ],
+          "logical-interface": [
+            {
+              "name": [
+                {
+                  "data": "ge-0/0/0.0"
+                }
+              ],
+              "snmp-index": [
+                {
+                  "data": "530"
+                }
+              ],
+              "logical-interface-zone-name": [
+                {
+                  "data": "untrust"
+                }
+              ],
+              "address-family": [
+                {
+                  "address-family-name": [
+                    {
+                      "data": "inet"
+                    }
+                  ],
+                  "interface-address": [
+                    {
+                      "ifa-local": [
+                        {
+                          "data": "192.168.0.2"
+                        }
+                      ],
+                      "ifa-destination": [
+                        {
+                          "data": "192.168.0.0/30"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": [
+            {
+              "data": "ge-0/0/1"
+            }
+          ],
+          "admin-status": [
+            {
+              "data": "up"
+            }
+          ],
+          "oper-status": [
+            {
+              "data": "up"
+            }
+          ],
+          "snmp-index": [
+            {
+              "data": "514"
+            }
+          ],
+          "mtu": [
+            {
+              "data": "1514"
+            }
+          ],
+          "speed": [
+            {
+              "data": "1Gbps"
+            }
+          ],
+          "link-mode": [
+            {
+              "data": "Full-duplex"
+            }
+          ],
+          "current-physical-address": [
+            {
+              "data": "02:00:5e:00:00:02"
+            }
+          ],
+          "logical-interface": [
+            {
+              "name": [
+                {
+                  "data": "ge-0/0/1.0"
+                }
+              ],
+              "snmp-index": [
+                {
+                  "data": "531"
+                }
+              ],
+              "address-family": [
+                {
+                  "address-family-name": [
+                    {
+                      "data": "inet"
+                    }
+                  ],
+                  "interface-address": [
+                    {
+                      "ifa-local": [
+                        {
+                          "data": "192.168.10.1"
+                        }
+                      ],
+                      "ifa-destination": [
+                        {
+                          "data": "192.168.10.0/24"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "address-family-name": [
+                    {
+                      "data": "inet6"
+                    }
+                  ],
+                  "interface-address": [
+                    {
+                      "ifa-local": [
+                        {
+                          "data": "fd00:10::1"
+                        }
+                      ],
+                      "ifa-destination": [
+                        {
+                          "data": "fd00:10::/64"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": [
+            {
+              "data": "ge-0/0/2"
+            }
+          ],
+          "admin-status": [
+            {
+              "data": "up"
+            }
+          ],
+          "oper-status": [
+            {
+              "data": "down"
+            }
+          ],
+          "snmp-index": [
+            {
+              "data": "515"
+            }
+          ],
+          "mtu": [
+            {
+              "data": "1514"
+            }
+          ],
+          "speed": [
+            {
+              "data": "Auto"
+            }
+          ],
+          "current-physical-address": [
+            {
+              "data": "02:00:5e:00:00:03"
+            }
+          ],
+          "logical-interface": [
+            {
+              "name": [
+                {
+                  "data": "ge-0/0/2.0"
+                }
+              ],
+              "snmp-index": [
+                {
+                  "data": "532"
+                }
+              ],
+              "address-family": [
+                {
+                  "address-family-name": [
+                    {
+                      "data": "eth-switch"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": [
+            {
+              "data": "irb"
+            }
+          ],
+          "admin-status": [
+            {
+              "data": "up"
+            }
+          ],
+          "oper-status": [
+            {
+              "data": "up"
+            }
+          ],
+          "snmp-index": [
+            {
+              "data": "516"
+            }
+          ],
+          "mtu": [
+            {
+              "data": "1514"
+            }
+          ],
+          "speed": [
+            {
+              "data": "Unlimited"
+            }
+          ],
+          "logical-interface": [
+            {
+              "name": [
+                {
+                  "data": "irb.20"
+                }
+              ],
+              "snmp-index": [
+                {
+                  "data": "533"
+                }
+              ],
+              "address-family": [
+                {
+                  "address-family-name": [
+                    {
+                      "data": "inet"
+                    }
+                  ],
+                  "interface-address": [
+                    {
+                      "ifa-local": [
+                        {
+                          "data": "192.168.20.1"
+                        }
+                      ],
+                      "ifa-destination": [
+                        {
+                          "data": "192.168.20.0/24"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": [
+            {
+              "data": "lo0"
+            }
+          ],
+          "admin-status": [
+            {
+              "data": "up"
+            }
+          ],
+          "oper-status": [
+            {
+              "data": "up"
+            }
+          ],
+          "snmp-index": [
+            {
+              "data": "16"
+            }
+          ],
+          "logical-interface": [
+            {
+              "name": [
+                {
+                  "data": "lo0.16384"
+                }
+              ],
+              "snmp-index": [
+                {
+                  "data": "21"
+                }
+              ],
+              "address-family": [
+                {
+                  "address-family-name": [
+                    {
+                      "data": "inet"
+                    }
+                  ],
+                  "interface-address": [
+                    {
+                      "ifa-local": [
+                        {
+                          "data": "127.0.0.1"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

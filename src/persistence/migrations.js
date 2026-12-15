@@ -639,4 +639,36 @@ export const MIGRATIONS = Object.freeze([
       ) STRICT;
     `,
   },
+  {
+    // Fase 15, bloque 15.9.1 (decisión A-D1): discovery_runs admite el tipo 'api', la consulta por
+    // API de los equipos. Se reconstruye como en v5, con las mismas columnas en el mismo orden
+    // (schedule_id, de v6, al final). Ningún dato cambia.
+    version: 9,
+    name: 'api-runs',
+    rebuildsTables: true,
+    sql: `
+      CREATE TABLE discovery_runs_v9 (
+        id                  INTEGER PRIMARY KEY,
+        network_id          INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
+        kind                TEXT    NOT NULL CHECK (kind IN ('discovery', 'isolation', 'snmp', 'api')),
+        started_at          TEXT    NOT NULL,
+        duration_ms         INTEGER NOT NULL CHECK (duration_ms >= 0),
+        status              TEXT    NOT NULL CHECK (status IN ('completed', 'partial', 'failed', 'cancelled', 'timeout')),
+        error_code          TEXT,
+        error_message       TEXT,
+        scope_json          TEXT    NOT NULL,
+        address_count       INTEGER NOT NULL CHECK (address_count >= 0),
+        methods_json        TEXT    NOT NULL,
+        authorized_by       TEXT    NOT NULL CHECK (length(trim(authorized_by)) > 0),
+        authorization_note  TEXT,
+        interface_name      TEXT,
+        details_json        TEXT    NOT NULL,
+        schedule_id         INTEGER REFERENCES monitor_schedules (id) ON DELETE SET NULL
+      ) STRICT;
+      INSERT INTO discovery_runs_v9 SELECT * FROM discovery_runs;
+      DROP TABLE discovery_runs;
+      ALTER TABLE discovery_runs_v9 RENAME TO discovery_runs;
+      CREATE INDEX idx_discovery_runs_network ON discovery_runs (network_id, started_at);
+    `,
+  },
 ]);

@@ -29,7 +29,18 @@ Solo Windows 11 (equipo de desarrollo). SNMP en Linux no se validó todavía.
 | Ubiquiti | Sin adaptador (genérico) | Ninguno | Igual que TP-Link | **Sin probar con equipo real** |
 | Otros | Genérico | Ninguno | Agente de prueba local | **Sin probar con equipo real** |
 
-Las APIs de los fabricantes (Juniper y Fortinet) llegan en 1.7.0. Hoy no hay ninguna.
+Las APIs de los fabricantes (Juniper y Fortinet) llegan en 1.7.0:
+
+| Fabricante | API | Equipos reales probados | Probado con | Estado |
+| --- | --- | --- | --- | --- |
+| Juniper (Junos) | REST de Junos, 10 RPC de consulta por GET (desde 15.9.1, sin publicar) | Ninguno | Muestras sintéticas de las respuestas JSON, armadas con las etiquetas documentadas, servidas por el servidor HTTPS local de prueba | **Sin probar con equipo real** |
+| Fortinet (FortiOS) | REST de FortiOS (15.9.2) | Ninguno | Todavía no | Pendiente |
+
+**Riesgos conocidos de la API de Junos sin equipo real:**
+
+- los nombres de algunas etiquetas pueden cambiar entre versiones de Junos (por ejemplo, la interfaz local de LLDP o la zona en `show interfaces`). Una respuesta que no se reconoce deja su bloque vacío, sin suponer datos;
+- cómo responde un SRX a una RPC que no aplica (código HTTP o cuerpo de error);
+- si `show security policies` sin `detail` informa el registro de cada política.
 
 ## 3. Por dato leído
 

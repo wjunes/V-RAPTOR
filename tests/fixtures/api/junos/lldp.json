@@ -1,0 +1,88 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma documentada por Juniper)",
+  "lldp-neighbors-information": [
+    {
+      "lldp-neighbor-information": [
+        {
+          "lldp-local-port-id": [
+            {
+              "data": "ge-0/0/1"
+            }
+          ],
+          "lldp-local-parent-interface-name": [
+            {
+              "data": "-"
+            }
+          ],
+          "lldp-remote-chassis-id-subtype": [
+            {
+              "data": "Mac address"
+            }
+          ],
+          "lldp-remote-chassis-id": [
+            {
+              "data": "02:00:5e:00:10:00"
+            }
+          ],
+          "lldp-remote-port-id-subtype": [
+            {
+              "data": "Locally assigned"
+            }
+          ],
+          "lldp-remote-port-id": [
+            {
+              "data": "49"
+            }
+          ],
+          "lldp-remote-port-description": [
+            {
+              "data": "GigabitEthernet1/0/49"
+            }
+          ],
+          "lldp-remote-system-name": [
+            {
+              "data": "sw-acceso-sintetico"
+            }
+          ]
+        },
+        {
+          "lldp-local-interface": [
+            {
+              "data": "ge-0/0/2"
+            }
+          ],
+          "lldp-remote-chassis-id-subtype": [
+            {
+              "data": "Network address"
+            }
+          ],
+          "lldp-remote-chassis-id": [
+            {
+              "data": "192.168.10.5"
+            }
+          ],
+          "lldp-remote-port-id-subtype": [
+            {
+              "data": "Interface name"
+            }
+          ],
+          "lldp-remote-port-id": [
+            {
+              "data": "eth0"
+            }
+          ],
+          "lldp-remote-system-name": [
+            {
+              "data": "ap-sintetico"
+            }
+          ],
+          "lldp-remote-management-address": [
+            {
+              "data": "192.168.10.5"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

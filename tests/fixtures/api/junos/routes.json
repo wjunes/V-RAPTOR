@@ -1,0 +1,251 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma documentada por Juniper)",
+  "route-information": [
+    {
+      "route-table": [
+        {
+          "table-name": [
+            {
+              "data": "inet.0"
+            }
+          ],
+          "total-route-count": [
+            {
+              "data": "5"
+            }
+          ],
+          "rt": [
+            {
+              "rt-destination": [
+                {
+                  "data": "0.0.0.0/0"
+                }
+              ],
+              "rt-entry": [
+                {
+                  "active-tag": [
+                    {
+                      "data": "*"
+                    }
+                  ],
+                  "protocol-name": [
+                    {
+                      "data": "Static"
+                    }
+                  ],
+                  "preference": [
+                    {
+                      "data": "5"
+                    }
+                  ],
+                  "nh": [
+                    {
+                      "selected-next-hop": [
+                        null
+                      ],
+                      "to": [
+                        {
+                          "data": "192.168.0.1"
+                        }
+                      ],
+                      "via": [
+                        {
+                          "data": "ge-0/0/0.0"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "rt-destination": [
+                {
+                  "data": "192.168.0.0/30"
+                }
+              ],
+              "rt-entry": [
+                {
+                  "active-tag": [
+                    {
+                      "data": "*"
+                    }
+                  ],
+                  "protocol-name": [
+                    {
+                      "data": "Direct"
+                    }
+                  ],
+                  "preference": [
+                    {
+                      "data": "0"
+                    }
+                  ],
+                  "nh": [
+                    {
+                      "via": [
+                        {
+                          "data": "ge-0/0/0.0"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "rt-destination": [
+                {
+                  "data": "192.168.10.0/24"
+                }
+              ],
+              "rt-entry": [
+                {
+                  "active-tag": [
+                    {
+                      "data": "*"
+                    }
+                  ],
+                  "protocol-name": [
+                    {
+                      "data": "Direct"
+                    }
+                  ],
+                  "preference": [
+                    {
+                      "data": "0"
+                    }
+                  ],
+                  "nh": [
+                    {
+                      "via": [
+                        {
+                          "data": "ge-0/0/1.0"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "rt-destination": [
+                {
+                  "data": "192.168.10.1/32"
+                }
+              ],
+              "rt-entry": [
+                {
+                  "active-tag": [
+                    {
+                      "data": "*"
+                    }
+                  ],
+                  "protocol-name": [
+                    {
+                      "data": "Local"
+                    }
+                  ],
+                  "preference": [
+                    {
+                      "data": "0"
+                    }
+                  ],
+                  "nh": [
+                    {
+                      "nh-local-interface": [
+                        {
+                          "data": "ge-0/0/1.0"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "rt-destination": [
+                {
+                  "data": "10.99.0.0/16"
+                }
+              ],
+              "rt-entry": [
+                {
+                  "active-tag": [
+                    {
+                      "data": "*"
+                    }
+                  ],
+                  "protocol-name": [
+                    {
+                      "data": "Static"
+                    }
+                  ],
+                  "preference": [
+                    {
+                      "data": "5"
+                    }
+                  ],
+                  "nh-type": [
+                    {
+                      "data": "Discard"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "table-name": [
+            {
+              "data": "inet6.0"
+            }
+          ],
+          "total-route-count": [
+            {
+              "data": "1"
+            }
+          ],
+          "rt": [
+            {
+              "rt-destination": [
+                {
+                  "data": "fd00:10::/64"
+                }
+              ],
+              "rt-entry": [
+                {
+                  "active-tag": [
+                    {
+                      "data": "*"
+                    }
+                  ],
+                  "protocol-name": [
+                    {
+                      "data": "Direct"
+                    }
+                  ],
+                  "preference": [
+                    {
+                      "data": "0"
+                    }
+                  ],
+                  "nh": [
+                    {
+                      "via": [
+                        {
+                          "data": "ge-0/0/1.0"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

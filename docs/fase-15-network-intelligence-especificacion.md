@@ -517,7 +517,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | 15.6 ✔ | **Hecho** (2026-12-15), en cuatro sub-bloques (ver §17): 15.6.1 ✔ (motor de correlación y discrepancias), 15.6.2 ✔ (inventario y mapa), 15.6.3 ✔ (Seguridad, discrepancias y antigüedad de la tabla MAC), 15.6.4 ✔ (comparación, informe y exportaciones). Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
 | 15.7 ✔ | **Hecho** (2026-12-15), ver §17. Validación final, documentación y matriz de compatibilidad (`compatibilidad.md`); versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
 | 15.8 | Cliente HTTPS de solo lectura, credenciales de API, huellas TLS, servidor de prueba | 4, 5 (API) | 1.7.0 |
-| 15.9 | API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
+| 15.9 | En tres sub-bloques (ver §17): 15.9.1 ✔ (consulta por API y adaptador de Junos), 15.9.2 (adaptador de FortiOS), 15.9.3 (modelo unificado y pantalla). API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
 | 15.10 | Análisis de firewall, aislamiento de invitados con sus cuatro capas, integración con el planificador y el informe | 12, §16 | 1.7.0 |
 | 15.11 | Validación final; versión 1.7.0 | 13, 14 | 1.7.0 |
 
@@ -951,3 +951,146 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
   - de integración, `tests/integration/tls-pins.test.js`: con el servidor local, leer la huella sin enviar nada, aceptarla, consultar con la credencial guardada y la huella aceptada, el cambio de certificado (distinta, la consulta no envía nada, no se vuelve a fijar la vieja) y reemplazarla;
   - autoverificación de Electron (4 controles nuevos, 162 en total): la credencial desde el panel sin el secreto en pantalla, la huella leída y mostrada sin que el servidor reciba nada, aceptada solo después de confirmar la comparación, la dirección pública rechazada y el token descifrado con el `safeStorage` real.
 - **Resultado:** `npm test` completo en 94 s: 642 pruebas de unitarias e integración (637 pasan, 0 fallan, 5 se omiten, las mismas) y las 2 de Electron, con la autoverificación 162/162. **Pendiente:** la revisión visual del panel.
+
+### 15.9: plan y decisiones (aprobados el 2026-12-15)
+
+**Sin equipos reales.** Las rutas y el formato de las respuestas salen de la documentación pública de cada fabricante. Las respuestas de prueba son **muestras sintéticas, no capturadas de un equipo real**, y los dos adaptadores quedan «sin probar con equipo real» en la matriz de compatibilidad.
+
+**Fuentes consultadas (2026-12-15):**
+
+- **Junos:** la guía de la API REST de Juniper. Documenta `GET https://equipo:puerto/rpc/<rpc>` para las RPC de consulta, con la respuesta en JSON pidiendo `Accept: application/json`, y el puerto HTTPS 3443 por omisión (`set system services rest https port`).
+- **FortiOS:** la referencia oficial de la API pide una cuenta de desarrollador de Fortinet (FNDN), así que no se pudo leer. Las rutas salen de las guías de administración de Fortinet y de bibliotecas de terceros que las usan. Cada ruta de FortiOS queda marcada «a verificar con un FortiGate real».
+
+**Sin excepción de método:** Junos documenta GET para las RPC de consulta, así que **todo es GET**, como pide §7.1. No hace falta aprobar ninguna excepción de POST.
+
+**Sub-bloques** (cada uno se valida y se autoriza su commit antes de seguir):
+
+| Sub-bloque | Contenido |
+| --- | --- |
+| 15.9.1 | **Consulta por API y adaptador de Junos:** contrato de la parte de API de un adaptador, corrida de consulta por API (autorización, registro, límites, cancelación y guardado), migración v9 (A-D1) y el adaptador de Junos con sus muestras. Sin pantalla nueva |
+| 15.9.2 | **Adaptador de FortiOS:** tabla de rutas por rango de versión (A-D3), VDOM y sus muestras |
+| 15.9.3 | **Modelo unificado y pantalla:** lo leído por API se suma al modelo unificado (A-D2): identificación, interfaces con su zona, vecinos, rutas, ARP y el bloque de firewall; capacidades API y firewall; consulta por API desde el panel «API de los equipos», consultas anteriores y autoverificación |
+
+**15.9.1, la consulta:**
+
+- **Contrato:** la parte `api` de un adaptador suma, además de `routes`:
+  - `defaultPort`: el puerto si la credencial no indica otro (Junos 3443, FortiOS 443). Hoy el puerto por omisión es 443 para todos (`DEFAULT_API_PORT`); pasa a ser el del adaptador;
+  - `plan(version)`: función pura que, con la versión leída en la primera ruta, devuelve qué rutas declaradas leer. Si la versión no está contemplada, devuelve solo la primera y el resto queda «No soportada en esta versión»;
+  - `normalize(raw)`: función pura, como la de SNMP. Recibe `{ responses: { ruta: cuerpo | { error } }, version }` y devuelve la lectura de API. No abre conexiones, como los adaptadores SNMP (la prueba de importaciones ya lo verifica).
+- **Destinos:** IP privada literal con una credencial de API de la red; hasta 32; la huella TLS aceptada para esa IP y ese puerto es obligatoria. Sin huella, ese equipo falla con `tls-not-pinned` antes de enviar nada y los demás siguen.
+- **Autorización:** la misma de SNMP (quién autorizó, confirmación y nota), registrada antes de enviar nada (`run-authorized`). Registra la IP, el nombre de la credencial, el adaptador y el puerto, nunca el secreto.
+- **Ritmo:** un equipo a la vez, las rutas de a una con la pausa del cliente, 10 s por ruta, 5 MB por respuesta, la corrida entera 10 minutos como SNMP, y cancelación.
+- **Errores por ruta:** cada ruta guarda su estado con los motivos del cliente: `ok`, `not-found` (No soportada), `forbidden` (el perfil no da permiso para esa ruta), `too-large`, `timeout`, etc. Una ruta con error no frena a las demás, salvo `unauthorized`, `tls-*` y `connection`, que cortan ese equipo porque fallarían igual.
+- **Qué se guarda:** una observación `method = 'api'` por equipo con lo normalizado, el estado de cada ruta, la versión leída, el adaptador y su versión. **El cuerpo crudo no se guarda ni se registra** (§7.1).
+
+**Decisión A-D1: dónde queda la corrida de API.**
+
+- **El problema:** `discovery_runs.kind` hoy admite `discovery`, `isolation` y `snmp`. La migración v8 preparó `observations.method = 'api'`, pero no un tipo de corrida para la API.
+- **Propuesta:** **migración v9** que suma `api` a `discovery_runs.kind`, reconstruyendo la tabla como en v5. Así las consultas por API se listan aparte, no se mezclan con las SNMP y cada una registra su autorización. No cambia ningún dato guardado.
+- **Alternativa descartada:** guardar la consulta por API como corrida `snmp` con el método `api`. Evita la migración, pero la corrida diría SNMP sin serlo y todas las consultas de lecturas SNMP tendrían que filtrar el método.
+
+**Junos (15.9.1).** Usuario de clase `read-only`, autenticación Basic (usuario y contraseña), `system services rest https` con un certificado del equipo y `control allowed-sources` limitado al equipo del técnico. RPC por GET, sin parámetros:
+
+| Ruta | Equivale a | Da |
+| --- | --- | --- |
+| `/rpc/get-software-information` | `show version` | Nombre, modelo y versión de Junos. Se lee primero |
+| `/rpc/get-chassis-inventory` | `show chassis hardware` | Número de serie y descripción del chasis |
+| `/rpc/get-interface-information` | `show interfaces` | Interfaces físicas y lógicas: estados, velocidad, MTU, MAC, contadores, direcciones, **`snmp-index`** (para unirlas con `ifIndex`) y **zona de seguridad** de cada unidad lógica |
+| `/rpc/get-lldp-neighbors-information` | `show lldp neighbors` | Vecinos LLDP |
+| `/rpc/get-route-information` | `show route` | Rutas de todas las tablas, con protocolo y siguiente salto |
+| `/rpc/get-arp-table-information` | `show arp` | ARP |
+| `/rpc/get-ethernet-switching-table-information` | `show ethernet-switching table` | Tabla de reenvío, solo en modo de switching. Si no aplica, «No soportada» |
+| `/rpc/get-vlan-information` | `show vlans` | VLAN con sus interfaces |
+| `/rpc/get-zones-information` | `show security zones` | Zonas con sus interfaces |
+| `/rpc/get-firewall-policies` | `show security policies` | Políticas en orden: zonas de origen y destino, direcciones, aplicaciones, acción, si está habilitada y si registra |
+
+- **Formato:** el JSON de Junos envuelve cada valor en listas (`{"software-information":[{"host-name":[{"data":"srx"}]}]}`). Un auxiliar puro lo aplana y la prueba lo cubre con las formas documentadas.
+- **Sin tabla por versión:** estas RPC existen en todas las versiones de Junos que tiene un SRX345. Si una no existe, el equipo responde con error y queda «No soportada».
+- **Rutas:** con más de 2000 rutas, la tabla se descarta como en SNMP (`too-large` con la cantidad); si la respuesta pasa los 5 MB, el cliente la corta.
+- **Lo que no se lee:** el clúster de chasis (nodos y estado), que queda para cuando haya un equipo real en clúster; las interfaces `reth` se clasifican igual por el nombre.
+
+**FortiOS (15.9.2).** Administrador de API con un perfil de solo lectura y hosts de confianza, token en `Authorization: Bearer` (nunca en la URL). Todas las rutas llevan `vdom`: el que indique el usuario en la credencial, `root` por omisión. La definición de la credencial de 15.8.2 (esquema cerrado) suma `vdom`, opcional y solo para `fortinet`, con su campo en el panel. La envoltura de cada respuesta trae `version`, `build` y `serial`.
+
+| Ruta | Da |
+| --- | --- |
+| `/api/v2/monitor/system/status` | Nombre, modelo, número de serie y versión de FortiOS. Se lee primero |
+| `/api/v2/cmdb/system/interface` | Configuración de las interfaces: tipo (física, VLAN, agregado, túnel, *loopback*), VLAN e interfaz padre, miembros de un agregado, dirección, rol, alias y descripción |
+| `/api/v2/monitor/system/interface` | Estado, velocidad, dúplex, MAC y contadores |
+| `/api/v2/cmdb/system/zone` | Zonas con sus interfaces |
+| `/api/v2/cmdb/firewall/policy` | Políticas en orden: interfaces o zonas de origen y destino, direcciones, servicios, acción, estado, registro y NAT (NAT se muestra y no se evalúa, §6.5) |
+| `/api/v2/monitor/router/ipv4` | Tabla de rutas IPv4 activa |
+| `/api/v2/monitor/network/lldp/neighbors` | Vecinos LLDP (si LLDP está habilitado en la interfaz) |
+| `/api/v2/monitor/network/arp` | ARP |
+
+- **Las interfaces** se unen con las de SNMP por el nombre (en FortiOS, `ifName` es el nombre de la interfaz). Si no coincide, la interfaz queda solo con lo de la API.
+- **FortiSwitch y FortiAP administrados** (`switch-controller`, `wifi`): pasan a 15.10, donde se usan para el aislamiento de invitados en el AP. Así 15.9 se queda con lo que pide su fila de §13.
+
+**Decisión A-D3: versiones de FortiOS contempladas.**
+
+- **Propuesta:** se contemplan **FortiOS 7.0, 7.2, 7.4 y 7.6** con la misma tabla de rutas, porque las rutas de arriba existen en todas según las fuentes. Con una versión anterior a 7.0 se lee solo `system/status`, y el resto queda «No soportada en esta versión», no como error. Una versión posterior a 7.6 se lee con la tabla de 7.6 y queda marcada como «versión no probada».
+- **Por qué:** 6.4 y anteriores ya no tienen soporte de Fortinet, y `network/arp` no existe antes de 6.4. Una ruta que devuelve 404 en una versión contemplada queda «No soportada», sin romper la lectura.
+
+**Decisión A-D2: cómo se juntan SNMP y API en el modelo unificado (15.9.3).**
+
+- **Propuesta:** el modelo de un equipo sale de su última lectura SNMP **y** de su última lectura por API, cada una con su fuente (`snmp:<MIB>` o `api:<ruta>`):
+  - **identificación:** la API entra como fuente **confirmada** (§5.1 ya la prevé). Si contradice a otra confirmada, es una discrepancia `identity-mismatch`, con el motor de 15.6;
+  - **interfaces:** se unen por `snmp-index` en Junos y por nombre en FortiOS. Lo de SNMP sigue mandando en los campos que ya tiene; la API completa los que faltan (sobre todo la **zona**) y suma las interfaces que SNMP no vio;
+  - **vecinos, rutas, ARP y reenvío:** si SNMP no los leyó con datos, se toman de la API; si los dos los tienen, vale SNMP y la API queda como fuente adicional en la procedencia. Los vecinos LLDP de la API son el mismo extremo que los de SNMP, así que no cuentan como evidencia independiente (15.6);
+  - **firewall:** solo de la API: zonas con sus interfaces y políticas tal cual, en su orden;
+  - **un equipo leído solo por API** (sin SNMP) también tiene modelo, con las interfaces por nombre.
+- **Capacidades:** `api` y `firewall` pasan a `verified` con la ruta que las dio, `unsupported` con 404, `unreachable` con 401, 403 o sin conexión.
+- **Lo que queda para 15.10:** el análisis de las políticas, el aislamiento de invitados, la comparación de políticas, el informe y las exportaciones con zonas y políticas, y la regla de Seguridad de API con permiso de escritura. **En 15.9 no se detecta si la credencial tiene permiso de escritura:** ninguna de las rutas de arriba lo informa sin leer la configuración de usuarios. La guía insiste en crear un usuario o un token de solo lectura.
+
+**Pantalla (15.9.3),** en el panel «API de los equipos»:
+
+- **Consultar por API:** elegir equipos (IP y credencial), con aviso si falta la huella aceptada; la autorización como en SNMP; progreso por ruta y cancelación;
+- **Consultas anteriores:** por equipo, el adaptador, la versión leída y el estado de cada ruta;
+- **Inventario:** la fuente `api:` en la identificación y la zona de cada interfaz;
+- **Manual:** la guía de configuración de cada fabricante.
+
+**Pruebas:**
+
+- unitarias: el contrato de `api` (`defaultPort`, `plan`, `normalize`), el aplanado del JSON de Junos, `plan` por versión de FortiOS, `normalize` de cada ruta con las muestras sintéticas, la unión SNMP y API, y la prueba estática de solo lectura con las rutas nuevas;
+- de integración, con el servidor HTTPS de prueba sirviendo las muestras: una consulta completa por fabricante, la huella faltante o cambiada (sin enviar nada), una ruta 404 («No soportada»), 403 en una ruta (las demás siguen), 401 (corta el equipo), una versión no contemplada, una respuesta demasiado grande, cancelación y que el cuerpo crudo no queda en la base ni en el registro;
+- de la migración v9: una base v8 con corridas y observaciones migra sin perder nada;
+- autoverificación de Electron: una consulta por API desde el panel contra el servidor local.
+
+### 15.9.1 (2026-12-15)
+
+- **Contrato** (`intel/contract.js`): la parte `api` de un adaptador es `{ routes, defaultPort, plan, normalize }`, con al menos una ruta, sin rutas repetidas y sin otros campos. `apiPlan` valida lo que devuelve `plan`: solo rutas declaradas, sin la primera ni repetidas.
+- **Migración v9** (A-D1): `discovery_runs.kind` admite `api`. La tabla se reconstruye con las mismas columnas y sus claves foráneas, sin cambiar ningún dato.
+- **Consulta** (`services/api/run.js` y `startApi` en `main/topology.js`):
+  - **destinos:** IP privada con una credencial de API guardada de la red, hasta 32. Antes de enviar nada se valida que la credencial sea de la red y que su adaptador tenga API;
+  - **puerto:** el de la credencial o el del adaptador. Sin huella aceptada para esa IP y ese puerto, el equipo queda `tls-not-pinned` sin enviar nada;
+  - **autorización:** se registra antes de enviar nada (`run-authorized` con `kind: 'api'`, IP, puerto, credencial, adaptador y si tiene huella). La corrida se guarda con `kind = 'api'` y `methods = ['api']`;
+  - **por equipo:** la primera ruta da la versión; si falla, no se pide nada más. Las demás se piden de a una. Una ruta con error no frena a las otras, salvo credencial rechazada, TLS o sin conexión;
+  - **observación** `method = 'api'`: lo normalizado, la versión, el puerto, el adaptador y el estado de cada ruta (`routeStatus`): `ok`, `error` (con el motivo del cliente y el código HTTP si lo hay), `unrecognized`, `unsupported-version` o `not-read`. El cuerpo crudo no se guarda ni se registra;
+  - `listApiRuns` y `getApiRun`. **Todavía sin canal IPC ni pantalla** (15.9.3).
+- **Adaptador de Junos** (`intel/adapters/junos-api.js`, como `api` del adaptador `juniper`): las 10 RPC del plan, puerto 3443, sin tabla por versión. Lee el JSON de Junos (valores en listas con `data`) y da la lectura de API descrita en `adaptadores.md` §12:
+  - sistema e identificación confirmada con la fuente `api:<ruta>`: modelo, Junos y número de serie;
+  - interfaces físicas y lógicas con su índice SNMP, zona y direcciones;
+  - vecinos LLDP, rutas, ARP, tabla de reenvío y VLAN, en las formas de ELS y la anterior;
+  - zonas y políticas en su orden.
+- **Precisiones:**
+  - **`plan` recibe el cuerpo de la primera ruta**, no la versión ya leída: así cada adaptador lee la versión a su manera;
+  - **el estado de cada ruta se llama `routeStatus`** y no `routes`, que es la tabla de rutas de la lectura;
+  - **error de Junos:** una RPC que no existe o no aplica (por ejemplo, la tabla de reenvío fuera del modo de switching) puede responder con un código distinto de 404 o con un cuerpo de error. En el primer caso queda `error` con su código; en el segundo, `unrecognized`. Solo el 404 se lee como «No soportada»; cómo responde un SRX real se anota en la matriz de compatibilidad;
+  - **zona:** la de `show security zones` manda; si esa ruta no respondió, la de `show interfaces` (`logical-interface-zone-name`);
+  - **registro de una política:** `log` es `true` solo si la salida lo muestra; si no, queda en null y no se afirma «sin registro» (§6.5, 15.10);
+  - **ARP y reenvío:** se quita el puerto entre corchetes de la interfaz de una VLAN (`irb.20 [ge-0/0/2.0]`); la tabla de reenvío de ELS da la VLAN por nombre y el número sale de `show vlans`;
+  - **límites de la lectura:** más de 2000 rutas no se guardan (nota `too-large` con la cantidad); cada lista, como máximo 10 000 filas (nota `truncated`);
+  - **perfil de capacidades:** como el adaptador de Juniper ahora tiene API, el perfil de un equipo Juniper dice «sin credenciales» solo si la red no tiene una credencial de API de Juniper; si la tiene, «credencial cargada, sin consulta por API todavía». La consulta por API todavía no cambia el perfil (15.9.3);
+  - **clúster de chasis:** con dos motores de ruteo, la versión sale del primero (`multi-routing-engine-results`); el resto del clúster no se lee.
+- **Muestras** (`tests/fixtures/api/junos/`, una por RPC): sintéticas, no capturadas de un equipo real, armadas con la forma del JSON de Junos y las etiquetas XML documentadas. Cada una lleva el campo `_muestra` con esa aclaración.
+- **Pruebas:**
+  - unitarias:
+    - `tests/unit/junos-api.test.js` (8 pruebas): la parte `api` del adaptador, el JSON de Junos, el plan, la versión en sus tres formas, la lectura completa de las muestras, las formas anteriores, una respuesta con otra forma y más de 2000 rutas;
+    - `tests/unit/api-run.test.js` (8 pruebas): destinos, orden y parámetros, la primera ruta con error, errores por ruta, los motivos que cortan, el plan por versión, `normalize` con error y la cancelación;
+    - en `intel-contract.test.js`, el contrato de `api` y `apiPlan`; en `topology-schema.test.js`, la migración v9; en `intel-identity.test.js`, la credencial de API por adaptador en el perfil;
+  - de integración, `tests/integration/api-run.test.js` (5 pruebas), con el servidor HTTPS local sirviendo las muestras:
+    - una consulta completa (solo GET, en orden, lo guardado sin el cuerpo crudo ni la contraseña, la autorización y el fin en el registro);
+    - sin huella y con el certificado cambiado, sin enviar nada;
+    - 404, 403 y una forma no reconocida, con el resto leído, y la credencial rechazada que corta el equipo;
+    - las validaciones antes de enviar nada;
+    - el puerto 3443 por omisión y la cancelación.
+- **Resultado:** `npm test` completo: 667 pruebas de unitarias e integración (662 pasan, 0 fallan, 5 se omiten, las mismas) y las 2 de Electron, con la autoverificación.

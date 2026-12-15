@@ -1,0 +1,65 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma documentada por Juniper)",
+  "zones-information": [
+    {
+      "zones-security": [
+        {
+          "zones-security-zonename": [
+            {
+              "data": "trust"
+            }
+          ],
+          "zones-security-interfaces": [
+            {
+              "zones-security-interface-name": [
+                {
+                  "data": "ge-0/0/1.0"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "zones-security-zonename": [
+            {
+              "data": "untrust"
+            }
+          ],
+          "zones-security-interfaces": [
+            {
+              "zones-security-interface-name": [
+                {
+                  "data": "ge-0/0/0.0"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "zones-security-zonename": [
+            {
+              "data": "invitados"
+            }
+          ],
+          "zones-security-interfaces": [
+            {
+              "zones-security-interface-name": [
+                {
+                  "data": "irb.20"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "zones-security-zonename": [
+            {
+              "data": "junos-host"
+            }
+          ],
+          "zones-security-interfaces": []
+        }
+      ]
+    }
+  ]
+}

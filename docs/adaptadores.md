@@ -23,6 +23,8 @@ Las lecturas las ejecuta el núcleo con los clientes de solo lectura (`services/
 | `src/services/intel/adapters/generic-snmp.js` | Adaptador genérico: las MIB estándar de 1.3.0 (`services/snmp/mibs.js`), sin cambios |
 | `src/services/intel/adapters/juniper.js`, `fortinet.js`, `cisco.js`, `mikrotik.js` | Adaptadores de fabricante (desde 15.5, §11) |
 | `src/services/intel/adapters/common.js` | Auxiliares de los adaptadores: escalares, texto y pistas de identificación |
+| `src/services/intel/adapters/junos-api.js` | La API REST de Junos: rutas, plan y lectura (desde 15.9.1, §12). Es la parte `api` de `juniper` |
+| `src/services/api/run.js` | Consulta por API: destinos, lectura de cada equipo con el plan del adaptador y estado de cada ruta (desde 15.9.1, §12) |
 | `src/services/snmp/collect.js` | Lectura de un equipo: identifica, elige el adaptador, lee y lo hace interpretar |
 | `src/services/intel/model.js` | `toUnified`: el modelo unificado de una lectura (§6) |
 | `src/services/intel/enterprises.js` | Números de empresa de IANA de los fabricantes con adaptador o identificación (§7) |
@@ -50,7 +52,7 @@ Un adaptador es un objeto plano con estos campos. Cualquier otro campo se rechaz
 | `snmp.contexts(reading)` | No | Lecturas por VLAN (desde 15.5). Recibe la lectura ya interpretada, sin los contextos, y devuelve `[{ vlan, tables: [{ key, columns }] }]`. Detalle en §4.1 |
 | `capabilities(reading)` | No | Expectativas del fabricante sobre las capacidades que la lectura deja como desconocidas (§8). Función pura |
 | `limits` | No | Solo `pauseMs`, `maxRepetitions` y `maxValues`, y solo más estrictos que los globales. El contrato los verifica, pero **el núcleo todavía no los aplica**: ningún adaptador incluido los declara. Se aplicarán con el primero que los necesite |
-| `api.routes` | No | Lista de `{ method: 'GET', path: '/…', query? }`: rutas fijas, absolutas, sin `..` ni consulta incrustada. `query` (desde 15.8.1) es la lista de los nombres de los parámetros de consulta permitidos (por ejemplo `['vdom']`); el cliente rechaza cualquier otro. **Cualquier método que no sea GET se rechaza**, y cualquier otro campo también. Se usan desde 15.9 |
+| `api` | No | La API del fabricante (§12). `{ routes, defaultPort, plan, normalize }`, sin otros campos (completa desde 15.9.1):<br>• `routes`: al menos una, sin repetir. Cada una es `{ method: 'GET', path: '/…', query? }`: ruta fija, absoluta, sin `..` ni consulta incrustada. `query` (desde 15.8.1) es la lista de los nombres de los parámetros de consulta permitidos (por ejemplo `['vdom']`); el cliente rechaza cualquier otro. **Cualquier método que no sea GET se rechaza**, y cualquier otro campo de la ruta también. La primera ruta es la que se lee primero.<br>• `defaultPort`: el puerto HTTPS si la credencial no indica otro.<br>• `plan(primera)`: función pura; recibe el cuerpo de la primera ruta y devuelve `{ version, paths }`, la versión del sistema y qué otras rutas declaradas leer.<br>• `normalize({ responses, version })`: función pura; recibe `{ ruta: cuerpo }` de las rutas que respondieron y devuelve la lectura de API (§12) |
 
 Forma de cada tabla de `snmp.tables`:
 
@@ -300,7 +302,7 @@ La diferencia entre la VLAN que declaró el usuario y la observada sigue en la s
 | Adaptador | Desde | Estado |
 | --- | --- | --- |
 | `generic-snmp`: SNMP genérico (MIB estándar) | 1.6.0 (15.1) | Es la lectura de 1.3.0. Probado con el agente de prueba local; **sin probar con equipo real** (pendiente desde 1.3.0) |
-| `juniper`: Juniper Junos (SNMP) | 1.6.0 (15.5) | Muestras sintéticas; **sin probar con equipo real** |
+| `juniper`: Juniper Junos (SNMP y, desde 15.9.1, API REST) | 1.6.0 (15.5) | Muestras sintéticas de SNMP y de la API; **sin probar con equipo real** |
 | `fortinet`: Fortinet FortiGate (SNMP) | 1.6.0 (15.5) | Muestras sintéticas; **sin probar con equipo real** |
 | `cisco`: Cisco IOS / IOS XE (SNMP) | 1.6.0 (15.5) | Muestras sintéticas y un cliente falso para los contextos; **sin probar con equipo real** |
 | `mikrotik`: MikroTik RouterOS (SNMP) | 1.6.0 (15.5) | Muestras sintéticas; **sin probar con equipo real** |
@@ -335,3 +337,74 @@ Límites de la identificación:
 - **Muchos equipos no informan su empresa en `sysObjectID`.** Algunos Ubiquiti y otros informan el OID de net-snmp (8072), y varios switches informan el de Broadcom (4413), el fabricante del chip. En esos casos el fabricante queda sin identificar, salvo que ENTITY-MIB lo diga. Ninguno de los dos números está en la tabla de empresas a propósito.
 - Con el OID de net-snmp, Juniper, Cisco y MikroTik todavía se pueden elegir por `sysDescr`, con puntaje 40.
 - **El modelo y la versión** salen solo de ENTITY-MIB. Si el equipo no la tiene, quedan vacíos.
+
+## 12. Consulta por API (desde 15.9.1)
+
+Las APIs de los equipos se leen solo con GET, con la huella TLS aceptada (E-D1) y con una credencial de API de solo lectura. Lo hace `services/api/run.js` con el cliente de `services/api/client.js`. El adaptador solo declara las rutas e interpreta lo recibido.
+
+### 12.1 Cómo se lee un equipo
+
+1. **La primera ruta** (`routes[0]`) da la versión. Si falla, el equipo queda `failed` y no se pide nada más.
+2. **`plan(cuerpo de la primera)`** dice qué otras rutas leer. Las declaradas que no están en el plan quedan `unsupported-version` («No soportada en esta versión»), sin pedirlas. Si `plan` lanza un error, se leen todas.
+3. **Las demás** se piden de a una, con la pausa del cliente y los parámetros que declara cada ruta. Una ruta con error no frena a las demás. Los motivos que fallarían igual en todas cortan el equipo, y las rutas que faltan quedan `not-read` con ese motivo:
+   - credencial rechazada;
+   - huella distinta, sin huella o certificado vencido;
+   - error de TLS;
+   - sin conexión.
+4. **`normalize`** recibe solo lo que respondió. Si lanza un error o devuelve algo sin `system`, el equipo queda parcial y sin datos (`normalize-failed`).
+
+Estado de cada ruta (`routeStatus`):
+
+| Estado | Cuándo |
+| --- | --- |
+| `ok` | Respondió y el adaptador la interpretó |
+| `error` | El cliente dio un error: `reason` es su motivo (`not-found` es «No soportada», `forbidden` es «sin permiso para esa ruta»…) y `httpStatus`, el código si es otro |
+| `unrecognized` | Respondió, pero con una forma que el adaptador no reconoce (`notes` de la lectura) |
+| `unsupported-version` | El plan no la incluye para esa versión |
+| `not-read` | No se pidió porque la primera falló o algo cortó el equipo |
+
+El estado del equipo es `ok` si todas las rutas del plan quedaron `ok`. Es `partial` si la primera respondió pero alguna otra no, y `failed` si la primera no respondió.
+
+### 12.2 La lectura de API
+
+Es lo que devuelve `normalize` y lo que se guarda en la observación (`method = 'api'`), junto con `status`, `port`, `adapter`, `version` y `routeStatus`. Cada bloque es `null` si su ruta no respondió o no se reconoció: nunca se supone un dato.
+
+| Campo | Forma |
+| --- | --- |
+| `schema` | 1 |
+| `system` | `{ name, model, version, serial, … }` |
+| `identityHints` | Como en SNMP (§7), con la fuente `api:<ruta>` y certeza confirmada |
+| `interfaces` | `{ name, snmpIndex, class, parent, descr, adminStatus, operStatus, speedMbps, duplex, mtu, mac, zone, addresses: [{ ip, prefix }], counters }`. `parent` es el nombre de la física de la que depende. Los contadores son texto decimal, como en SNMP |
+| `neighbors` | `{ protocol: 'lldp', localPortName, remoteChassisIdSubtype, remoteChassisId, remotePortIdSubtype, remotePortId, remotePortDesc, remoteName, managementAddresses }`. Los subtipos usan los nombres de LLDP-MIB |
+| `routes` | `{ table, dest, prefix, nextHop, interface, proto, type, preference, metric }`. El protocolo usa los nombres de SNMP (`connected`, `static`, `ospf`…). Una ruta de descarte es `blackhole` |
+| `arp` | `{ ip, mac, interface }` |
+| `fdb` | `{ mac, vlanName, vlan, interface, status }` |
+| `vlans` | `{ id, name, interfaces: [{ name, tagged }] }` |
+| `zones` | `{ name, interfaces }` |
+| `policies` | `{ order, name, id, global, fromZones, toZones, sources, destinations, services, action, enabled, log, nat }`, tal cual y en su orden (§6.5 de la especificación). `log` y `nat` son null si la respuesta no lo dice |
+| `sources` | Qué ruta dio cada bloque (`api:<ruta>`) |
+| `notes` | `{ block, path?, reason, count? }`: `unrecognized`, `too-large` (más de 2000 rutas, no se guarda ninguna, como en SNMP) o `truncated` (más de 10 000 filas en una lista) |
+
+Lo leído por API todavía no se suma al modelo unificado: eso llega en 15.9.3 (decisión A-D2).
+
+### 12.3 Junos (`junos-api.js`)
+
+API REST de Junos (`system services rest https`), puerto 3443 por omisión, autenticación Basic con un usuario de clase `read-only`. Diez RPC por GET, sin parámetros y sin tabla por versión:
+
+| Ruta | Da |
+| --- | --- |
+| `/rpc/get-software-information` | Nombre, modelo y versión de Junos. Va primero. Con dos motores de ruteo, la del primero |
+| `/rpc/get-chassis-inventory` | Número de serie y descripción del chasis |
+| `/rpc/get-interface-information` | Interfaces físicas y lógicas, con el índice SNMP, la zona y las direcciones |
+| `/rpc/get-lldp-neighbors-information` | Vecinos LLDP (la interfaz local en `lldp-local-port-id` o, en versiones anteriores, `lldp-local-interface`) |
+| `/rpc/get-route-information` | La ruta activa de cada destino, de todas las tablas |
+| `/rpc/get-arp-table-information` | ARP |
+| `/rpc/get-ethernet-switching-table-information` | Tabla de reenvío (ELS o la forma anterior); solo en modo de switching |
+| `/rpc/get-vlan-information` | VLAN con sus interfaces (ELS o la forma anterior) |
+| `/rpc/get-zones-information` | Zonas de seguridad con sus interfaces |
+| `/rpc/get-firewall-policies` | Políticas de seguridad por par de zonas y globales, en orden |
+
+- **Formato:** el JSON de Junos envuelve cada valor: `{"host-name":[{"data":"srx"}]}`. `text`, `list` y `first` lo leen.
+- **Identificación:** modelo y Junos de `get-software-information`, número de serie de `get-chassis-inventory`, confirmados.
+- **Zona de una interfaz:** la de `get-zones-information`; si esa ruta no respondió, `logical-interface-zone-name` de `get-interface-information`.
+- **Muestras sintéticas** en `tests/fixtures/api/junos/` (no capturadas de un equipo real).

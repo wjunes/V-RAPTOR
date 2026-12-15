@@ -7,25 +7,18 @@
  * serie y la revisión del chasis (`jnxBox*`). La versión de Junos y el modelo salen de sysDescr, con
  * certeza probable. Las interfaces se clasifican por el nombre de Junos (`ge-0/0/0.0` es una unidad
  * lógica, `irb.10` la interfaz de una VLAN, `ae0` y `reth0` agregados, `st0` un túnel).
+ *
+ * Desde 15.9.1 también tiene `api`: la API REST de Junos, de solo lectura (adapters/junos-api.js).
  */
 import { interpret } from '../../snmp/mibs.js';
 import { hint, scalarText, withHints } from './common.js';
+import { junosApi, junosClass } from './junos-api.js';
+
+export { junosClass };
 
 const ENTERPRISE = 2636;
 const BOX = '1.3.6.1.4.1.2636.3.1';
 const SOURCE = 'snmp:JUNIPER-MIB';
-
-/** Clase de una interfaz por su nombre de Junos; undefined si el nombre no lo dice. */
-export function junosClass(name) {
-  if (typeof name !== 'string') return undefined;
-  const [base, unit] = name.split('.');
-  if (/^(st\d+|gre|ipip|(gr|ip|lt)-\d+\/\d+\/\d+)$/.test(base)) return 'tunnel';
-  if (base === 'irb' || base === 'vlan') return unit !== undefined ? 'vlan' : undefined;
-  if (/^lo\d+$/.test(base)) return 'loopback';
-  if (/^(ae|reth)\d+$/.test(base)) return unit !== undefined ? 'logical' : 'aggregate';
-  if (/^(ge|xe|et|fe|mge|xle|fte)-\d+\/\d+\/\d+(:\d+)?$/.test(base)) return unit !== undefined ? 'logical' : 'physical';
-  return undefined;
-}
 
 /** Modelo y versión de Junos en sysDescr («Juniper Networks, Inc. srx345 internet router, kernel JUNOS 21.4R3-S5.4, …»). */
 export function parseJunosDescr(descr) {
@@ -71,4 +64,5 @@ export const juniper = Object.freeze({
     const revision = scalarText(raw, juniper.snmp.scalars.jnxBoxRevision);
     return { ...data, interfaces, vendorDetails: boxDescr || revision ? { boxDescr, boxRevision: revision } : null };
   },
+  api: junosApi,
 });
