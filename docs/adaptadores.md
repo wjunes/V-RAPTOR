@@ -12,7 +12,7 @@ Un adaptador **nunca**:
 - escribe en la base de datos;
 - conoce el mapa.
 
-Las lecturas las ejecuta el núcleo con los clientes de solo lectura (`services/snmp/client.js`; para las APIs, desde 15.8, `api/client.js`), con sus límites y su cancelación.
+Las lecturas las ejecuta el núcleo con los clientes de solo lectura (`services/snmp/client.js`; para las APIs, desde 15.8, `services/api/client.js`), con sus límites y su cancelación.
 
 ## 2. Dónde están
 
@@ -50,7 +50,7 @@ Un adaptador es un objeto plano con estos campos. Cualquier otro campo se rechaz
 | `snmp.contexts(reading)` | No | Lecturas por VLAN (desde 15.5). Recibe la lectura ya interpretada, sin los contextos, y devuelve `[{ vlan, tables: [{ key, columns }] }]`. Detalle en §4.1 |
 | `capabilities(reading)` | No | Expectativas del fabricante sobre las capacidades que la lectura deja como desconocidas (§8). Función pura |
 | `limits` | No | Solo `pauseMs`, `maxRepetitions` y `maxValues`, y solo más estrictos que los globales. El contrato los verifica, pero **el núcleo todavía no los aplica**: ningún adaptador incluido los declara. Se aplicarán con el primero que los necesite |
-| `api.routes` | No | Lista de `{ method: 'GET', path: '/…' }`: rutas fijas, absolutas y sin `..`. **Cualquier método que no sea GET se rechaza.** Se usan desde 15.8 |
+| `api.routes` | No | Lista de `{ method: 'GET', path: '/…', query? }`: rutas fijas, absolutas, sin `..` ni consulta incrustada. `query` (desde 15.8.1) es la lista de los nombres de los parámetros de consulta permitidos (por ejemplo `['vdom']`); el cliente rechaza cualquier otro. **Cualquier método que no sea GET se rechaza**, y cualquier otro campo también. Se usan desde 15.9 |
 
 Forma de cada tabla de `snmp.tables`:
 

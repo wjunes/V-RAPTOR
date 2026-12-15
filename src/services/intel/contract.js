@@ -16,7 +16,8 @@
  *   Sus `key` no pueden repetir las estándar.
  * - `normalize(raw)` → datos normalizados. Función pura: recibe `{ scalars, walks }`.
  * - Opcionales: `snmp.contexts` (función), `capabilities` (función), `api` (rutas solo GET,
- *   desde 15.8) y `limits` (solo más estrictos que los globales, §3.1).
+ *   desde 15.8: `{ method: 'GET', path, query? }`, con `query` los nombres de los parámetros
+ *   de consulta permitidos) y `limits` (solo más estrictos que los globales, §3.1).
  *
  * `snmp.contexts(reading)` (desde 15.5) recibe la lectura interpretada sin los contextos y
  * devuelve las lecturas por VLAN: `[{ vlan, tables: [{ key, columns }] }]`. El núcleo las hace con
@@ -36,6 +37,8 @@ const SNMP_FIELDS = new Set(['scalars', 'tables', 'contexts']);
 /** Límites que un adaptador puede ajustar, solo hacia valores más estrictos. */
 const LIMIT_FIELDS = new Set(['pauseMs', 'maxRepetitions', 'maxValues']);
 const HTTP_METHODS = new Set(['GET']);
+const ROUTE_FIELDS = new Set(['method', 'path', 'query']);
+const QUERY_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,31}$/;
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
 
@@ -106,7 +109,8 @@ export function checkAdapter(a, { reservedTableKeys = [], reservedScalarOids = [
   if (a.api !== undefined) {
     if (!isPlainObject(a.api) || !Array.isArray(a.api.routes)) errors.push('api.routes debe ser una lista');
     else for (const r of a.api.routes) {
-      if (!isPlainObject(r) || typeof r.path !== 'string' || !r.path.startsWith('/') || /\s|\.\./.test(r.path)) errors.push('api: ruta inválida');
+      if (!isPlainObject(r) || typeof r.path !== 'string' || !r.path.startsWith('/') || /[\s?#]|\.\./.test(r.path) || Object.keys(r).some((k) => !ROUTE_FIELDS.has(k))) errors.push('api: ruta inválida');
+      else if (r.query !== undefined && (!Array.isArray(r.query) || !r.query.every((q) => typeof q === 'string' && QUERY_NAME.test(q)))) errors.push(`api ${r.path}: parámetros de consulta inválidos`);
       else if (!HTTP_METHODS.has(r.method)) errors.push(`api ${r.path}: método ${String(r.method)} no permitido (solo GET)`);
     }
   }

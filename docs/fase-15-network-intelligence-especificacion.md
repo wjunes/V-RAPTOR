@@ -860,8 +860,67 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
 - **Matriz de compatibilidad** (`docs/compatibilidad.md`): estado por fabricante, por dato leído, riesgos conocidos sin equipo real y la tabla donde se anota cada prueba con un equipo real (fecha, modelo, firmware, versión de V-RAPTOR, SNMP, resultado y diferencias). Hoy no tiene ninguna: todo figura como **«sin probar con equipo real»**.
 - **Documentación:** CHANGELOG (1.6.0), README, manual, limitaciones (lo que leen los adaptadores, la identificación, la antigüedad, la correlación y los contadores), privacidad (la anonimización de los números de serie, las descripciones de interfaz y las notas de las discrepancias), arquitectura, base de datos, `adaptadores.md` (enlace a la matriz) y [validacion.md §11](validacion.md#11-network-intelligence-multi-vendor-fase-15), con los pasos de la aceptación con equipos reales.
 - **Versión 1.6.0** en `package.json`.
-- **Resultado:** ver [validacion.md §11](validacion.md#11-network-intelligence-multi-vendor-fase-15). Las pruebas unitarias, de integración, de empaquetado y del instalador pasan. **Pendientes:**
-  - la autoverificación de Electron con el límite de 150 s: pasó sin límite, pero con el equipo al 100 % de CPU por otros programas no termina a tiempo;
+- **Resultado:** ver [validacion.md §11](validacion.md#11-network-intelligence-multi-vendor-fase-15). Las pruebas unitarias, de integración, de empaquetado y del instalador pasan. La autoverificación de Electron pasó después de reiniciar el equipo (WMI estaba casi colgado; ver validacion.md). **Pendientes:**
   - la revisión visual de 15.6;
   - la aceptación con equipos reales (N-D8);
   - SNMP en Linux.
+
+### 15.8: plan y decisiones (aprobados el 2026-12-15)
+
+**Sin equipos reales.** Todo se prueba contra un servidor HTTPS local de prueba. Las APIs de Junos y FortiOS (las rutas, el formato de las respuestas y su lectura) llegan en 15.9.
+
+**Sub-bloques** (cada uno se valida y se autoriza su commit antes de seguir):
+
+| Sub-bloque | Contenido |
+| --- | --- |
+| 15.8.1 | **Cliente HTTPS de solo lectura** (`services/api/client.js`) y **servidor de prueba** (`tests/helpers/https-server.js`), con pruebas unitarias, de integración y la prueba estática de solo lectura. Sin pantalla |
+| 15.8.2 | **Credenciales de API** (`main/api-credentials.js`, con el mismo almacén seguro que SNMP) y **huellas TLS aceptadas** (`tls_pins`), canales `intel:*`, registro de actividad, panel en Relevamiento para cargarlas y para ver y aceptar la huella de un equipo, auditoría de seguridad y autoverificación |
+
+**15.8.1, el cliente:**
+
+- Solo `GET`. La ruta tiene que estar en la lista `api.routes` del adaptador: rutas fijas, absolutas y sin `..`, como ya verifica el contrato. Los parámetros de consulta también son fijos, salvo los que el adaptador declare.
+- Solo `https:`, a una **IP privada literal** (las mismas reglas que SNMP: sin nombres, sin IP públicas; el bucle local solo en las pruebas). Puerto 443 por omisión o el de la credencial.
+- TLS 1.2 como mínimo. Sin redirecciones: un 3xx se informa como error, no se sigue.
+- Límites: 10 s por petición (conexión y respuesta), 5 MB por respuesta (se corta al pasarlo), una petición a la vez por equipo, la misma pausa de 20 ms entre peticiones y cancelación.
+- Respuesta: solo JSON. El cuerpo crudo no se guarda ni se registra.
+- Errores con un motivo fijo, sin repetir el cuerpo ni los encabezados: `unauthorized` (401), `forbidden` (403), `not-found` (404, o sea «No soportada» en esa versión), `http-status` (otro código), `too-large`, `timeout`, `not-json`, `tls-pin-mismatch`, `tls-not-pinned`, `tls-expired`, `tls-error`, `connection`, `cancelled`.
+- Autenticación: `Authorization: Bearer <token>` o `Basic`. El encabezado nunca se registra ni sale en un error.
+- **Prueba estática:** ningún archivo de `src/` usa `method` distinto de `GET` con `node:http(s)`, ni `request` con cuerpo; los adaptadores solo declaran `GET`.
+
+**Decisión E-D1: cómo se valida un certificado propio del equipo (N-D5).**
+
+- **El problema:** los equipos usan casi siempre un certificado autofirmado, o firmado por una autoridad del fabricante que el sistema no conoce, y emitido a un nombre, no a la IP. Con la validación normal de Node, que verifica la cadena hasta una autoridad conocida y el nombre, **ninguno** pasa. Node no permite agregar «confiar en este certificado aunque no sea una autoridad» sin apagar esa verificación.
+- **Propuesta:** la huella SHA-256 fijada **es** la validación.
+  1. **Leer la huella:** una conexión TLS que solo hace el saludo, lee el certificado y se cierra. No envía ninguna petición ni credencial. La pantalla muestra la huella, el sujeto, el emisor y las fechas, y el usuario la compara con la del equipo antes de aceptarla.
+  2. **Cada consulta:** la petición sale solo si el certificado que presenta el equipo en esa misma conexión tiene exactamente la huella aceptada y está dentro de sus fechas de validez. Si no, la conexión se cierra antes de enviar nada (`tls-pin-mismatch` o `tls-expired`). Técnicamente, la verificación de la cadena de Node queda en manos del cliente (`rejectUnauthorized: false` con la comprobación propia antes de enviar).
+  3. **Sin huella aceptada no se envía nada**, aunque el certificado sea válido para el sistema. Así todos los equipos se tratan igual y una IP no se confunde con un nombre.
+- **Por qué es seguro:** aceptar un único certificado exacto es más estricto que aceptar cualquiera firmado por una autoridad conocida. Un atacante en el medio tendría que presentar ese mismo certificado, y sin su clave privada no completa el saludo TLS.
+- **Qué cambia respecto de la §7.1:** «nunca se desactiva la validación» pasa a ser «nunca se envía nada a un certificado que no sea exactamente el aceptado». La auditoría de seguridad lo documenta, y una prueba estática verifica que `rejectUnauthorized: false` aparece solo en el cliente de la API, junto a la comprobación de la huella.
+
+**Decisión E-D2: certificados de prueba.**
+
+- Un certificado autofirmado y su clave, **solo para las pruebas**, en `tests/fixtures/tls/`, generados una vez con OpenSSL y rotulados como tales; un segundo certificado para el cambio de huella; un tercero vencido.
+- No entran en el paquete de la app: la prueba del ASAR ya rechaza `tests/`.
+- Node no puede generar certificados X.509 sin una dependencia, y generarlos en cada prueba obligaría a tener OpenSSL instalado.
+
+**Pruebas de integración** contra el servidor local (§11): huella correcta, huella cambiada, sin huella, certificado vencido, 401, 403, ruta inexistente, una versión distinta (la respuesta trae otra versión), respuesta demasiado grande, tiempo agotado, no JSON, redirección y cancelación. Ninguna sale del equipo.
+
+### 15.8.1 (2026-12-15)
+
+- **Cliente** (`services/api/client.js`):
+  - `createApiClient({ ip, port, routes, auth, pin })`: un cliente por equipo, con `get(path, { query, signal })`, `stats()` y `close()`. Nada más;
+  - `probeCertificate({ ip, port })`: huella, sujeto, emisor, fechas y si es autofirmado, con solo el saludo TLS;
+  - `verifyPinned`: la huella exacta y las fechas de validez. La petición se arma recién después, sobre el mismo socket;
+  - motivos de error: `invalid`, `route-not-declared`, `tls-not-pinned`, `tls-pin-mismatch`, `tls-expired` (también un certificado todavía no válido), `tls-error`, `connection`, `timeout`, `unauthorized`, `forbidden`, `not-found`, `redirect`, `http-status` (con el código), `too-large`, `not-json`, `cancelled` y `closed`.
+- **Contrato:** una ruta de `api.routes` puede llevar `query`, los nombres de los parámetros de consulta permitidos (por ejemplo `vdom` en FortiOS). Una ruta con la consulta incrustada o con otro campo se rechaza.
+- **Servidor de prueba** (`tests/helpers/https-server.js`): en 127.0.0.1, con los certificados de `tests/fixtures/tls/`. Registra cada petición, para comprobar que con una huella equivocada no llega ninguna.
+- **Precisiones:**
+  - **E-D2:** no hay un certificado vencido aparte. Las fechas se prueban con el reloj que recibe el cliente, con el mismo certificado (vencido y todavía no válido);
+  - **la prueba estática** admite `rejectUnauthorized: false` en dos archivos: el cliente de la API y el diagnóstico HTTP de 1.0.0, que no envía credenciales e informa el estado del certificado. Los únicos módulos con red HTTP, TLS o WebSocket son esos dos y la prueba de Internet; uno nuevo tiene que revisarse;
+  - **«versión distinta»** (§11): el cliente entrega la respuesta tal cual. Interpretar la versión y elegir las rutas por versión es del adaptador (15.9);
+  - una petición pasa por una conexión TLS nueva cada vez, así que la huella se verifica en todas.
+- **Pruebas:**
+  - unitarias, `tests/unit/api-client.test.js` (8 pruebas): la prueba estática de solo lectura, los métodos del cliente, los destinos, las rutas, una ruta o un parámetro no declarados sin conectar, sin huella sin conectar, la autenticación sin repetir el secreto y la huella con las fechas;
+  - de integración, `tests/integration/api-client.test.js` (11 pruebas, respuestas sintéticas): la huella sin enviar nada, GET con token y con usuario, la huella cambiada (el servidor no recibe nada), fuera de fechas, 401, 403, 404, 500, redirección, no JSON, errores sin el token ni el cuerpo, respuesta demasiado grande con y sin `Content-Length`, tiempo agotado, cancelación, sin servicio en el puerto y una petición a la vez con la pausa;
+  - en `tests/unit/intel-contract.test.js`: `query` en las rutas.
+- **Resultado:** `npm test` completo: 633 pruebas de unitarias e integración (628 pasan, 0 fallan, 5 se omiten, las mismas) y las 2 de Electron, con la autoverificación.

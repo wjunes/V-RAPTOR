@@ -77,6 +77,12 @@ test('checkAdapter: una API solo puede declarar GET a rutas fijas', () => {
   }
   assert.match(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: 'relativa' }] } })).join(), /ruta inválida/);
   assert.match(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: '/a/../b' }] } })).join(), /ruta inválida/);
+  // 15.8.1: los parámetros de consulta se declaran por nombre; la ruta no lleva consulta incrustada.
+  assert.deepEqual(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: '/api/v2/monitor/system/status', query: ['vdom'] }] } })), []);
+  assert.match(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: '/a?vdom=root' }] } })).join(), /ruta inválida/);
+  assert.match(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: '/a', body: '{}' }] } })).join(), /ruta inválida/);
+  assert.match(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: '/a', query: ['1x'] }] } })).join(), /parámetros de consulta inválidos/);
+  assert.match(checkAdapter(fake({ api: { routes: [{ method: 'GET', path: '/a', query: 'vdom' }] } })).join(), /parámetros de consulta inválidos/);
 });
 
 test('matchResult: solo puntajes enteros de 1 a 100', () => {
