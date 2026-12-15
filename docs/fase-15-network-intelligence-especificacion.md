@@ -517,7 +517,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | 15.6 ✔ | **Hecho** (2026-12-15), en cuatro sub-bloques (ver §17): 15.6.1 ✔ (motor de correlación y discrepancias), 15.6.2 ✔ (inventario y mapa), 15.6.3 ✔ (Seguridad, discrepancias y antigüedad de la tabla MAC), 15.6.4 ✔ (comparación, informe y exportaciones). Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
 | 15.7 ✔ | **Hecho** (2026-12-15), ver §17. Validación final, documentación y matriz de compatibilidad (`compatibilidad.md`); versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
 | 15.8 | Cliente HTTPS de solo lectura, credenciales de API, huellas TLS, servidor de prueba | 4, 5 (API) | 1.7.0 |
-| 15.9 | En tres sub-bloques (ver §17): 15.9.1 ✔ (consulta por API y adaptador de Junos), 15.9.2 ✔ (adaptador de FortiOS), 15.9.3 en dos sub-bloques: 15.9.3.1 ✔ (lo leído por API en el modelo unificado) y 15.9.3.2 (pantalla). API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
+| 15.9 | En tres sub-bloques (ver §17): 15.9.1 ✔ (consulta por API y adaptador de Junos), 15.9.2 ✔ (adaptador de FortiOS), 15.9.3 en dos sub-bloques: 15.9.3.1 ✔ (lo leído por API en el modelo unificado) y 15.9.3.2 ✔ (pantalla). API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
 | 15.10 | Análisis de firewall, aislamiento de invitados con sus cuatro capas, integración con el planificador y el informe | 12, §16 | 1.7.0 |
 | 15.11 | Validación final; versión 1.7.0 | 13, 14 | 1.7.0 |
 
@@ -1158,3 +1158,25 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
   - unitarias, `tests/unit/intel-api-model.test.js` (7 pruebas): un FortiGate leído solo por API, SNMP y API del mismo SRX, el dúplex completado por la API que no da hallazgos, las capacidades por el estado de las rutas y la última consulta, la discrepancia de identificación, la correlación con un equipo leído solo por API (enlace de firewall con el nombre del puerto) y la unión de interfaces;
   - de integración, en `tests/integration/api-run.test.js`: el intento fallido en `listApiReadings`, y el FortiGate leído en `getIntel` con su zona, su firewall y, tras una lectura de FortiOS 6.4, el firewall no soportado.
 - **Resultado:** `npm test` completo: 686 pruebas de unitarias e integración (681 pasan, 0 fallan, 5 se omiten, las mismas que antes) y las 2 de Electron, con la autoverificación.
+
+### 15.9.3.2 (2026-12-15)
+
+- **Canales IPC** (`main/ipc/handlers/topology.js`, esquema cerrado): `topo:startApi { networkId, targets: [{ ip, credentialId }], authorization }` (hasta 32 destinos), `topo:listApiRuns { networkId }` y `topo:getApiRun { runId }`. Se cancela con `topo:cancel`; los eventos van por `topo:event` con `kind: 'api'`. La interfaz envía solo la IP y el id de la credencial: el secreto nunca pasa por el renderer.
+- **Panel «API de los equipos»** (`views/topology-api.js`), debajo de las credenciales y las huellas:
+  - **equipos:** IP y credencial, hasta 32 y sin repetir. Cada uno muestra si tiene huella aceptada para su IP y el puerto de su credencial; sin huella se puede agregar igual, pero se avisa que no se le enviará nada. «Agregar los equipos con huella aceptada» suma los de las huellas aceptadas que corresponden a una sola credencial por el puerto;
+  - **autorización** como en SNMP; **progreso** por equipo y por ruta (`Equipo 1 de 2 (IP) · leyendo /ruta (3 de 7)`), **cancelación** y el resultado por equipo con su motivo;
+  - **consultas anteriores:** las últimas 10, por equipo: IP y puerto, nombre y modelo, adaptador, credencial y VDOM, resultado y motivo, versión, el **estado de cada ruta** (resumen y detalle con el motivo y el código HTTP) y pedidos, bytes y duración;
+  - mientras corre una consulta no se cambia de red; al terminar se actualizan el inventario y el mapa.
+- **Mapa** (`services/topology/map.js`): un enlace que solo informa un vecino leído por API (evidencia «API (vecinos LLDP)») entre dos equipos del inventario se dibuja como conexión física confirmada, con sus puertos, su clase de evidencia, su tipo y el fundamento «Vecino LLDP leído por la API del equipo». Si SNMP ya dibuja ese par, no se repite. Sigue los filtros de capa y de VLAN observada. Esto completa lo que quedó pendiente en 15.9.3.1.
+- **Manual:** la sección «API de los equipos» con la consulta, las consultas anteriores, qué cambia con lo leído y una guía del acceso de solo lectura en Junos (usuario `read-only`, `system services rest https`, `control allowed-sources`) y en FortiOS (perfil de solo lectura, administrador de API REST con hosts de confianza y token), tomada de la documentación pública de cada fabricante y para verificar con la de cada versión.
+- **Autoverificación de Electron:** el servidor HTTPS local sirve las muestras sintéticas de FortiOS y acepta el token de prueba. Desde el panel: la credencial, la huella, el equipo, la autorización y la consulta. Verifica:
+  - que se rechaza sin autorización y a una dirección pública;
+  - que el servidor recibió solo las 8 rutas de FortiOS, por GET, con `?vdom=root` y la credencial, y ninguna petición al leer la huella;
+  - la consulta en «Consultas anteriores», con el adaptador y las 8 rutas leídas;
+  - que el token no está en lo guardado ni en la pantalla;
+  - el equipo 127.0.0.1 con lectura SNMP (agente de prueba) y por API (FortiGate de muestra) en el modelo unificado, con la zona y las 5 políticas.
+- **Pruebas:** en `topology-map.test.js`, el enlace leído por API en el mapa (dibujado, con sus puertos y su tipo, sin repetir un par que ya dibuja SNMP y fuera de la capa lógica).
+- **Precisiones:**
+  - **la credencial se elige por equipo**, no una para toda la consulta como en SNMP: un SRX y un FortiGate usan credenciales distintas;
+  - **sin huella, el equipo se puede agregar igual:** el servicio lo deja `tls-not-pinned` sin enviar nada, y el panel lo avisa antes.
+- **Resultado:** `npm test` completo: 687 pruebas de unitarias e integración (682 pasan, 0 fallan, 5 se omiten, las mismas que antes) y las 2 de Electron, con la autoverificación, que incluye las verificaciones nuevas de la consulta por API. En la primera corrida, la verificación de fluidez de la interfaz marcó una pausa de 960 ms con el equipo cargado; al repetir la etapa de Electron pasó. **Pendiente:** la revisión visual del panel de consulta y de las consultas anteriores.

@@ -167,17 +167,33 @@ Desde 1.6.0, con equipos **Juniper, Fortinet, Cisco y MikroTik**, V-RAPTOR lee a
 
 Lo que no se ve: lo que el equipo no publica en las tablas estándar (por ejemplo, un switch sin la tabla de VLAN Q-BRIDGE no informa sus VLAN), los equipos que no transmitieron hace rato (la tabla de reenvío los olvida) y los switches no administrables.
 
-#### API de los equipos (en preparación)
+#### API de los equipos
 
-> Fase 15, bloque 15.8.2. **Todavía no se consulta ningún equipo por API:** en este panel se preparan las credenciales y se aceptan los certificados. Las consultas a Juniper y Fortinet llegan en una versión próxima.
+Panel debajo de SNMP, para leer firewalls y routers **Juniper** (Junos) y **Fortinet** (FortiOS) por su API REST, **solo con consultas de lectura** (GET): identificación, interfaces con su **zona**, vecinos LLDP, rutas, ARP, **zonas y políticas** de firewall y, en Junos, la tabla de reenvío. No cambia ninguna configuración. **Use la API solo en equipos que tiene autorización para consultar.** **Estos adaptadores se probaron solo con datos de muestra, todavía no con un equipo real.**
 
-Panel debajo de SNMP, para leer firewalls y routers **Juniper** (Junos) y **Fortinet** (FortiOS) por su API REST, **solo con consultas de lectura**.
-
-1. **Credenciales de API de esta red:** con **Nueva credencial de API** elija el equipo y la autenticación: un **token** (FortiOS) o **usuario y contraseña** (Junos). Use en el equipo un usuario o un perfil de API **de solo lectura**, limitado a la dirección de su equipo. El secreto se guarda **cifrado** con el almacén seguro del sistema, como el de SNMP, y la pantalla no lo vuelve a mostrar. El puerto es opcional (443 si queda vacío).
+1. **Credenciales de API de esta red:** con **Nueva credencial de API** elija el equipo y la autenticación: un **token** (FortiOS) o **usuario y contraseña** (Junos). Use en el equipo un usuario o un perfil de API **de solo lectura**, limitado a la dirección de su equipo (ver la guía de abajo). El secreto se guarda **cifrado** con el almacén seguro del sistema, como el de SNMP, y la pantalla no lo vuelve a mostrar. El puerto es opcional: si queda vacío, 3443 en Junos y 443 en FortiOS. En un FortiGate con varios dominios virtuales, indique el **VDOM** (vacío: `root`).
 2. **Certificado del equipo:** escriba la IP (solo direcciones privadas) y el puerto, y pulse **Leer huella**. V-RAPTOR solo hace el saludo TLS: no envía ninguna consulta ni credencial. Muestra la **huella SHA-256**, el sujeto, el emisor (y si es autofirmado) y las fechas de validez.
 3. **Compare la huella** con la que muestra el equipo en su consola o su interfaz web. Si es la misma, marque la casilla y pulse **Aceptar huella**. V-RAPTOR vuelve a leer el certificado antes de guardarla: si el equipo ya presenta otro, no la acepta.
 
 **Por qué la huella:** casi todos los equipos usan un certificado propio, que Windows no reconoce. V-RAPTOR solo se va a conectar a un equipo cuyo certificado tenga **exactamente** la huella que usted aceptó y esté vigente; si cambia, no envía nada y lo avisa. Si un equipo renovó su certificado, al leer la huella aparece **Distinta de la aceptada**: verifíquelo en el equipo antes de aceptar la nueva. Aceptar o reemplazar una huella queda en el registro de actividad.
+
+4. **Consulta por API:** escriba la IP del equipo, elija su credencial y pulse **Agregar equipo** (hasta 32). **Agregar los equipos con huella aceptada** suma los equipos cuya huella aceptó, si una sola credencial corresponde a ese puerto. Cada equipo muestra si tiene huella aceptada para su IP y el puerto de su credencial: **sin huella, no se le envía nada**.
+5. **Autorización:** quién autorizó (y una referencia opcional) y la confirmación. La consulta queda registrada con los equipos, la credencial (sin el secreto) y el VDOM.
+6. **Iniciar consulta por API.** Se ve el avance por equipo y por ruta; se puede cancelar. Los equipos se leen de a uno, con pausas; la consulta entera tiene un máximo de 10 minutos. Una ruta que el equipo no tiene queda *No soportada* sin frenar a las demás; una credencial rechazada, un problema de certificado o la falta de conexión cortan ese equipo. En FortiOS anterior a 7.0 se lee solo la identificación.
+
+**Consultas anteriores** (al pie del panel): cada consulta con su resultado por equipo, el adaptador, la versión leída y el **estado de cada ruta** (*Leída*, *Error* con el motivo, *Respuesta no reconocida*, *No soportada en esta versión* o *No se pidió*). Lo guardado es lo que interpretó V-RAPTOR: nunca la respuesta completa del equipo ni la credencial.
+
+**Qué cambia con lo leído:** se usa la última consulta de cada equipo, junto con su última lectura SNMP. Lo de SNMP manda; la API completa lo que falta.
+
+- **Inventario:** la columna **Fabricante y modelo (SNMP o API)** dice si el equipo se leyó por SNMP y por API o solo por API. **Ver lo leído** muestra las dos lecturas, la fuente de cada dato de la identificación (`api:` y la ruta), la **zona** y el rol de cada interfaz, las interfaces que solo vio la API y cuántas zonas y políticas tiene el firewall. El análisis de las políticas llega en una versión próxima.
+- **Capacidades:** *API* y *Zonas y políticas de firewall* quedan verificadas, no soportadas o no accesibles según la última consulta.
+- **Mapa:** los vecinos LLDP que informa la API también dibujan sus conexiones, con el fundamento «Vecino LLDP leído por la API del equipo».
+- **Seguridad:** las discrepancias entre SNMP y la API (por ejemplo, un número de serie distinto) aparecen con las demás. Los hallazgos de interfaces siguen saliendo solo de SNMP.
+
+**Guía: acceso de solo lectura en el equipo.** Los pasos salen de la documentación pública de cada fabricante; verifíquelos con la de su versión.
+
+- **Junos (SRX):** un usuario de clase `read-only` (`set system login user lector class read-only authentication plain-text-password`), la API REST por HTTPS (`set system services rest https port 3443` con el certificado del equipo en `server-certificate`) y el acceso limitado a la dirección de su equipo (`set system services rest control allowed-sources <su IP>`). V-RAPTOR usa usuario y contraseña.
+- **FortiOS (FortiGate):** un perfil de administrador con todos los permisos en *Lectura* (*System > Admin Profiles*), un **administrador de API REST** con ese perfil y con **hosts de confianza** limitados a la dirección de su equipo (*System > Administrators > Create New > REST API Admin*), y el token que genera. El token se envía en el encabezado, nunca en la dirección.
 
 ### Cambios
 
@@ -211,7 +227,7 @@ Mapa lógico armado con los relevamientos de la red: Internet arriba, después e
 - **Una subred no es necesariamente una VLAN:** el mapa no lo supone.
 - **Usar el mapa:** rueda del mouse o botones **+** y **−** para el zoom; arrastrar para moverlo; **Ajustar** para verlo completo. Con el teclado: `Tab` recorre los elementos, `Enter` los selecciona, las flechas desplazan. Al seleccionar un elemento, el panel de la derecha muestra sus datos y sus conexiones, cada una con el motivo por el que se dibuja.
 - **Buscar** por IP, nombre o MAC: resalta las coincidencias y centra el mapa en la primera.
-- **Filtros:** por tipo de equipo, por subred o grupo y por VLAN (las que usted indicó en Segmentación). El gateway se muestra siempre. Desde 1.6.0, por **capa** (*Física*: solo las conexiones entre equipos; *Lógica*: solo subredes y gateways) y por **VLAN observada** por SNMP: deja las conexiones que llevan esa VLAN y atenúa los equipos que no se vieron en ella. Un equipo que no informa VLAN queda atenuado aunque esté en ella. Las zonas de firewall no se filtran todavía: llegan con la API de los fabricantes (1.7.0).
+- **Filtros:** por tipo de equipo, por subred o grupo y por VLAN (las que usted indicó en Segmentación). El gateway se muestra siempre. Desde 1.6.0, por **capa** (*Física*: solo las conexiones entre equipos; *Lógica*: solo subredes y gateways) y por **VLAN observada** por SNMP: deja las conexiones que llevan esa VLAN y atenúa los equipos que no se vieron en ella. Un equipo que no informa VLAN queda atenuado aunque esté en ella. Las zonas de firewall leídas por API se ven en el inventario; el mapa todavía no las filtra.
 - Los segmentos con nombre o VLAN los muestran en su encabezado. Los segmentos que usted declaró tienen borde punteado y sus conexiones son *inferidas*: no se observaron desde este equipo.
 - **Tabla:** la misma información en forma de tabla, útil con lector de pantalla.
 - **Exportar SVG o PNG:** guarda el mapa tal como está filtrado. El archivo contiene direcciones y nombres de la red del cliente: compártalo solo con quien corresponda.

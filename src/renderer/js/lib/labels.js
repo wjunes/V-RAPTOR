@@ -238,6 +238,40 @@ export const API_ADAPTER = Object.freeze({ juniper: 'Juniper Junos (API REST)', 
 export const API_AUTH_KIND = Object.freeze({ token: 'Token', basic: 'Usuario y contraseña' });
 /** Puerto HTTPS de la API por omisión de cada adaptador (copia de `api.defaultPort`; lo verifica una prueba). */
 export const API_DEFAULT_PORT = Object.freeze({ juniper: 3443, fortinet: 443 });
+/** Estado de cada ruta de una consulta por API (15.9.1, `routeStatus`). */
+export const API_ROUTE_STATUS = Object.freeze({
+  ok: ['Leída', 'ok'],
+  error: ['Error', 'danger'],
+  unrecognized: ['Respuesta no reconocida', 'warn'],
+  'unsupported-version': ['No soportada en esta versión', 'neutral'],
+  'not-read': ['No se pidió', 'neutral'],
+});
+/** Motivos de la consulta por API (los del cliente HTTPS y los de la corrida, en el proceso principal). */
+export const API_REASON = Object.freeze({
+  invalid: 'Datos no válidos',
+  'route-not-declared': 'Ruta no declarada por el adaptador',
+  'tls-not-pinned': 'Sin huella aceptada: no se envió nada',
+  'tls-pin-mismatch': 'El certificado no es el aceptado: no se envió nada',
+  'tls-expired': 'Certificado vencido: no se envió nada',
+  'tls-error': 'Error de TLS',
+  connection: 'No se pudo conectar',
+  timeout: 'Sin respuesta (tiempo de espera)',
+  unauthorized: 'Credencial rechazada',
+  forbidden: 'Sin permiso para esa ruta',
+  'not-found': 'No soportada (404)',
+  redirect: 'Redirección (no se sigue)',
+  'http-status': 'Código HTTP inesperado',
+  'too-large': 'Respuesta demasiado grande',
+  'not-json': 'La respuesta no es JSON',
+  cancelled: 'Cancelado',
+  aborted: 'Cancelado',
+  closed: 'El equipo cerró la conexión',
+  'normalize-failed': 'El adaptador no pudo interpretar lo leído',
+  'some-routes-failed': 'Algunas rutas no se leyeron',
+  internal: 'Error interno',
+});
+/** Pasos del progreso de una consulta por API. */
+export const API_STEP = Object.freeze({ start: 'conectando', route: 'leyendo' });
 /** Comparación del certificado leído con la huella aceptada. */
 export const TLS_PIN_STATUS = Object.freeze({ new: 'Sin huella aceptada', same: 'Coincide con la aceptada', changed: 'Distinta de la aceptada' });
 export const SNMP_LEVEL = Object.freeze({ noAuthNoPriv: 'Sin autenticación ni cifrado', authNoPriv: 'Autenticación, sin cifrado', authPriv: 'Autenticación y cifrado' });

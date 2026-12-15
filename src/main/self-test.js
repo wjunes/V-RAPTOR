@@ -29,10 +29,14 @@ export async function createSelfTestTargets() {
   // Agente SNMP de prueba (net-snmp) en 127.0.0.1: vive en tests/ y no se empaqueta; la app no crea agentes.
   const { startAgent, USERS } = await import('../../tests/helpers/snmp-agent.js');
   const snmpAgent = await startAgent();
-  // Equipo con API (fase 15, bloque 15.8.2): servidor HTTPS de prueba en 127.0.0.1 con un
-  // certificado de prueba; vive en tests/ y no se empaqueta.
-  const { startHttpsServer, fixtureFingerprint } = await import('../../tests/helpers/https-server.js');
-  const apiServer = await startHttpsServer();
+  // Equipo con API (fase 15, bloques 15.8.2 y 15.9.3.2): servidor HTTPS de prueba en 127.0.0.1 con
+  // un certificado de prueba que sirve las muestras sintéticas de FortiOS; vive en tests/ y no se
+  // empaqueta.
+  const { startHttpsServer, fixtureFingerprint, TOKEN } = await import('../../tests/helpers/https-server.js');
+  const { FORTIOS_ROUTES } = await import('../services/intel/adapters/fortios-api.js');
+  const FORTI_FILES = { status: 'status', interfaceConfig: 'interface-config', interfaceState: 'interface-state', zones: 'zones', policies: 'policies', routes: 'routes', lldp: 'lldp', arp: 'arp' };
+  const fortiRoutes = Object.fromEntries(Object.entries(FORTIOS_ROUTES).map(([k, p]) => [p, JSON.parse(readFileSync(fileURLToPath(new URL(`../../tests/fixtures/api/fortios/${FORTI_FILES[k]}.json`, import.meta.url)), 'utf8'))]));
+  const apiServer = await startHttpsServer({ routes: fortiRoutes });
   return {
     targets: { tcp: [{ host: '127.0.0.1', port, label: 'Local (autoverificación)' }], dnsName: 'localhost' },
     ndt7: { baseUrl: ndt7.baseUrl },
@@ -51,7 +55,8 @@ export async function createSelfTestTargets() {
       prefixArgs: [fileURLToPath(new URL('../../tests/helpers/fake-iperf3.js', import.meta.url))],
       env: { ELECTRON_RUN_AS_NODE: '1', FAKE_IPERF_SECOND_MS: '40' },
     },
-    api: { port: apiServer.port, sha256: fixtureFingerprint('equipo-a'), requests: () => apiServer.requests.length },
+    // El token es el que acepta el servidor de prueba; `requests` (solo en el proceso principal) da lo que recibió.
+    api: { port: apiServer.port, sha256: fixtureFingerprint('equipo-a'), token: TOKEN, routes: Object.values(FORTIOS_ROUTES), requests: () => apiServer.requests.map((x) => ({ ...x })) },
     close: () => {
       apiServer.close();
       server.close();
@@ -329,7 +334,7 @@ async function rendererProbe(args = {}) {
 
   // Fase 15, bloque 15.8.2: panel de API. Credencial desde la interfaz, huella leída, comparada y aceptada.
   if (args.api) {
-    const apiSecret = 'Tok3n-autoverif-9917';
+    const apiSecret = args.api.token;
     main.querySelector('#topo-api-new-cred')?.click();
     const setValue = (sel, v) => {
       const c = main.querySelector(sel);
@@ -363,6 +368,31 @@ async function rendererProbe(args = {}) {
     main.querySelector('#topo-api-probe')?.click();
     r.apiProbeSame = await waitFor(() => (main.querySelector('#topo-api-cert [data-status="same"]') ? true : null), 10000);
     r.apiPublic = await window.vraptor.intel.probeCertificate({ networkId: topoNetId, ip: '8.8.8.8', port: 443 });
+
+    // 15.9.3.2: consulta por API desde el panel (equipo, autorización, progreso) contra el servidor local.
+    r.apiNoAuth = await window.vraptor.topo.startApi({ networkId: topoNetId, targets: [{ ip: '127.0.0.1', credentialId: r.apiCredId ?? 0 }], authorization: { by: 'x', note: null, confirmed: false } });
+    r.apiPublicRun = await window.vraptor.topo.startApi({ networkId: topoNetId, targets: [{ ip: '8.8.8.8', credentialId: r.apiCredId ?? 0 }], authorization: { by: 'x', note: null, confirmed: true } });
+    setValue('#topo-api-q-ip', '127.0.0.1');
+    main.querySelector('#topo-api-q-add')?.click();
+    r.apiTarget = await waitFor(() => {
+      const li = main.querySelector('#topo-api-q-targets li[data-ip="127.0.0.1"]');
+      return li ? { pinned: li.dataset.pinned, text: li.textContent } : null;
+    }, 5000);
+    setValue('#topo-api-auth-by', 'Autoverificación (API)');
+    main.querySelector('#topo-api-auth-ok')?.click();
+    main.querySelector('#topo-api-start')?.click();
+    r.apiRun = await waitFor(() => {
+      const d = main.querySelector('#topo-api-runs details');
+      return d && !main.querySelector('#topo-api-start').hidden ? { summary: d.querySelector('summary')?.textContent ?? null, routes: [...d.querySelectorAll('li[data-path]')].map((li) => li.dataset.status), adapter: d.querySelector('[data-adapter]')?.dataset.adapter ?? null } : null;
+    }, 30000);
+    const apiRuns = await window.vraptor.topo.listApiRuns({ networkId: topoNetId });
+    const apiRunId = apiRuns.data?.[0]?.id;
+    r.apiRunData = apiRunId ? await window.vraptor.topo.getApiRun({ runId: apiRunId }) : null;
+    r.apiRunLeak = JSON.stringify([apiRuns, r.apiRunData]).includes(apiSecret) || main.textContent.includes(apiSecret);
+    // En el modelo unificado: 127.0.0.1 tiene lectura SNMP (agente de prueba) y por API (FortiGate de muestra).
+    const intel = await window.vraptor.topo.getIntel({ networkId: topoNetId });
+    const dev = intel.data?.devices?.find((x) => x.ip === '127.0.0.1');
+    r.apiIntel = dev ? { snmp: Boolean(dev.readings?.snmp), api: dev.readings?.api?.version ?? null, policies: dev.firewall?.policies?.length ?? null, zone: dev.interfaces?.find((i) => i.name === 'invitados')?.zone ?? null, firewallCap: dev.capabilities?.find((c) => c.id === 'firewall')?.state ?? null } : null;
   }
 
   // Topología: mapa, selección, tabla equivalente y exportación.
@@ -771,8 +801,14 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     if (probeArgs?.api) {
       const want = probeArgs.api.sha256;
       check('API (15.8.2): credencial creada desde el panel, sin el secreto en la interfaz ni en la lista', /Equipo API de prueba/.test(r.apiCredUi ?? '') && /Fortinet FortiOS/.test(r.apiCredUi) && r.apiCredLeak === false && r.apiCredListLeak === false, { ui: r.apiCredUi, leak: r.apiCredLeak, list: r.apiCredListLeak });
-      check('API (15.8.2): huella leída con solo el saludo TLS, mostrada y aceptada después de confirmar la comparación', r.apiProbe?.sha256 === want && r.apiProbe.status === 'new' && r.apiProbe.acceptDisabled === true && r.apiProbe.shown === want.toUpperCase().match(/.{2}/g).join(':') && /127\.0\.0\.1/.test(r.apiPinRow ?? '') && r.apiProbeSame === true && probeArgs.api.requests() === 0, { probe: r.apiProbe, row: r.apiPinRow, same: r.apiProbeSame, requests: probeArgs.api.requests() });
+      check('API (15.8.2): huella leída con solo el saludo TLS, mostrada y aceptada después de confirmar la comparación', r.apiProbe?.sha256 === want && r.apiProbe.status === 'new' && r.apiProbe.acceptDisabled === true && r.apiProbe.shown === want.toUpperCase().match(/.{2}/g).join(':') && /127\.0\.0\.1/.test(r.apiPinRow ?? '') && r.apiProbeSame === true && probeArgs.api.requests().every((x) => probeArgs.api.routes.includes(x.path)), { probe: r.apiProbe, row: r.apiPinRow, same: r.apiProbeSame, requests: probeArgs.api.requests().length });
       check('API (15.8.2): rechaza leer el certificado de una dirección pública', r.apiPublic?.ok === false && r.apiPublic.error?.code === 'E_INVALID_ARG', r.apiPublic);
+      const reqs = probeArgs.api.requests();
+      const run = r.apiRunData?.data?.run;
+      check('API (15.9.3.2): rechaza la consulta sin autorización y a una dirección pública, sin enviar nada', r.apiNoAuth?.ok === false && r.apiNoAuth.error?.code === 'E_INVALID_ARG' && r.apiPublicRun?.ok === false && r.apiPublicRun.error?.code === 'E_INVALID_ARG', { noAuth: r.apiNoAuth, publicRun: r.apiPublicRun });
+      check('API (15.9.3.2): consulta desde el panel al servidor local: solo GET, las 8 rutas de FortiOS con ?vdom=root, autorización registrada', r.apiTarget?.pinned === 'true' && /Completa/.test(r.apiRun?.summary ?? '') && /Autoverificación \(API\)/.test(r.apiRun.summary) && r.apiRun.adapter === 'fortinet' && r.apiRun.routes.length === 8 && r.apiRun.routes.every((x) => x === 'ok') && reqs.length === 8 && reqs.every((x) => x.method === 'GET' && x.query === '?vdom=root' && x.authorization) && JSON.stringify(reqs.map((x) => x.path)) === JSON.stringify(probeArgs.api.routes) && run?.kind === 'api' && run.authorizedBy === 'Autoverificación (API)', { target: r.apiTarget, run: r.apiRun, requests: reqs.map((x) => `${x.method} ${x.path}${x.query}`) });
+      check('API (15.9.3.2): lo guardado y la pantalla no tienen el token', r.apiRunLeak === false, r.apiRunLeak);
+      check('API (15.9.3.1): el equipo leído por SNMP y por API, con zona y firewall en el modelo unificado', r.apiIntel?.snmp === true && r.apiIntel.api === '7.4.3' && r.apiIntel.policies === 5 && r.apiIntel.zone === 'zona-invitados' && r.apiIntel.firewallCap === 'verified', r.apiIntel);
       if (apiCredentials) {
         let auth = null;
         try {

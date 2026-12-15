@@ -66,7 +66,7 @@ function intelLinksByPair(intel) {
     const prev = out.get(key);
     const discrepancies = l.discrepancies.map((fp) => byFp.get(fp)).filter(Boolean);
     if (!prev) {
-      out.set(key, { evidenceClass: l.evidenceClass, type: l.type, trunk: l.trunk, evidence: [...l.evidence], discrepancies });
+      out.set(key, { evidenceClass: l.evidenceClass, type: l.type, trunk: l.trunk, evidence: [...l.evidence], discrepancies, a: l.a, b: l.b });
       continue;
     }
     if (EVIDENCE_RANK[l.evidenceClass] < EVIDENCE_RANK[prev.evidenceClass]) prev.evidenceClass = l.evidenceClass;
@@ -228,6 +228,36 @@ export function buildTopologyModel({ devices, runs, segments: stored = [], snmp 
       trunk: il?.trunk ?? null,
       evidence: il?.evidence ?? [],
       discrepancies: (il?.discrepancies ?? []).map((d) => ({ fingerprint: d.fingerprint, kind: d.kind, title: d.title, status: d.status, note: d.note, a: d.a, b: d.b })),
+    });
+  }
+  // Enlaces que solo informa un vecino leído por API (15.9.3.2): applySnmp no los arma porque salen de la
+  // consulta por API, no de una lectura SNMP. Mismas reglas que los de arriba.
+  const covered = new Set(links.filter((l) => l.source).map((l) => [l.from, l.to].sort().join('|')));
+  for (const [pair, il] of layer === 'logical' ? [] : byPair) {
+    if (!il.evidence.some((e) => e.method === 'API (vecinos LLDP)')) continue;
+    const [x, y] = pair.split('|').map(Number);
+    const from = `d:${x}`;
+    const to = `d:${y}`;
+    if (!shownIds.has(from) || !shownIds.has(to) || covered.has([from, to].sort().join('|'))) continue;
+    for (const v of il.trunk?.allowedVlans ?? []) allObserved.add(v);
+    if (observedVlan !== null && !(il.trunk?.allowedVlans?.includes(observedVlan) || [from, to].some((id) => nodeOf.get(id).observedVlans.includes(observedVlan)))) continue;
+    const end = (id) => (il.a.deviceId === id ? il.a : il.b);
+    snmpLinks++;
+    links.push({
+      id: `l:${snmpLinks}`,
+      from,
+      to,
+      kind: 'physical',
+      certainty: 'confirmed',
+      source: 'lldp',
+      fromPort: end(x).port ?? null,
+      toPort: end(y).port ?? null,
+      basis: `Vecino LLDP leído por la API del equipo. ${il.evidence.find((e) => e.method === 'API (vecinos LLDP)').detail}`,
+      evidenceClass: il.evidenceClass,
+      linkType: il.type ?? null,
+      trunk: il.trunk ?? null,
+      evidence: il.evidence,
+      discrepancies: il.discrepancies.map((d) => ({ fingerprint: d.fingerprint, kind: d.kind, title: d.title, status: d.status, note: d.note, a: d.a, b: d.b })),
     });
   }
   // Con una VLAN elegida, los equipos que no se vieron en ella ni están en un enlace que la lleva quedan atenuados.

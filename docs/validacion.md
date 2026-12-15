@@ -207,3 +207,12 @@ Versión 1.6.0, Windows 11 (equipo de desarrollo), 2026-12-15. **Ningún equipo 
 4. Leer el equipo otra vez después de cambiar algo a propósito en un puerto de prueba (por ejemplo, desconectar un cable) y revisar la comparación en la pestaña Cambios.
 5. Generar el informe para el cliente y las exportaciones anonimizadas, y buscar en el texto el número de serie y las descripciones de interfaz: no tienen que aparecer.
 6. Anotar el resultado en la tabla de la §5 de [compatibilidad.md](compatibilidad.md), con el modelo y el firmware exactos, y aquí lo que no coincida. Con el SRX345 se cierra también la aceptación SNMP pendiente de la §8.
+
+**Pasos de la aceptación por API (1.7.0, desde 15.9.3.2),** con el SRX345 y el FortiGate, en una red autorizada:
+
+1. Configurar en el equipo el acceso de solo lectura según la guía del manual (Junos: usuario `read-only` y `allowed-sources`; FortiOS: administrador de API REST con perfil de lectura y hosts de confianza).
+2. En el panel «API de los equipos», cargar la credencial (con el VDOM en el FortiGate), leer la huella, **compararla con la que muestra el equipo** y aceptarla.
+3. Consultar el equipo con la autorización y revisar en «Consultas anteriores» el estado de cada ruta: anotar las que den *Error*, *Respuesta no reconocida* o *No soportada*, con el código HTTP.
+4. En **Ver lo leído**, contrastar con el equipo (consultado a mano, sin modificarlo): identificación, zona de cada interfaz, rutas, vecinos LLDP y cantidad de zonas y políticas. En FortiOS, verificar en especial el dúplex (el número 1 se toma como completo, sin verificar) y los campos de LLDP.
+5. Con SNMP y API del mismo equipo, revisar en Seguridad que no haya discrepancias de identificación falsas, y en el mapa los enlaces de los vecinos.
+6. Anotar el resultado en la tabla de la API de [compatibilidad.md](compatibilidad.md) y aquí lo que no coincida.

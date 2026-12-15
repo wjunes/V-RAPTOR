@@ -342,3 +342,30 @@ test('IPC (15.6.2): capa y VLAN observada en el filtro del mapa', () => {
     assert.throws(() => SCHEMAS.getMap({ networkId: 1, filter: { ...base, ...f } }), (e) => e.code === 'E_INVALID_ARG', JSON.stringify(f));
   }
 });
+
+test('mapa (15.9.3.2): un enlace que solo informa un vecino leído por API se dibuja; uno que ya dibuja SNMP no se repite', () => {
+  const FW = dev('192.168.0.1', { inferredType: 'firewall' });
+  const devices = [...INTEL_DEVICES, FW];
+  const viaApi = { source: 'lldp', method: 'API (vecinos LLDP)', origin: FW.ip, runId: 9, observedAt: RUN.startedAt, detail: 'fgt informa en internal al vecino sw1.' };
+  const base = intelWith('open');
+  const intel = {
+    ...base,
+    links: [
+      ...base.links,
+      { key: 'k2', a: { deviceId: FW.id, ip: FW.ip, port: 'internal', ifIndex: null }, b: end(SW1, 'ge-0/0/9'), type: 'firewall', evidenceClass: 'confirmed', trunk: null, evidence: [viaApi], discrepancies: [] },
+      // El mismo par que ya dibuja SNMP, informado también por la API: no se repite.
+      { key: 'k3', a: end(SW1, 'ge-0/0/1'), b: end(SW2, 'Gi0/1'), type: 'trunk', evidenceClass: 'confirmed', trunk: null, evidence: [viaApi], discrepancies: [] },
+    ],
+  };
+  const m = buildTopologyModel({ devices, runs: [RUN], snmp: SNMP, intel });
+  const api = m.links.filter((l) => l.source && l.evidence.some((e) => e.method === 'API (vecinos LLDP)'));
+  const fwLink = m.links.find((l) => l.source && [l.from, l.to].includes(`d:${FW.id}`));
+  assert.ok(fwLink, 'el enlace del firewall leído por API está en el mapa');
+  assert.deepEqual([fwLink.kind, fwLink.certainty, fwLink.evidenceClass, fwLink.linkType], ['physical', 'confirmed', 'confirmed', 'firewall']);
+  assert.deepEqual([fwLink.from === `d:${FW.id}` ? fwLink.fromPort : fwLink.toPort, fwLink.from === `d:${FW.id}` ? fwLink.toPort : fwLink.fromPort], ['internal', 'ge-0/0/9']);
+  assert.match(fwLink.basis, /^Vecino LLDP leído por la API del equipo\. /);
+  assert.equal(m.links.filter((l) => l.source === 'lldp').length, 2, 'el par SW1–SW2 sigue siendo un solo enlace');
+  assert.ok(api.length >= 1);
+  // En la capa lógica no hay enlaces físicos.
+  assert.equal(buildTopologyModel({ devices, runs: [RUN], snmp: SNMP, intel }, { layer: 'logical' }).links.filter((l) => l.source).length, 0);
+});

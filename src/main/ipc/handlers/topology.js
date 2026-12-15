@@ -40,6 +40,9 @@
  *  SNMP (bloque 11.3), de solo lectura; se cancela con topo:cancel:
  *  topo:startSnmp { networkId, targets: [{ ip, credentialId|null }], credential|null, authorization } → { jobId }
  *  topo:listSnmpRuns { networkId } · topo:getSnmpRun { runId } → corrida y lo leído de cada equipo
+ *  API de los equipos (fase 15, bloque 15.9.3.2), de solo lectura (GET); se cancela con topo:cancel:
+ *  topo:startApi { networkId, targets: [{ ip, credentialId }], authorization } → { jobId, targets }
+ *  topo:listApiRuns { networkId } · topo:getApiRun { runId } → corrida y lo normalizado de cada equipo
  *  Monitoreo (fase 13.3). La comparación se deriva al leer; la línea base y el estado de los eventos los da el usuario:
  *  topo:compareRuns { networkId, beforeRunId, afterRunId } (ids nulos: los dos últimos completos)
  *  topo:listBaseline { networkId } · topo:approveBaseline { networkId, deviceIds, runId, all, note }
@@ -47,7 +50,7 @@
  *  topo:setEventStatus { eventId, status, note } · topo:getMonitorSummary → eventos nuevos por red
  *  topo:listSchedules { networkId } · topo:createSchedule { networkId, referenceRunId, intervalMinutes, validUntil, authorization }
  *  topo:updateSchedule { scheduleId, status, intervalMinutes } (pausar, reanudar, intervalo) · topo:deleteSchedule { scheduleId }
- * Eventos: 'topo:event' (ver preload); los de la verificación llevan kind = 'isolation'; los de SNMP, 'snmp'.
+ * Eventos: 'topo:event' (ver preload); los de la verificación llevan kind = 'isolation'; los de SNMP, 'snmp'; los de la API, 'api'.
  */
 import { arrayOf, boolean, integer, none, nullable, object, oneOf, optional, string } from '../../../core/validation.js';
 import { CRITICALITY, DEVICE_TYPES, EVENT_STATUS, FINDING_STATUS, SCHEDULE_LIMITS, SCOPE_LIMITS } from '../../../core/topology-model.js';
@@ -56,6 +59,7 @@ import { PROFILE_DEFAULTS, PROPOSAL_DOCUMENT } from '../../../services/topology/
 import { TABLE_KINDS } from '../../../reports/topology.js';
 import { MAX_ENTRIES } from '../../../services/topology/scope.js';
 import { SNMP_LIMITS } from '../../../services/snmp/run.js';
+import { API_RUN_LIMITS } from '../../../services/api/run.js';
 import { CREDENTIAL } from './snmp.js';
 import { DISCREPANCY_STATUSES } from '../../../services/intel/correlate.js';
 
@@ -140,6 +144,12 @@ export const SCHEMAS = Object.freeze({
     authorization,
   }),
   getSnmpRun: object({ runId: id }),
+  startApi: object({
+    networkId: id,
+    targets: arrayOf(object({ ip: ipText, credentialId: id }), { minLength: 1, maxLength: API_RUN_LIMITS.maxTargets }),
+    authorization,
+  }),
+  getApiRun: object({ runId: id }),
   compareRuns: object({ networkId: id, beforeRunId: nullable(id), afterRunId: nullable(id) }),
   approveBaseline: object({ networkId: id, deviceIds: nullable(arrayOf(id, { minLength: 1, maxLength: SCOPE_LIMITS.maxAddresses })), runId: nullable(id), all: boolean(), note: nullable(string({ maxLength: 500 })) }),
   removeBaseline: object({ networkId: id, identities: arrayOf(identity, { minLength: 1, maxLength: SCOPE_LIMITS.maxAddresses }) }),
@@ -205,6 +215,9 @@ export function registerTopologyHandlers(router, service) {
   router.register('topo:startSnmp', { validate: SCHEMAS.startSnmp, handler: (input) => service.startSnmp(input) });
   router.register('topo:listSnmpRuns', { validate: SCHEMAS.byNetwork, handler: (input) => service.listSnmpRuns(input) });
   router.register('topo:getSnmpRun', { validate: SCHEMAS.getSnmpRun, handler: (input) => service.getSnmpRun(input) });
+  router.register('topo:startApi', { validate: SCHEMAS.startApi, handler: (input) => service.startApi(input) });
+  router.register('topo:listApiRuns', { validate: SCHEMAS.byNetwork, handler: (input) => service.listApiRuns(input) });
+  router.register('topo:getApiRun', { validate: SCHEMAS.getApiRun, handler: (input) => service.getApiRun(input) });
   router.register('topo:compareRuns', { validate: SCHEMAS.compareRuns, handler: (input) => service.compareRuns(input) });
   router.register('topo:listBaseline', { validate: SCHEMAS.byNetwork, handler: (input) => service.listBaseline(input) });
   router.register('topo:approveBaseline', { validate: SCHEMAS.approveBaseline, handler: (input) => service.approveBaseline(input) });

@@ -292,6 +292,7 @@ export async function render({ signal }) {
   let jobId = isDiscovery(state.running?.kind) ? (state.running?.jobId ?? null) : null;
   let isolationBusy = state.running?.kind === 'isolation';
   let snmpBusy = state.running?.kind === 'snmp';
+  let apiBusy = state.running?.kind === 'api';
   let preview = null;
   let activeTab = 'relevamiento';
   const mapPanel = createMapPanel({ signal });
@@ -344,8 +345,22 @@ export async function render({ signal }) {
       });
     },
   });
-  // APIs de los equipos (fase 15, bloque 15.8.2): credenciales y huellas TLS, debajo de SNMP.
-  const apiPanel = createApiPanel({ signal });
+  // APIs de los equipos (fase 15, bloques 15.8.2 y 15.9.3.2): credenciales, huellas TLS y consulta, debajo de SNMP.
+  const apiPanel = createApiPanel({
+    signal,
+    initialRunning: state.running,
+    // Mientras corre una consulta por API no se cambia de red.
+    onBusyChange: (busy) => {
+      apiBusy = busy;
+      paintNetworksLater();
+    },
+    onFinished: () => {
+      refreshNetworks().then(() => {
+        loadInventory();
+        refreshMap();
+      });
+    },
+  });
   // Actualiza la pestaña visible (mapa o segmentación) después de un cambio de red o de datos.
   const refreshMap = () => {
     if (activeTab === 'cambios') monitorPanel.load(networkId);
@@ -582,8 +597,8 @@ export async function render({ signal }) {
     networkSelect.replaceChildren(...(networks.length ? networks.map((n) => el('option', { value: String(n.id), selected: n.id === networkId, text: n.client ? `${n.name} · ${n.client}` : n.name })) : [el('option', { value: '', text: '— Registre una red —' })]));
     const n = networks.find((x) => x.id === networkId);
     networkInfo.textContent = n ? `${n.deviceCount} equipo(s) en el inventario · ${n.lastRunAt ? `último relevamiento: ${formatDateTime(n.lastRunAt)}` : 'sin relevamientos'}${n.location ? ` · ${n.location}` : ''}` : 'Registre la red (cliente o sitio) antes de relevarla: el inventario y los relevamientos quedan asociados a ella.';
-    deleteBtn.disabled = !n || Boolean(jobId) || plannerDirty || isolationBusy || snmpBusy;
-    networkSelect.disabled = Boolean(jobId) || plannerDirty || isolationBusy || snmpBusy;
+    deleteBtn.disabled = !n || Boolean(jobId) || plannerDirty || isolationBusy || snmpBusy || apiBusy;
+    networkSelect.disabled = Boolean(jobId) || plannerDirty || isolationBusy || snmpBusy || apiBusy;
   };
   paintNetworksLater = paintNetworks;
   const loadInventory = async () => {
