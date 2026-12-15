@@ -20,13 +20,14 @@ const toCredential = (r) =>
     kind: r.auth_kind,
     user: r.user_name,
     port: r.port,
+    vdom: r.vdom,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
 
 const toPin = (r) => r && { id: r.id, networkId: r.network_id, ip: r.ip, port: r.port, sha256: r.sha256, note: r.note, acceptedAt: r.accepted_at };
 
-const PUBLIC_COLUMNS = 'id, network_id, name, adapter, auth_kind, user_name, port, created_at, updated_at';
+const PUBLIC_COLUMNS = 'id, network_id, name, adapter, auth_kind, user_name, port, vdom, created_at, updated_at';
 
 function helpers(db, now) {
   const ts = () => now().toISOString();
@@ -58,7 +59,7 @@ export function createApiCredentialRepository(db, { now = () => new Date() } = {
   };
   const duplicate = (name) => new VRaptorError(ErrorCode.INVALID_ARG, { message: `Ya existe una credencial de API llamada «${name}» en esta red.`, detail: 'nombre repetido' });
   /** Detalle del registro de actividad: nunca el secreto. */
-  const describe = (c) => ({ credentialId: c.id, name: c.name, adapter: c.adapter, kind: c.kind, port: c.port });
+  const describe = (c) => ({ credentialId: c.id, name: c.name, adapter: c.adapter, kind: c.kind, port: c.port, vdom: c.vdom });
 
   return Object.freeze({
     list(networkId) {
@@ -75,7 +76,7 @@ export function createApiCredentialRepository(db, { now = () => new Date() } = {
 
     /**
      * @param {number} networkId
-     * @param {{ name: string, adapter: string, kind: 'token'|'basic', user: string|null, port: number|null, secretBlob: Buffer }} c
+     * @param {{ name: string, adapter: string, kind: 'token'|'basic', user: string|null, port: number|null, vdom?: string|null, secretBlob: Buffer }} c
      */
     create(networkId, c) {
       mustNetwork(networkId);
@@ -83,8 +84,8 @@ export function createApiCredentialRepository(db, { now = () => new Date() } = {
         return tx(() => {
           const id = Number(
             db
-              .prepare('INSERT INTO api_credentials (network_id, name, adapter, auth_kind, user_name, port, secret_blob, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-              .run(networkId, c.name, c.adapter, c.kind, c.user ?? null, c.port ?? null, c.secretBlob, ts(), ts()).lastInsertRowid,
+              .prepare('INSERT INTO api_credentials (network_id, name, adapter, auth_kind, user_name, port, vdom, secret_blob, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .run(networkId, c.name, c.adapter, c.kind, c.user ?? null, c.port ?? null, c.vdom ?? null, c.secretBlob, ts(), ts()).lastInsertRowid,
           );
           const saved = get(id);
           logActivity('api-credential-created', networkId, describe(saved));
@@ -97,12 +98,12 @@ export function createApiCredentialRepository(db, { now = () => new Date() } = {
     },
 
     /**
-     * Cambia el nombre, el puerto, la definición con su secreto, o varios. El secreto se reemplaza
+     * Cambia el nombre, el puerto, el VDOM, la definición con su secreto, o varios. El secreto se reemplaza
      * completo: nunca se lee para modificarlo.
      * @param {number} id
-     * @param {{ name?: string, port?: number|null, definition?: { adapter, kind, user, secretBlob } }} patch
+     * @param {{ name?: string, port?: number|null, vdom?: string|null, definition?: { adapter, kind, user, secretBlob } }} patch
      */
-    update(id, { name, port, definition }) {
+    update(id, { name, port, vdom, definition }) {
       const current = mustGet(id);
       const fields = [];
       const values = [];
@@ -116,6 +117,11 @@ export function createApiCredentialRepository(db, { now = () => new Date() } = {
         fields.push('port = ?');
         values.push(port);
         changed.push('port');
+      }
+      if (vdom !== undefined && vdom !== current.vdom) {
+        fields.push('vdom = ?');
+        values.push(vdom);
+        changed.push('vdom');
       }
       if (definition) {
         fields.push('adapter = ?', 'auth_kind = ?', 'user_name = ?', 'secret_blob = ?');

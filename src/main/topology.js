@@ -38,6 +38,7 @@ import { applySnmp } from '../services/snmp/model.js';
 import { createApiClient as defaultApiClient } from '../services/api/client.js';
 import { API_RUN_LIMITS, runApi, validateApiTargets } from '../services/api/run.js';
 import { createRegistry } from '../services/intel/registry.js';
+import { FORTIOS_DEFAULT_VDOM } from '../services/intel/adapters/fortios-api.js';
 import { correlate } from '../services/intel/correlate.js';
 import { FDB_STALE_DAYS, staleDaysOf } from '../services/intel/forwarding.js';
 import { compareRuns as compareSnapshots, eventsFromComparison, snapshotRun } from '../services/topology/compare.js';
@@ -638,10 +639,14 @@ export function createTopologyService({
       if (!adapter?.api) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: `El adaptador «${adapter?.name ?? meta.adapter}» todavía no consulta por API.`, detail: `adapter ${meta.adapter}` });
       const port = meta.port ?? adapter.api.defaultPort;
       const pin = tlsPins.pinFor({ networkId, ip: t.ip, port });
-      return { ip: t.ip, port, adapter, auth, pin, query: {}, label: { credentialId: meta.id, name: meta.name, adapter: meta.adapter, kind: meta.kind, pinned: pin !== null } };
+      // Los parámetros solo llegan a las rutas que los declaran (FortiOS: vdom; Junos: ninguno).
+      const query = { vdom: meta.vdom ?? FORTIOS_DEFAULT_VDOM };
+      return { ip: t.ip, port, adapter, auth, pin, query, label: { credentialId: meta.id, name: meta.name, adapter: meta.adapter, kind: meta.kind, pinned: pin !== null, ...(meta.adapter === 'fortinet' ? { vdom: query.vdom } : {}) } };
     });
 
-    repo.logRunAuthorized(networkId, { kind: 'api', targets: plan.map((p) => ({ ip: p.ip, port: p.port, credential: p.label.name, adapter: p.label.adapter, pinned: p.label.pinned })), authorizedBy: authorization.by.trim(), note: authorization.note || null });
+    // Lo que se registra y lo que ve la pantalla: sin la credencial ni la huella.
+    const publicTarget = (p) => ({ ip: p.ip, port: p.port, credential: p.label.name, adapter: p.label.adapter, ...(p.label.vdom ? { vdom: p.label.vdom } : {}), pinned: p.label.pinned });
+    repo.logRunAuthorized(networkId, { kind: 'api', targets: plan.map(publicTarget), authorizedBy: authorization.by.trim(), note: authorization.note || null });
 
     const startedAt = now().toISOString();
     const t0 = performance.now();
@@ -718,7 +723,7 @@ export function createTopologyService({
     finished.then(() => {
       if (running?.jobId === id) running = null;
     });
-    return { jobId: id, targets: plan.map((p) => ({ ip: p.ip, port: p.port, credential: p.label.name, adapter: p.label.adapter, pinned: p.label.pinned })) };
+    return { jobId: id, targets: plan.map(publicTarget) };
   }
 
   /** Consultas por API de una red (sin observaciones). */

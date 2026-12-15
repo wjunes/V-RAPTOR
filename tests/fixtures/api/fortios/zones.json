@@ -1,0 +1,32 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma que muestran las guías de Fortinet)",
+  "http_method": "GET",
+  "results": [
+    {
+      "name": "lan",
+      "intrazone": "deny",
+      "interface": [
+        {
+          "interface-name": "internal"
+        }
+      ]
+    },
+    {
+      "name": "zona-invitados",
+      "intrazone": "deny",
+      "interface": [
+        {
+          "interface-name": "invitados"
+        }
+      ]
+    }
+  ],
+  "vdom": "root",
+  "path": "system",
+  "name": "zone",
+  "status": "success",
+  "http_status": 200,
+  "serial": "FGTSINTETICO001",
+  "version": "v7.4.3",
+  "build": 2573
+}

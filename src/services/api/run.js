@@ -144,7 +144,7 @@ export async function collectApiDevice({ adapter, client, query = {}, signal, pr
   let data = null;
   let normalizeFailed = false;
   try {
-    const out = adapter.api.normalize({ responses, version: plan.version });
+    const out = adapter.api.normalize({ responses, version: plan.version, query: { ...query } });
     if (out && typeof out === 'object' && out.system && typeof out.system === 'object') data = out;
     else normalizeFailed = true;
   } catch {

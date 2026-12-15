@@ -1,0 +1,32 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma que muestran las guías de Fortinet)",
+  "http_method": "GET",
+  "results": [
+    {
+      "ip": "192.168.10.2",
+      "age": 30,
+      "mac": "02:00:5e:00:10:00",
+      "interface": "internal"
+    },
+    {
+      "ip": "192.168.20.15",
+      "age": 12,
+      "mac": "02:00:5e:00:20:01",
+      "interface": "invitados"
+    },
+    {
+      "ip": "192.168.0.1",
+      "age": 2,
+      "mac": "02:00:5e:00:00:fe",
+      "interface": "wan1"
+    }
+  ],
+  "vdom": "root",
+  "path": "network",
+  "name": "arp",
+  "action": "select",
+  "status": "success",
+  "serial": "FGTSINTETICO001",
+  "version": "v7.4.3",
+  "build": 2573
+}

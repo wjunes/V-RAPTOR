@@ -1,0 +1,101 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma que muestran las guías de Fortinet)",
+  "http_method": "GET",
+  "results": [
+    {
+      "name": "wan1",
+      "vdom": "root",
+      "type": "physical",
+      "ip": "192.168.0.2 255.255.255.252",
+      "status": "up",
+      "role": "wan",
+      "alias": "Internet",
+      "description": "",
+      "macaddr": "00:00:00:00:00:00",
+      "mtu": 1500,
+      "interface": "",
+      "vlanid": 0,
+      "member": []
+    },
+    {
+      "name": "internal",
+      "vdom": "root",
+      "type": "hard-switch",
+      "ip": "192.168.10.1 255.255.255.0",
+      "status": "up",
+      "role": "lan",
+      "alias": "",
+      "description": "LAN de oficina",
+      "macaddr": "00:00:00:00:00:00",
+      "mtu": 1500,
+      "interface": "",
+      "vlanid": 0,
+      "member": []
+    },
+    {
+      "name": "invitados",
+      "vdom": "root",
+      "type": "vlan",
+      "ip": "192.168.20.1 255.255.255.0",
+      "status": "up",
+      "role": "lan",
+      "alias": "",
+      "description": "",
+      "mtu": 1500,
+      "interface": "internal",
+      "vlanid": 20,
+      "member": []
+    },
+    {
+      "name": "agregado1",
+      "vdom": "root",
+      "type": "aggregate",
+      "ip": "0.0.0.0 0.0.0.0",
+      "status": "down",
+      "role": "undefined",
+      "mtu": 1500,
+      "interface": "",
+      "vlanid": 0,
+      "member": [
+        {
+          "interface-name": "a"
+        },
+        {
+          "interface-name": "b"
+        }
+      ]
+    },
+    {
+      "name": "ssl.root",
+      "vdom": "root",
+      "type": "tunnel",
+      "ip": "0.0.0.0 0.0.0.0",
+      "status": "up",
+      "role": "undefined",
+      "mtu": 1500,
+      "interface": "",
+      "vlanid": 0,
+      "member": []
+    },
+    {
+      "name": "port5",
+      "vdom": "otro",
+      "type": "physical",
+      "ip": "10.5.0.1 255.255.255.0",
+      "status": "up",
+      "role": "lan",
+      "mtu": 1500,
+      "interface": "",
+      "vlanid": 0,
+      "member": []
+    }
+  ],
+  "vdom": "root",
+  "path": "system",
+  "name": "interface",
+  "status": "success",
+  "http_status": 200,
+  "serial": "FGTSINTETICO001",
+  "version": "v7.4.3",
+  "build": 2573
+}

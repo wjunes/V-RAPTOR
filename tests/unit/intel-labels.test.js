@@ -10,6 +10,8 @@ import { INTERFACE_CLASSES } from '../../src/services/intel/interfaces.js';
 import { PORT_MODES } from '../../src/services/intel/vlans.js';
 import { IDENTITY_FIELDS } from '../../src/services/intel/identify.js';
 import { EVIDENCE_CLASSES, LINK_TYPES, DISCREPANCY_KINDS, DISCREPANCY_STATUSES } from '../../src/services/intel/correlate.js';
+import { createRegistry } from '../../src/services/intel/registry.js';
+import { API_ADAPTERS } from '../../src/core/topology-model.js';
 
 test('etiquetas del renderer: cubren los valores de la información de red', () => {
   const pairs = [
@@ -52,4 +54,10 @@ test('etiquetas de los reportes y tipos de cambio (fase 15, 15.6.4): cubren los 
   // Los textos de la interfaz y de los reportes son los mismos.
   for (const [k, t] of Object.entries(INTEL_LABEL.capability)) assert.equal(L.CAPABILITY[k], t);
   for (const [k, t] of Object.entries(INTEL_LABEL.discrepancyKind)) assert.equal(L.DISCREPANCY_KIND[k], t);
+});
+
+test('puerto de la API por omisión: la copia del renderer coincide con cada adaptador (15.9.2)', () => {
+  const reg = createRegistry();
+  assert.deepEqual(Object.keys(L.API_DEFAULT_PORT).sort(), [...API_ADAPTERS].sort());
+  for (const id of API_ADAPTERS) assert.equal(L.API_DEFAULT_PORT[id], reg.get(id).api.defaultPort, id);
 });

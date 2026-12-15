@@ -29,12 +29,14 @@ export const API_CREDENTIAL = object({
 });
 
 const ip = string({ minLength: 2, maxLength: 45, pattern: /^[0-9A-Fa-f.:]+$/ });
+/** VDOM de FortiOS (15.9.2); el servicio exige además que la credencial sea de `fortinet`. */
+const vdom = string({ minLength: 1, maxLength: 31, pattern: /^[A-Za-z0-9_-]+$/ });
 const sha256 = string({ minLength: 64, maxLength: 64, pattern: /^[0-9a-f]{64}$/ });
 
 export const SCHEMAS = Object.freeze({
   listApiCredentials: object({ networkId: id }),
-  createApiCredential: object({ networkId: id, name, port: nullable(port), credential: API_CREDENTIAL }),
-  updateApiCredential: object({ id, name: optional(name), port: optional(nullable(port)), credential: optional(API_CREDENTIAL) }),
+  createApiCredential: object({ networkId: id, name, port: nullable(port), vdom: optional(nullable(vdom)), credential: API_CREDENTIAL }),
+  updateApiCredential: object({ id, name: optional(name), port: optional(nullable(port)), vdom: optional(nullable(vdom)), credential: optional(API_CREDENTIAL) }),
   deleteApiCredential: object({ id }),
   listTlsPins: object({ networkId: id }),
   probeCertificate: object({ networkId: id, ip, port }),

@@ -24,6 +24,7 @@ Las lecturas las ejecuta el núcleo con los clientes de solo lectura (`services/
 | `src/services/intel/adapters/juniper.js`, `fortinet.js`, `cisco.js`, `mikrotik.js` | Adaptadores de fabricante (desde 15.5, §11) |
 | `src/services/intel/adapters/common.js` | Auxiliares de los adaptadores: escalares, texto y pistas de identificación |
 | `src/services/intel/adapters/junos-api.js` | La API REST de Junos: rutas, plan y lectura (desde 15.9.1, §12). Es la parte `api` de `juniper` |
+| `src/services/intel/adapters/fortios-api.js` | La API REST de FortiOS: rutas, plan por versión y lectura (desde 15.9.2, §12.4). Es la parte `api` de `fortinet` |
 | `src/services/api/run.js` | Consulta por API: destinos, lectura de cada equipo con el plan del adaptador y estado de cada ruta (desde 15.9.1, §12) |
 | `src/services/snmp/collect.js` | Lectura de un equipo: identifica, elige el adaptador, lee y lo hace interpretar |
 | `src/services/intel/model.js` | `toUnified`: el modelo unificado de una lectura (§6) |
@@ -303,7 +304,7 @@ La diferencia entre la VLAN que declaró el usuario y la observada sigue en la s
 | --- | --- | --- |
 | `generic-snmp`: SNMP genérico (MIB estándar) | 1.6.0 (15.1) | Es la lectura de 1.3.0. Probado con el agente de prueba local; **sin probar con equipo real** (pendiente desde 1.3.0) |
 | `juniper`: Juniper Junos (SNMP y, desde 15.9.1, API REST) | 1.6.0 (15.5) | Muestras sintéticas de SNMP y de la API; **sin probar con equipo real** |
-| `fortinet`: Fortinet FortiGate (SNMP) | 1.6.0 (15.5) | Muestras sintéticas; **sin probar con equipo real** |
+| `fortinet`: Fortinet FortiGate (SNMP y, desde 15.9.2, API REST) | 1.6.0 (15.5) | Muestras sintéticas de SNMP y de la API; **sin probar con equipo real** |
 | `cisco`: Cisco IOS / IOS XE (SNMP) | 1.6.0 (15.5) | Muestras sintéticas y un cliente falso para los contextos; **sin probar con equipo real** |
 | `mikrotik`: MikroTik RouterOS (SNMP) | 1.6.0 (15.5) | Muestras sintéticas; **sin probar con equipo real** |
 
@@ -374,16 +375,16 @@ Es lo que devuelve `normalize` y lo que se guarda en la observación (`method = 
 | `schema` | 1 |
 | `system` | `{ name, model, version, serial, … }` |
 | `identityHints` | Como en SNMP (§7), con la fuente `api:<ruta>` y certeza confirmada |
-| `interfaces` | `{ name, snmpIndex, class, parent, descr, adminStatus, operStatus, speedMbps, duplex, mtu, mac, zone, addresses: [{ ip, prefix }], counters }`. `parent` es el nombre de la física de la que depende. Los contadores son texto decimal, como en SNMP |
+| `interfaces` | `{ name, snmpIndex, class, parent, vlan, members, descr, adminStatus, operStatus, speedMbps, duplex, mtu, mac, zone, addresses: [{ ip, prefix }], counters }`. `parent` es el nombre de la física de la que depende; `vlan`, el número de una interfaz VLAN; `members`, las de un agregado. FortiOS suma `role` (`lan`, `wan`, `dmz`…). Los contadores son texto decimal, como en SNMP |
 | `neighbors` | `{ protocol: 'lldp', localPortName, remoteChassisIdSubtype, remoteChassisId, remotePortIdSubtype, remotePortId, remotePortDesc, remoteName, managementAddresses }`. Los subtipos usan los nombres de LLDP-MIB |
 | `routes` | `{ table, dest, prefix, nextHop, interface, proto, type, preference, metric }`. El protocolo usa los nombres de SNMP (`connected`, `static`, `ospf`…). Una ruta de descarte es `blackhole` |
 | `arp` | `{ ip, mac, interface }` |
 | `fdb` | `{ mac, vlanName, vlan, interface, status }` |
 | `vlans` | `{ id, name, interfaces: [{ name, tagged }] }` |
 | `zones` | `{ name, interfaces }` |
-| `policies` | `{ order, name, id, global, fromZones, toZones, sources, destinations, services, action, enabled, log, nat }`, tal cual y en su orden (§6.5 de la especificación). `log` y `nat` son null si la respuesta no lo dice |
+| `policies` | `{ order, name, id, global, fromZones, toZones, sources, destinations, services, action, vendorAction, enabled, log, nat }`, tal cual y en su orden (§6.5 de la especificación). `action` es `permit`, `deny` o null; `vendorAction`, la del equipo tal cual. `log` y `nat` son null si la respuesta no lo dice. FortiOS suma `logMode` |
 | `sources` | Qué ruta dio cada bloque (`api:<ruta>`) |
-| `notes` | `{ block, path?, reason, count? }`: `unrecognized`, `too-large` (más de 2000 rutas, no se guarda ninguna, como en SNMP) o `truncated` (más de 10 000 filas en una lista) |
+| `notes` | `{ block, path?, reason, count?, version? }`: `unrecognized`, `too-large` (más de 2000 rutas, no se guarda ninguna, como en SNMP), `truncated` (más de 10 000 filas en una lista) o `untested-version` (FortiOS posterior a 7.6) |
 
 Lo leído por API todavía no se suma al modelo unificado: eso llega en 15.9.3 (decisión A-D2).
 
@@ -408,3 +409,27 @@ API REST de Junos (`system services rest https`), puerto 3443 por omisión, aute
 - **Identificación:** modelo y Junos de `get-software-information`, número de serie de `get-chassis-inventory`, confirmados.
 - **Zona de una interfaz:** la de `get-zones-information`; si esa ruta no respondió, `logical-interface-zone-name` de `get-interface-information`.
 - **Muestras sintéticas** en `tests/fixtures/api/junos/` (no capturadas de un equipo real).
+
+### 12.4 FortiOS (`fortios-api.js`)
+
+API REST de FortiOS, puerto 443 por omisión, con un administrador de API de perfil de solo lectura y hosts de confianza. El token va en `Authorization: Bearer`, nunca en la URL. Ocho rutas por GET, todas con `?vdom=`: el de la credencial o `root`.
+
+| Ruta | Da |
+| --- | --- |
+| `/api/v2/monitor/system/status` | Nombre, modelo, número de serie y versión. Va primero |
+| `/api/v2/cmdb/system/interface` | Configuración de las interfaces: tipo, VLAN e interfaz padre, miembros, dirección, rol, alias y descripción, MTU y VDOM |
+| `/api/v2/monitor/system/interface` | Estado, velocidad, dúplex, MAC y contadores |
+| `/api/v2/cmdb/system/zone` | Zonas con sus interfaces |
+| `/api/v2/cmdb/firewall/policy` | Políticas en orden |
+| `/api/v2/monitor/router/ipv4` | Rutas IPv4 activas |
+| `/api/v2/monitor/network/lldp/neighbors` | Vecinos LLDP |
+| `/api/v2/monitor/network/arp` | ARP |
+
+- **Envoltura:** solo se interpreta una respuesta con `status: 'success'` y `results`. El número de serie y la versión salen de la envoltura de `system/status`; el modelo es `model_name-model_number` (por ejemplo, FortiGate-60F).
+- **Versiones (A-D3):** de 7.0 a 7.6, todas las rutas. Antes de 7.0 o sin versión reconocible, solo el estado. Después de 7.6, todas, con la nota `untested-version`.
+- **Interfaces:** se dejan las del VDOM leído. La configuración y el estado se unen por nombre; sin estado, quedan sin estado operativo, velocidad ni contadores. La clase sale del tipo: `hard-switch` y `switch` son `bridge`; `aggregate` y `redundant`, `aggregate`; `tunnel` y `ssl`, `tunnel`; `vdom-link`, `virtual`. El dúplex (1 completo, 0 medio) está **sin verificar con un equipo real**.
+- **Políticas:** `accept` es `permit` y `deny` es `deny`; otra acción (`ipsec`…) queda en null con `vendorAction`. `logtraffic` `all` o `utm` es registro; `disable`, sin registro.
+- **LLDP:** sin subtipos en la respuesta. Un valor con forma de MAC queda `macAddress`.
+- **No da** tabla de reenvío ni VLAN como bloque: `fdb` y `vlans` quedan en null. Las VLAN están en las interfaces.
+- **Las rutas salen de guías y bibliotecas de terceros**, no de la referencia oficial (pide cuenta de desarrollador): cada una queda «a verificar con un FortiGate real».
+- **Muestras sintéticas** en `tests/fixtures/api/fortios/` (no capturadas de un equipo real).

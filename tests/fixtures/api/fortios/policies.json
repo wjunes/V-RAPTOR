@@ -1,0 +1,188 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma que muestran las guías de Fortinet)",
+  "http_method": "GET",
+  "results": [
+    {
+      "policyid": 3,
+      "name": "lan-a-internet",
+      "status": "enable",
+      "srcintf": [
+        {
+          "name": "lan"
+        }
+      ],
+      "dstintf": [
+        {
+          "name": "wan1"
+        }
+      ],
+      "srcaddr": [
+        {
+          "name": "all"
+        }
+      ],
+      "dstaddr": [
+        {
+          "name": "all"
+        }
+      ],
+      "service": [
+        {
+          "name": "ALL"
+        }
+      ],
+      "action": "accept",
+      "logtraffic": "all",
+      "nat": "enable",
+      "schedule": "always"
+    },
+    {
+      "policyid": 7,
+      "name": "invitados-a-internet",
+      "status": "enable",
+      "srcintf": [
+        {
+          "name": "zona-invitados"
+        }
+      ],
+      "dstintf": [
+        {
+          "name": "wan1"
+        }
+      ],
+      "srcaddr": [
+        {
+          "name": "red-invitados"
+        }
+      ],
+      "dstaddr": [
+        {
+          "name": "all"
+        }
+      ],
+      "service": [
+        {
+          "name": "HTTP"
+        },
+        {
+          "name": "HTTPS"
+        },
+        {
+          "name": "DNS"
+        }
+      ],
+      "action": "accept",
+      "logtraffic": "utm",
+      "nat": "enable",
+      "schedule": "always"
+    },
+    {
+      "policyid": 2,
+      "name": "invitados-a-lan",
+      "status": "enable",
+      "srcintf": [
+        {
+          "name": "zona-invitados"
+        }
+      ],
+      "dstintf": [
+        {
+          "name": "lan"
+        }
+      ],
+      "srcaddr": [
+        {
+          "name": "all"
+        }
+      ],
+      "dstaddr": [
+        {
+          "name": "all"
+        }
+      ],
+      "service": [
+        {
+          "name": "ALL"
+        }
+      ],
+      "action": "deny",
+      "logtraffic": "disable",
+      "nat": "disable",
+      "schedule": "always"
+    },
+    {
+      "policyid": 9,
+      "name": "prueba-vieja",
+      "status": "disable",
+      "srcintf": [
+        {
+          "name": "lan"
+        }
+      ],
+      "dstintf": [
+        {
+          "name": "zona-invitados"
+        }
+      ],
+      "srcaddr": [
+        {
+          "name": "all"
+        }
+      ],
+      "dstaddr": [
+        {
+          "name": "all"
+        }
+      ],
+      "service": [
+        {
+          "name": "ALL"
+        }
+      ],
+      "action": "accept",
+      "logtraffic": "all",
+      "nat": "disable",
+      "schedule": "always"
+    },
+    {
+      "policyid": 10,
+      "name": "tunel",
+      "status": "enable",
+      "srcintf": [
+        {
+          "name": "lan"
+        }
+      ],
+      "dstintf": [
+        {
+          "name": "wan1"
+        }
+      ],
+      "srcaddr": [
+        {
+          "name": "all"
+        }
+      ],
+      "dstaddr": [
+        {
+          "name": "sede-remota"
+        }
+      ],
+      "service": [
+        {
+          "name": "ALL"
+        }
+      ],
+      "action": "ipsec",
+      "schedule": "always"
+    }
+  ],
+  "vdom": "root",
+  "path": "firewall",
+  "name": "policy",
+  "status": "success",
+  "http_status": 200,
+  "serial": "FGTSINTETICO001",
+  "version": "v7.4.3",
+  "build": 2573
+}

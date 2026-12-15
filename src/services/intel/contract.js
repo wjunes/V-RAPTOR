@@ -23,8 +23,9 @@
  *   - `defaultPort`: el puerto HTTPS si la credencial no indica otro.
  *   - `plan(first)`: función pura. Recibe el cuerpo de la primera ruta y devuelve
  *     `{ version, paths }`: la versión del sistema (texto o null) y qué rutas declaradas leer después.
- *   - `normalize({ responses, version })`: función pura. `responses` = `{ ruta: cuerpo }` de las
- *     rutas que respondieron; devuelve la lectura de API (docs/adaptadores.md §12).
+ *   - `normalize({ responses, version, query })`: función pura. `responses` = `{ ruta: cuerpo }` de
+ *     las rutas que respondieron; `query`, los parámetros con que se consultó (p. ej. `vdom`);
+ *     devuelve la lectura de API (docs/adaptadores.md §12).
  *
  * `snmp.contexts(reading)` (desde 15.5) recibe la lectura interpretada sin los contextos y
  * devuelve las lecturas por VLAN: `[{ vlan, tables: [{ key, columns }] }]`. El núcleo las hace con

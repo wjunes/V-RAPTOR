@@ -1,0 +1,30 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma que muestran las guías de Fortinet)",
+  "http_method": "GET",
+  "results": [
+    {
+      "mac": "02:00:5e:00:10:00",
+      "chassis_id": "02:00:5e:00:10:00",
+      "port": "internal",
+      "port_id": "Gi1/0/48",
+      "port_description": "GigabitEthernet1/0/48",
+      "system_name": "sw-acceso-sintetico",
+      "system_description": "Switch sintético",
+      "ttl": 120,
+      "addresses": [
+        {
+          "type": "ipv4",
+          "address": "192.168.10.2"
+        }
+      ]
+    }
+  ],
+  "vdom": "root",
+  "path": "network",
+  "name": "lldp",
+  "action": "neighbors",
+  "status": "success",
+  "serial": "FGTSINTETICO001",
+  "version": "v7.4.3",
+  "build": 2573
+}

@@ -1,7 +1,7 @@
 /**
- * Consulta por API de punta a punta (fase 15, bloque 15.9.1): servicio de topología, credencial
- * guardada, huella aceptada y el servidor HTTPS local de prueba con las muestras sintéticas de Junos
- * (tests/fixtures/api, no capturadas de un equipo real). Nada sale del equipo.
+ * Consulta por API de punta a punta (fase 15, bloques 15.9.1 y 15.9.2): servicio de topología,
+ * credencial guardada, huella aceptada y el servidor HTTPS local de prueba con las muestras sintéticas
+ * de Junos y de FortiOS (tests/fixtures/api, no capturadas de un equipo real). Nada sale del equipo.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,7 +16,8 @@ import { createSecretVault } from '../../src/main/secret-vault.js';
 import { createApiCredentialService } from '../../src/main/api-credentials.js';
 import { createTlsPinService } from '../../src/main/tls-pins.js';
 import { JUNOS_ROUTES } from '../../src/services/intel/adapters/junos-api.js';
-import { BASIC, startHttpsServer } from '../helpers/https-server.js';
+import { FORTIOS_ROUTES } from '../../src/services/intel/adapters/fortios-api.js';
+import { BASIC, TOKEN, startHttpsServer } from '../helpers/https-server.js';
 
 const fakeSafeStorage = {
   isEncryptionAvailable: () => true,
@@ -26,6 +27,9 @@ const fakeSafeStorage = {
 const AUTH = { by: 'Responsable TI', confirmed: true, note: 'prueba' };
 const DIR = path.resolve(import.meta.dirname, '../fixtures/api/junos');
 const FILES = { software: 'software', chassis: 'chassis', interfaces: 'interfaces', lldp: 'lldp', routes: 'routes', arp: 'arp', fdb: 'fdb', vlans: 'vlans', zones: 'zones', policies: 'policies' };
+const FORTI_DIR = path.resolve(import.meta.dirname, '../fixtures/api/fortios');
+const FORTI_FILES = { status: 'status', interfaceConfig: 'interface-config', interfaceState: 'interface-state', zones: 'zones', policies: 'policies', routes: 'routes', lldp: 'lldp', arp: 'arp' };
+const fortiRoutes = () => Object.fromEntries(Object.entries(FORTIOS_ROUTES).map(([k, p]) => [p, JSON.parse(readFileSync(path.join(FORTI_DIR, `${FORTI_FILES[k]}.json`), 'utf8'))]));
 const junosRoutes = () => Object.fromEntries(Object.entries(JUNOS_ROUTES).map(([k, p]) => [p, JSON.parse(readFileSync(path.join(DIR, `${FILES[k]}.json`), 'utf8'))]));
 
 async function setup({ password = BASIC.password, pin = true } = {}) {
@@ -159,7 +163,7 @@ test('ruta no soportada (404), sin permiso (403) y con otra forma: el resto se l
   }
 });
 
-test('validaciones antes de enviar nada: autorización, destino, credencial de otra red y adaptador sin API', async () => {
+test('validaciones antes de enviar nada: autorización, destino y credencial de otra red', async () => {
   const s = await setup();
   try {
     const start = (over) => s.service.startApi({ networkId: s.networkId, targets: [{ ip: '127.0.0.1', credentialId: s.cred.id }], authorization: AUTH, ...over });
@@ -169,8 +173,6 @@ test('validaciones antes de enviar nada: autorización, destino, credencial de o
     const other = s.repo.createNetwork({ name: 'Otra' }).id;
     const foreign = s.creds.create({ networkId: other, name: 'Ajena', credential: { adapter: 'juniper', kind: 'token', secret: 'x' } });
     await assert.rejects(start({ targets: [{ ip: '127.0.0.1', credentialId: foreign.id }] }), /no es de esta red/);
-    const forti = s.creds.create({ networkId: s.networkId, name: 'FortiGate', credential: { adapter: 'fortinet', kind: 'token', secret: 'x' } });
-    await assert.rejects(start({ targets: [{ ip: '127.0.0.1', credentialId: forti.id }] }), /todavía no consulta por API/);
     assert.equal(s.srv.requests.length, 0);
     assert.equal(s.db.prepare(`SELECT COUNT(*) AS n FROM activity_log WHERE action = 'run-authorized'`).get().n, 0, 'nada se autorizó');
     assert.throws(() => s.service.getApiRun({ runId: 999 }), /no existe/);
@@ -205,6 +207,47 @@ test('el puerto por omisión es el del adaptador (3443 en Junos) y la cancelaci�
     const f = await s.finished(job.jobId);
     assert.equal(f.status, 'cancelled');
     assert.ok(s.srv.requests.length < 1 + 10, 'no se pidieron todas las rutas');
+  } finally {
+    await s.srv.close();
+  }
+});
+
+test('consulta por API de un FortiGate (15.9.2): token, VDOM en cada petición, interfaces del VDOM y registro', async () => {
+  const s = await setup();
+  s.srv.setRoute(JUNOS_ROUTES.software, null);
+  for (const [p, body] of Object.entries(fortiRoutes())) s.srv.setRoute(p, body);
+  try {
+    const fw = s.creds.create({ networkId: s.networkId, name: 'FortiGate lectura', port: s.srv.port, vdom: 'root', credential: { adapter: 'fortinet', kind: 'token', secret: TOKEN } });
+    const started = await s.service.startApi({ networkId: s.networkId, targets: [{ ip: '127.0.0.1', credentialId: fw.id }], authorization: AUTH });
+    assert.deepEqual(started.targets, [{ ip: '127.0.0.1', port: s.srv.port, credential: 'FortiGate lectura', adapter: 'fortinet', vdom: 'root', pinned: true }]);
+    const f = await s.finished(started.jobId);
+    assert.equal(f.status, 'completed');
+
+    // Solo GET, con el token y con ?vdom=root en todas las rutas de FortiOS.
+    assert.deepEqual(s.srv.requests.map((r) => [r.method, r.path, r.query, r.authorization]), Object.values(FORTIOS_ROUTES).map((p) => ['GET', p, '?vdom=root', true]));
+    const { observations } = s.service.getApiRun({ runId: s.service.listApiRuns({ networkId: s.networkId })[0].id });
+    const o = observations[0];
+    assert.deepEqual([o.hostname, o.data.version, o.data.adapter.id, o.data.system.vdom], ['fgt-sintetico', '7.4.3', 'fortinet', 'root']);
+    assert.ok(!o.data.interfaces.some((i) => i.name === 'port5'), 'la interfaz de otro VDOM no entra');
+    assert.ok(Object.values(o.data.routeStatus).every((r) => r.status === 'ok'));
+    assert.deepEqual([o.data.fdb, o.data.vlans, o.data.policies.length], [null, null, 5]);
+    const stored = JSON.stringify(s.db.prepare('SELECT * FROM observations').all()) + JSON.stringify(s.db.prepare('SELECT * FROM activity_log').all());
+    assert.ok(!stored.includes(TOKEN), 'el token no se guarda');
+    const auth = JSON.parse(s.db.prepare(`SELECT detail_json FROM activity_log WHERE action = 'run-authorized' ORDER BY id DESC`).get().detail_json);
+    assert.equal(auth.targets[0].vdom, 'root');
+
+    // Sin VDOM en la credencial se consulta root; con una versión anterior a 7.0, solo el estado.
+    const noVdom = s.creds.create({ networkId: s.networkId, name: 'FortiGate viejo', port: s.srv.port, credential: { adapter: 'fortinet', kind: 'token', secret: TOKEN } });
+    s.srv.setRoute(FORTIOS_ROUTES.status, { ...fortiRoutes()[FORTIOS_ROUTES.status], version: 'v6.4.15' });
+    const before = s.srv.requests.length;
+    const old = await s.service.startApi({ networkId: s.networkId, targets: [{ ip: '127.0.0.1', credentialId: noVdom.id }], authorization: AUTH });
+    assert.equal(old.targets[0].vdom, 'root');
+    assert.equal((await s.finished(old.jobId)).status, 'completed');
+    assert.deepEqual(s.srv.requests.slice(before).map((r) => [r.path, r.query]), [[FORTIOS_ROUTES.status, '?vdom=root']]);
+    const [last] = s.service.listApiRuns({ networkId: s.networkId });
+    const lo = s.service.getApiRun({ runId: last.id }).observations[0];
+    assert.equal(lo.data.version, '6.4.15');
+    assert.deepEqual(Object.entries(lo.data.routeStatus).filter(([p]) => p !== FORTIOS_ROUTES.status).map(([, r]) => r.status), Array(7).fill('unsupported-version'));
   } finally {
     await s.srv.close();
   }

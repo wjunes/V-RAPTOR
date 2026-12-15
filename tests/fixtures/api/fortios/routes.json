@@ -1,0 +1,69 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma que muestran las guías de Fortinet)",
+  "http_method": "GET",
+  "results": [
+    {
+      "ip_version": 4,
+      "type": "static",
+      "ip_mask": "0.0.0.0/0",
+      "distance": 10,
+      "metric": 0,
+      "priority": 1,
+      "vrf": 0,
+      "gateway": "192.168.0.1",
+      "interface": "wan1"
+    },
+    {
+      "ip_version": 4,
+      "type": "connect",
+      "ip_mask": "192.168.0.0/30",
+      "distance": 0,
+      "metric": 0,
+      "priority": 0,
+      "vrf": 0,
+      "gateway": "0.0.0.0",
+      "interface": "wan1"
+    },
+    {
+      "ip_version": 4,
+      "type": "connect",
+      "ip_mask": "192.168.10.0/24",
+      "distance": 0,
+      "metric": 0,
+      "priority": 0,
+      "vrf": 0,
+      "gateway": "0.0.0.0",
+      "interface": "internal"
+    },
+    {
+      "ip_version": 4,
+      "type": "connect",
+      "ip_mask": "192.168.20.0/24",
+      "distance": 0,
+      "metric": 0,
+      "priority": 0,
+      "vrf": 0,
+      "gateway": "0.0.0.0",
+      "interface": "invitados"
+    },
+    {
+      "ip_version": 4,
+      "type": "ospf",
+      "ip_mask": "10.30.0.0/16",
+      "distance": 110,
+      "metric": 20,
+      "priority": 0,
+      "vrf": 0,
+      "gateway": "192.168.10.254",
+      "interface": "internal"
+    }
+  ],
+  "vdom": "root",
+  "path": "router",
+  "name": "ipv4",
+  "action": "select",
+  "status": "success",
+  "serial": "FGTSINTETICO001",
+  "version": "v7.4.3",
+  "build": 2573
+}

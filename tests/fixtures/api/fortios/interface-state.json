@@ -1,0 +1,73 @@
+{
+  "_muestra": "muestra sintética, no capturada de un equipo real (armada con la forma que muestran las guías de Fortinet)",
+  "http_method": "GET",
+  "results": {
+    "wan1": {
+      "id": "wan1",
+      "name": "wan1",
+      "alias": "Internet",
+      "mac": "02:00:5e:00:01:01",
+      "ip": "192.168.0.2",
+      "mask": 30,
+      "link": true,
+      "speed": 1000,
+      "duplex": 1,
+      "tx_packets": 120000,
+      "rx_packets": 150000,
+      "tx_bytes": 90000000,
+      "rx_bytes": 180000000,
+      "tx_errors": 0,
+      "rx_errors": 3
+    },
+    "internal": {
+      "id": "internal",
+      "name": "internal",
+      "alias": "",
+      "mac": "02:00:5e:00:01:02",
+      "ip": "192.168.10.1",
+      "mask": 24,
+      "link": true,
+      "speed": 1000,
+      "duplex": 1,
+      "tx_packets": 50000,
+      "rx_packets": 60000,
+      "tx_bytes": 40000000,
+      "rx_bytes": 30000000,
+      "tx_errors": 0,
+      "rx_errors": 0
+    },
+    "invitados": {
+      "id": "invitados",
+      "name": "invitados",
+      "alias": "",
+      "mac": "02:00:5e:00:01:02",
+      "ip": "192.168.20.1",
+      "mask": 24,
+      "link": true,
+      "speed": 1000,
+      "duplex": 1,
+      "tx_packets": 1000,
+      "rx_packets": 1200,
+      "tx_bytes": 800000,
+      "rx_bytes": 900000,
+      "tx_errors": 0,
+      "rx_errors": 0
+    },
+    "agregado1": {
+      "id": "agregado1",
+      "name": "agregado1",
+      "mac": "02:00:5e:00:01:03",
+      "link": false,
+      "speed": 0,
+      "duplex": 0
+    }
+  },
+  "vdom": "root",
+  "path": "system",
+  "name": "interface",
+  "action": "select",
+  "status": "success",
+  "serial": "FGTSINTETICO001",
+  "version": "v7.4.3",
+  "build": 2573
+}

@@ -10,9 +10,12 @@
  *
  * El modelo no se toma de `fgModel` (un OID por modelo, más de 200): sale de ENTITY-MIB, que el
  * núcleo lee para todos los equipos. Las políticas de firewall llegan por la API (desde 15.9).
+ *
+ * Desde 15.9.2 también tiene `api`: la API REST de FortiOS, de solo lectura (adapters/fortios-api.js).
  */
 import { interpret } from '../../snmp/mibs.js';
 import { hint, scalarNumber, scalarText, withHints } from './common.js';
+import { fortiosApi } from './fortios-api.js';
 
 const ENTERPRISE = 12356;
 const HA_MODE = { 1: 'standalone', 2: 'activeActive', 3: 'activePassive' };
@@ -52,4 +55,5 @@ export const fortinet = Object.freeze({
     const details = { haMode: HA_MODE[ha] ?? null, vdoms: Number.isInteger(vdoms) && vdoms >= 0 ? vdoms : null };
     return { ...data, vendorDetails: details.haMode || details.vdoms !== null ? details : null };
   },
+  api: fortiosApi,
 });

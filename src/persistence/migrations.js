@@ -671,4 +671,13 @@ export const MIGRATIONS = Object.freeze([
       CREATE INDEX idx_discovery_runs_network ON discovery_runs (network_id, started_at);
     `,
   },
+  {
+    // Fase 15, bloque 15.9.2: el VDOM de FortiOS que lee una credencial de API (nulo = 'root').
+    // No es un secreto: se cambia sin volver a escribir el token. Columna nueva, sin reconstruir.
+    version: 10,
+    name: 'api-credential-vdom',
+    sql: `
+      ALTER TABLE api_credentials ADD COLUMN vdom TEXT CHECK (vdom IS NULL OR (length(vdom) BETWEEN 1 AND 31 AND vdom NOT GLOB '*[^A-Za-z0-9_-]*'));
+    `,
+  },
 ]);

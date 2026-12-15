@@ -236,6 +236,8 @@ export const SNMP_VERSION = Object.freeze({ '2c': 'SNMPv2c', 3: 'SNMPv3' });
 /** APIs de los equipos (fase 15, bloque 15.8.2). Valores de src/core/topology-model.js. */
 export const API_ADAPTER = Object.freeze({ juniper: 'Juniper Junos (API REST)', fortinet: 'Fortinet FortiOS (API REST)' });
 export const API_AUTH_KIND = Object.freeze({ token: 'Token', basic: 'Usuario y contraseña' });
+/** Puerto HTTPS de la API por omisión de cada adaptador (copia de `api.defaultPort`; lo verifica una prueba). */
+export const API_DEFAULT_PORT = Object.freeze({ juniper: 3443, fortinet: 443 });
 /** Comparación del certificado leído con la huella aceptada. */
 export const TLS_PIN_STATUS = Object.freeze({ new: 'Sin huella aceptada', same: 'Coincide con la aceptada', changed: 'Distinta de la aceptada' });
 export const SNMP_LEVEL = Object.freeze({ noAuthNoPriv: 'Sin autenticación ni cifrado', authNoPriv: 'Autenticación, sin cifrado', authPriv: 'Autenticación y cifrado' });

@@ -34,13 +34,20 @@ Las APIs de los fabricantes (Juniper y Fortinet) llegan en 1.7.0:
 | Fabricante | API | Equipos reales probados | Probado con | Estado |
 | --- | --- | --- | --- | --- |
 | Juniper (Junos) | REST de Junos, 10 RPC de consulta por GET (desde 15.9.1, sin publicar) | Ninguno | Muestras sintéticas de las respuestas JSON, armadas con las etiquetas documentadas, servidas por el servidor HTTPS local de prueba | **Sin probar con equipo real** |
-| Fortinet (FortiOS) | REST de FortiOS (15.9.2) | Ninguno | Todavía no | Pendiente |
+| Fortinet (FortiOS) | REST de FortiOS, 8 rutas por GET con `vdom`, versiones 7.0 a 7.6 (desde 15.9.2, sin publicar) | Ninguno | Muestras sintéticas de las respuestas JSON, armadas con la forma de las guías de Fortinet y de bibliotecas de terceros, servidas por el servidor HTTPS local de prueba | **Sin probar con equipo real** |
 
 **Riesgos conocidos de la API de Junos sin equipo real:**
 
 - los nombres de algunas etiquetas pueden cambiar entre versiones de Junos (por ejemplo, la interfaz local de LLDP o la zona en `show interfaces`). Una respuesta que no se reconoce deja su bloque vacío, sin suponer datos;
 - cómo responde un SRX a una RPC que no aplica (código HTTP o cuerpo de error);
 - si `show security policies` sin `detail` informa el registro de cada política.
+
+**Riesgos conocidos de la API de FortiOS sin equipo real:**
+
+- la referencia oficial pide una cuenta de desarrollador: las rutas y los campos salen de guías y bibliotecas de terceros, y cada ruta está «a verificar con un FortiGate real»;
+- el dúplex del estado de una interfaz es un número: se toma 1 como completo y 0 como medio, sin verificar;
+- los campos de los vecinos LLDP (`chassis_id`, `port_id`, `addresses` o `management_address`) y la forma del estado de las interfaces (objeto por nombre o lista);
+- si una ruta que no existe en una versión responde 404 o una envoltura de error.
 
 ## 3. Por dato leído
 

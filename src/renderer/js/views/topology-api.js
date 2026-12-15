@@ -15,7 +15,7 @@ import { el } from '../dom.js';
 import { errorState, infoAlert } from '../components/states.js';
 import { toneBadge } from '../components/metric-card.js';
 import { formatDateTime } from '../lib/format.js';
-import { API_ADAPTER, API_AUTH_KIND, TLS_PIN_STATUS, labelOf } from '../lib/labels.js';
+import { API_ADAPTER, API_AUTH_KIND, API_DEFAULT_PORT, TLS_PIN_STATUS, labelOf } from '../lib/labels.js';
 import { check, field, selectField, setError } from './topology-forms.js';
 
 const printable = (s) => /^[\x20-\x7e]+$/.test(s);
@@ -34,9 +34,21 @@ export function parsePort(text) {
   return { port: Number(t) };
 }
 
+/** Puerto de omisión del adaptador (Junos 3443, FortiOS 443). */
+export const defaultPortOf = (adapter) => API_DEFAULT_PORT[adapter] ?? DEFAULT_PORT;
+const VDOM = /^[A-Za-z0-9_-]{1,31}$/;
+
+/** VDOM escrito por el usuario: vacío = `root` (null); si no, letras, dígitos, «_» y «-», hasta 31. */
+export function parseVdom(text) {
+  const t = String(text ?? '').trim();
+  if (t === '') return { vdom: null };
+  return VDOM.test(t) ? { vdom: t } : { error: 'El VDOM tiene letras, dígitos, «_» o «-», hasta 31.' };
+}
+
 /** Texto de una credencial guardada (sin secretos: la interfaz nunca los recibe). */
 export function apiCredentialText(c) {
-  const parts = [labelOf(API_ADAPTER, c.adapter), c.kind === 'basic' ? `usuario ${c.user}` : 'token', `puerto ${c.port ?? DEFAULT_PORT}`];
+  const parts = [labelOf(API_ADAPTER, c.adapter), c.kind === 'basic' ? `usuario ${c.user}` : 'token', `puerto ${c.port ?? defaultPortOf(c.adapter)}`];
+  if (c.adapter === 'fortinet') parts.push(`VDOM ${c.vdom ?? 'root'}`);
   return parts.join(' · ');
 }
 
@@ -62,6 +74,7 @@ export function createApiPanel({ signal }) {
   const cUser = field('topo-api-c-user', 'Usuario', { maxLength: 64 });
   const cSecret = field('topo-api-c-secret', 'Token', { type: 'password', maxLength: 512 });
   const cPort = field('topo-api-c-port', 'Puerto (opcional)', { maxLength: 5, inputMode: 'numeric', placeholder: String(DEFAULT_PORT), hint: `Vacío: ${DEFAULT_PORT}.` });
+  const cVdom = field('topo-api-c-vdom', 'VDOM (opcional)', { maxLength: 31, placeholder: 'root', hint: 'Vacío: root. Solo FortiGate.' });
   const cChangeSecret = check('topo-api-c-change', 'Cambiar el equipo, la autenticación o el secreto (se escribe completo de nuevo)', false);
   const cSave = el('button', { type: 'button', class: 'btn btn-primary', text: 'Guardar credencial' });
   const cCancel = el('button', { type: 'button', class: 'btn', text: 'Cancelar' });
@@ -72,7 +85,7 @@ export function createApiPanel({ signal }) {
     'div',
     { class: 'stack', id: 'topo-api-cred-form', role: 'group', 'aria-labelledby': 'topo-api-c-title', hidden: true },
     cTitle,
-    el('div', { class: 'form-row' }, cName.node, cPort.node),
+    el('div', { class: 'form-row' }, cName.node, cPort.node, cVdom.node),
     cChangeSecret.node,
     cDefSlot,
     el('p', { class: 'field-hint', text: 'Use un usuario o un perfil de API de solo lectura, limitado a la dirección de este equipo. El secreto se cifra con el almacén seguro del sistema y no se vuelve a mostrar.' }),
@@ -86,7 +99,20 @@ export function createApiPanel({ signal }) {
     cSecret.node.querySelector('label').textContent = basic ? 'Contraseña' : 'Token';
   };
   cKind.control.addEventListener('change', syncKind);
-  cChangeSecret.control.addEventListener('change', () => (cDefSlot.hidden = !cChangeSecret.control.checked));
+  /** El equipo que queda: el elegido si se escribe la definición; si no, el de la credencial que se cambia. */
+  const effectiveAdapter = () => (!editing || cChangeSecret.control.checked ? cAdapter.control.value : editing.adapter);
+  const syncAdapter = () => {
+    const adapter = effectiveAdapter();
+    const p = String(defaultPortOf(adapter));
+    cPort.control.placeholder = p;
+    cPort.hint.textContent = `Vacío: ${p}.`;
+    cVdom.node.hidden = adapter !== 'fortinet';
+  };
+  cAdapter.control.addEventListener('change', syncAdapter);
+  cChangeSecret.control.addEventListener('change', () => {
+    cDefSlot.hidden = !cChangeSecret.control.checked;
+    syncAdapter();
+  });
   syncKind();
 
   const clearSecret = () => {
@@ -98,15 +124,17 @@ export function createApiPanel({ signal }) {
     cTitle.textContent = c ? `Cambiar «${c.name}»` : 'Nueva credencial de API';
     cName.control.value = c?.name ?? '';
     cPort.control.value = c?.port ? String(c.port) : '';
+    cVdom.control.value = c?.vdom ?? '';
     cAdapter.control.value = c?.adapter ?? 'juniper';
     cKind.control.value = c?.kind ?? 'token';
     cUser.control.value = c?.user ?? '';
-    for (const f of [cName, cPort, cUser]) setError(f, null);
+    for (const f of [cName, cPort, cVdom, cUser]) setError(f, null);
     clearSecret();
     syncKind();
     cChangeSecret.node.hidden = !c;
     cChangeSecret.control.checked = false;
     cDefSlot.hidden = Boolean(c);
+    syncAdapter();
     cFormMsg.replaceChildren();
     credForm.hidden = false;
     cName.control.focus();
@@ -125,8 +153,11 @@ export function createApiPanel({ signal }) {
     setError(cName, name ? null : 'Indique el nombre.');
     const p = parsePort(cPort.control.value);
     setError(cPort, p.error ?? null);
+    const fortinet = effectiveAdapter() === 'fortinet';
+    const v = fortinet ? parseVdom(cVdom.control.value) : { vdom: null };
+    setError(cVdom, v.error ?? null);
     let credential = null;
-    let ok = Boolean(name) && !p.error;
+    let ok = Boolean(name) && !p.error && !v.error;
     if (!editing || cChangeSecret.control.checked) {
       const kind = cKind.control.value;
       const user = cUser.control.value.trim();
@@ -140,8 +171,8 @@ export function createApiPanel({ signal }) {
     }
     if (!ok) return;
     try {
-      if (editing) await api.intel.updateApiCredential({ id: editing.id, name, port: p.port, ...(credential ? { credential } : {}) });
-      else await api.intel.createApiCredential({ networkId, name, port: p.port, credential });
+      if (editing) await api.intel.updateApiCredential({ id: editing.id, name, port: p.port, ...(fortinet ? { vdom: v.vdom } : {}), ...(credential ? { credential } : {}) });
+      else await api.intel.createApiCredential({ networkId, name, port: p.port, ...(fortinet ? { vdom: v.vdom } : {}), credential });
       closeCredForm();
       await loadAll();
       credMsg.replaceChildren(infoAlert('Credencial guardada', el('p', { text: `«${name}» quedó guardada con el secreto cifrado.` })));

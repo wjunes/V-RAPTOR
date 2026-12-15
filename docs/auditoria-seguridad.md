@@ -73,7 +73,8 @@ Hay 118 canales (2026-12-15, con los de topología de la fase 12, los de SNMP de
   - **Aceptar la huella** (`intel:acceptTlsPin`): exige que el usuario marque que la comparó con la del equipo, y el proceso principal vuelve a leer el certificado: si el equipo ya no presenta esa huella, no se acepta. Aceptarla o cambiarla queda en el registro de actividad, con la huella anterior.
   - Las consultas llegan con los adaptadores (15.9).
 - **Consulta por API (fase 15, bloque 15.9.1):** `services/api/run.js` y `startApi` en `main/topology.js`. Todavía sin canal IPC: se usa solo desde las pruebas.
-  - Solo las rutas GET que declara el adaptador, en el orden y con el plan del adaptador; la lista cerrada de Junos tiene diez RPC de consulta (`/rpc/get-…`). Ninguna excepción de método: Junos acepta GET para las RPC de consulta.
+  - Solo las rutas GET que declara el adaptador, en el orden y con el plan del adaptador; la lista cerrada de Junos tiene diez RPC de consulta (`/rpc/get-…`) y la de FortiOS (15.9.2), ocho rutas `/api/v2/monitor/…` y `/api/v2/cmdb/…`. Ninguna excepción de método: Junos acepta GET para las RPC de consulta.
+  - El único parámetro de FortiOS es `vdom`, validado al guardar la credencial (1 a 31 letras, números, `_` o `-`) y con un `CHECK` en la base; el cliente lo codifica en la URL. El token nunca va en la URL.
   - Destinos: IP privada (el bucle local solo en la autoverificación y las pruebas), hasta 32, cada uno con una credencial de API de la red. La credencial se descifra solo en el proceso principal y solo para esa corrida.
   - Sin huella TLS aceptada para esa IP y ese puerto, ese equipo no se consulta: el cliente no conecta.
   - La autorización (quién autorizó y la confirmación) queda en el registro de actividad antes de enviar nada, con la IP, el puerto, el nombre de la credencial, el adaptador y si tenía huella; nunca el secreto.

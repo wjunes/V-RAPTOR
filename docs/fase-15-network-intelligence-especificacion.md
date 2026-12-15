@@ -517,7 +517,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | 15.6 ✔ | **Hecho** (2026-12-15), en cuatro sub-bloques (ver §17): 15.6.1 ✔ (motor de correlación y discrepancias), 15.6.2 ✔ (inventario y mapa), 15.6.3 ✔ (Seguridad, discrepancias y antigüedad de la tabla MAC), 15.6.4 ✔ (comparación, informe y exportaciones). Correlación, clases de evidencia y discrepancias; integración con inventario, mapa, comparación, seguridad y exportaciones | 10, 11 | 1.6.0 |
 | 15.7 ✔ | **Hecho** (2026-12-15), ver §17. Validación final, documentación y matriz de compatibilidad (`compatibilidad.md`); versión 1.6.0 | 13, 14 (parcial) | 1.6.0 |
 | 15.8 | Cliente HTTPS de solo lectura, credenciales de API, huellas TLS, servidor de prueba | 4, 5 (API) | 1.7.0 |
-| 15.9 | En tres sub-bloques (ver §17): 15.9.1 ✔ (consulta por API y adaptador de Junos), 15.9.2 (adaptador de FortiOS), 15.9.3 (modelo unificado y pantalla). API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
+| 15.9 | En tres sub-bloques (ver §17): 15.9.1 ✔ (consulta por API y adaptador de Junos), 15.9.2 ✔ (adaptador de FortiOS), 15.9.3 (modelo unificado y pantalla). API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
 | 15.10 | Análisis de firewall, aislamiento de invitados con sus cuatro capas, integración con el planificador y el informe | 12, §16 | 1.7.0 |
 | 15.11 | Validación final; versión 1.7.0 | 13, 14 | 1.7.0 |
 
@@ -1094,3 +1094,30 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
     - las validaciones antes de enviar nada;
     - el puerto 3443 por omisión y la cancelación.
 - **Resultado:** `npm test` completo: 667 pruebas de unitarias e integración (662 pasan, 0 fallan, 5 se omiten, las mismas) y las 2 de Electron, con la autoverificación.
+
+### 15.9.2 (2026-12-15)
+
+- **Adaptador de FortiOS** (`intel/adapters/fortios-api.js`, como `api` del adaptador `fortinet`): las 8 rutas del plan, todas por GET y con el parámetro `vdom`, puerto 443 y token en `Authorization: Bearer`. Da la lectura de API descrita en `adaptadores.md` §12:
+  - sistema e identificación confirmada con la fuente `api:<ruta>`: modelo, FortiOS y número de serie;
+  - interfaces del VDOM leído, con la configuración y el estado unidos por nombre, la zona, el rol, la VLAN y su interfaz padre, y los miembros de un agregado;
+  - zonas, políticas en su orden, rutas IPv4 activas, vecinos LLDP y ARP. FortiOS no da tabla de reenvío ni VLAN en estas rutas: quedan en null.
+- **Versiones (A-D3):** `plan` lee la versión de la envoltura de `system/status`. De 7.0 a 7.6 se leen todas las rutas. Antes de 7.0, o si la versión no se reconoce, solo el estado, y el resto queda `unsupported-version`. Después de 7.6 se lee todo, con la nota `untested-version`.
+- **VDOM (migración v10):** `api_credentials` suma la columna `vdom`: opcional, de 1 a 31 letras, números, `_` o `-`, y solo para `fortinet`. Sin VDOM se consulta `root`.
+  - Si la credencial deja de ser de Fortinet, el VDOM se borra. El registro de actividad anota el VDOM y, al cambiarlo, `changed: ['vdom']`;
+  - el panel «API de los equipos» muestra el campo solo para Fortinet, y el puerto por omisión de cada adaptador (Junos 3443, FortiOS 443);
+  - la autorización registrada y lo que devuelve `startApi` llevan el VDOM de cada destino de Fortinet.
+- **Precisiones:**
+  - **la consulta pasa los parámetros a `normalize`** (`query`): FortiOS los necesita para quedarse con las interfaces del VDOM leído, porque `cmdb/system/interface` trae las de todos;
+  - **la interfaz de la lectura de API suma** `vlan` y `members` (también en Junos, en null y vacío) y, solo en FortiOS, `role`;
+  - **una política** guarda `vendorAction` (la acción tal cual) y, en FortiOS, `logMode`. Una acción que no es aceptar ni denegar (por ejemplo, `ipsec`) queda con `action` en null. `logtraffic` `all` o `utm` es `log: true`; `disable` es `false`;
+  - **dúplex:** el estado de una interfaz trae un número. Se toma 1 como completo y 0 como medio, **sin verificar con un equipo real**;
+  - **LLDP:** FortiOS no informa el subtipo del chasis ni del puerto. Un valor con forma de MAC queda `macAddress`; el resto, sin subtipo. Las direcciones de administración pueden venir en `addresses` o en `management_address`;
+  - **rutas:** el protocolo `connect` es `connected`, y el gateway 0.0.0.0 no es un siguiente salto;
+  - **la envoltura:** solo una respuesta con `status: 'success'` y `results` se interpreta. Cualquier otra queda `unrecognized`.
+- **Muestras** (`tests/fixtures/api/fortios/`, una por ruta): sintéticas, no capturadas de un equipo real. Hay una interfaz de otro VDOM, una VLAN de invitados con su zona, una política `ipsec` y una con registro `utm`.
+- **Pruebas:**
+  - unitarias:
+    - `tests/unit/fortios-api.test.js` (8 pruebas): la parte `api` del adaptador, la envoltura y la versión, el plan por versión, la lectura completa de las muestras, otro VDOM, respuestas con otra forma y versión posterior a 7.6, solo el estado y más de 2000 rutas, y LLDP;
+    - en `api-credentials.test.js`, el VDOM en la credencial y en los canales; en `intel-labels.test.js`, que el puerto por omisión del renderer coincide con el de cada adaptador; en `topology-schema.test.js`, la migración v10;
+  - de integración, en `tests/integration/api-run.test.js`, una consulta completa a un FortiGate: `?vdom=root` en cada petición, la interfaz de otro VDOM fuera, el token fuera de la base y del registro, y una versión anterior a 7.0 que lee solo el estado.
+- **Resultado:** `npm test` completo: 679 pruebas de unitarias e integración (674 pasan, 0 fallan, 5 se omiten, las mismas que antes) y las 2 de Electron, con la autoverificación.

@@ -49,7 +49,7 @@ test('crear: el secreto se guarda cifrado, no vuelve a la interfaz y no va al re
   const { db, networkId, service } = setup();
   const t = service.create({ networkId, name: 'Firewall', port: null, credential: { adapter: 'fortinet', kind: 'token', secret: TOKEN } });
   const b = service.create({ networkId, name: 'SRX', port: 8443, credential: { adapter: 'juniper', kind: 'basic', user: 'lector', secret: PASSWORD } });
-  assert.deepEqual(Object.keys(t).sort(), ['adapter', 'createdAt', 'id', 'kind', 'name', 'networkId', 'port', 'updatedAt', 'user']);
+  assert.deepEqual(Object.keys(t).sort(), ['adapter', 'createdAt', 'id', 'kind', 'name', 'networkId', 'port', 'updatedAt', 'user', 'vdom']);
   assert.deepEqual([t.kind, t.user, t.port], ['token', null, null]);
   assert.deepEqual([b.kind, b.user, b.port, b.adapter], ['basic', 'lector', 8443, 'juniper']);
   const listed = JSON.stringify(service.list({ networkId }));
@@ -76,6 +76,27 @@ test('cambiar: nombre y puerto sin tocar el secreto; el secreto se reemplaza com
   const log = activity(db).filter((a) => a.action === 'api-credential-updated');
   assert.deepEqual(log.map((a) => a.detail.changed), [['name', 'port'], ['definition', 'secret']]);
   assert.equal(dump(db).includes(PASSWORD), false);
+});
+
+test('VDOM (15.9.2): solo en FortiOS, se cambia sin tocar el secreto y no aplica si deja de ser FortiOS', () => {
+  const { db, networkId, service } = setup();
+  const fw = service.create({ networkId, name: 'FW', port: null, vdom: 'sede_1', credential: { adapter: 'fortinet', kind: 'token', secret: TOKEN } });
+  assert.equal(fw.vdom, 'sede_1');
+  assert.equal(service.create({ networkId, name: 'FW2', port: null, credential: { adapter: 'fortinet', kind: 'token', secret: TOKEN } }).vdom, null, 'sin VDOM: root al consultar');
+  assert.throws(() => service.create({ networkId, name: 'SRX', port: null, vdom: 'root', credential: { adapter: 'juniper', kind: 'token', secret: TOKEN } }), /no es válida/);
+  for (const bad of ['', 'dos palabras', 'a'.repeat(32), 'v;x']) assert.throws(() => service.update({ id: fw.id, vdom: bad }), /no es válida/, bad);
+  assert.equal(service.update({ id: fw.id, vdom: 'root' }).vdom, 'root');
+  assert.deepEqual(service.resolve(fw.id).auth, { kind: 'token', token: TOKEN }, 'el secreto sigue igual');
+  assert.equal(service.update({ id: fw.id, vdom: 'root' }).vdom, 'root');
+  // Pasa a ser de Junos: el VDOM se borra.
+  assert.equal(service.update({ id: fw.id, credential: { adapter: 'juniper', kind: 'token', secret: TOKEN } }).vdom, null);
+  assert.throws(() => service.update({ id: fw.id, vdom: 'root' }), /no es válida/, 'Junos no tiene VDOM');
+  const log = activity(db).filter((a) => a.action.startsWith('api-credential-') && a.detail.credentialId === fw.id);
+  assert.deepEqual(log.map((a) => [a.action, a.detail.vdom, a.detail.changed]), [
+    ['api-credential-created', 'sede_1', undefined],
+    ['api-credential-updated', 'root', ['vdom']],
+    ['api-credential-updated', null, ['vdom', 'definition', 'secret']],
+  ], 'el mismo VDOM otra vez no registra un cambio');
 });
 
 test('nombre repetido, red inexistente, borrar y borrar la red', () => {
@@ -159,11 +180,16 @@ test('canales intel:*: esquemas cerrados; el error no repite el secreto', async 
   const call = (ch, arg) => handlers.get(ch)({ senderFrame: { url: 'app://vraptor/index.html' } }, arg);
   const good = { networkId: 1, name: 'FW', port: null, credential: { adapter: 'fortinet', kind: 'token', secret: 'secreto-que-no-sale' } };
   assert.equal((await call('intel:createApiCredential', good)).ok, true);
+  assert.equal((await call('intel:createApiCredential', { ...good, vdom: 'sede_1' })).ok, true);
+  assert.equal((await call('intel:updateApiCredential', { id: 1, vdom: null })).ok, true);
+  assert.equal((await call('intel:updateApiCredential', { id: 1, vdom: 'root' })).ok, true);
   for (const bad of [
     { ...good, extra: 1 },
     { ...good, credential: { ...good.credential, adapter: 'cisco' } },
     { ...good, credential: { ...good.credential, secret: 'secreto-que-no-sale\n' } },
     { ...good, port: 0 },
+    { ...good, vdom: 'dos palabras' },
+    { ...good, vdom: 'a'.repeat(32) },
   ]) {
     const r = await call('intel:createApiCredential', bad);
     assert.equal(r.ok, false);

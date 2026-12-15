@@ -384,7 +384,7 @@ test('migración v9: actualiza una base 1.6.0 (v8) con datos; consultas por API 
   const runRows = db.prepare('SELECT * FROM discovery_runs ORDER BY id').all().map((r) => ({ ...r }));
   db.close();
 
-  db = openDatabase(file);
+  db = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 9) });
   assert.equal(currentSchemaVersion(db), 9);
   assert.deepEqual(Object.fromEntries(tables.map((x) => [x, count(db, x)])), before);
   assert.deepEqual(db.prepare('SELECT * FROM discovery_runs ORDER BY id').all().map((r) => ({ ...r })), runRows, 'las corridas quedan iguales, con su programación');
@@ -408,5 +408,31 @@ test('migración v9: actualiza una base 1.6.0 (v8) con datos; consultas por API 
   db.prepare('UPDATE discovery_runs SET schedule_id = ? WHERE id = ?').run(sched2, other);
   db.prepare('DELETE FROM monitor_schedules WHERE id = ?').run(sched2);
   assert.equal(db.prepare('SELECT schedule_id FROM discovery_runs WHERE id = ?').get(other).schedule_id, null);
+  db.close();
+});
+
+test('migración v10: el VDOM de las credenciales de API, sin tocar las que ya había (15.9.2)', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'vraptor-v10-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'v.db');
+  let db = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 9) });
+  const ids = seed(db);
+  const before = insertApiCredential(db, ids.net, { name: 'SRX', auth_kind: 'basic', user_name: 'lector', port: 3443 });
+  const rows = db.prepare('SELECT * FROM api_credentials ORDER BY id').all().map((r) => ({ ...r }));
+  db.close();
+
+  db = openDatabase(file);
+  assert.equal(currentSchemaVersion(db), 10);
+  assert.deepEqual(db.prepare('SELECT * FROM api_credentials ORDER BY id').all().map((r) => ({ ...r })), rows.map((r) => ({ ...r, vdom: null })), 'las credenciales quedan iguales, sin VDOM');
+  assert.equal(db.prepare('SELECT vdom FROM api_credentials WHERE id = ?').get(before).vdom, null);
+  const setVdom = (v) => attempt(db, () => db.prepare('UPDATE api_credentials SET vdom = ? WHERE id = ?').run(v, before));
+  assert.ok(setVdom('root'));
+  assert.ok(setVdom('sede_2-norte'));
+  assert.ok(setVdom(null));
+  assert.ok(!setVdom(''), 'vacío');
+  assert.ok(!setVdom('dos palabras'), 'espacios');
+  assert.ok(!setVdom('a'.repeat(32)), 'más de 31');
+  assert.ok(!setVdom('vdom;x'), 'otros caracteres');
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   db.close();
 });
