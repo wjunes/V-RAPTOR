@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compareReadings, compareRuns, eventsFromComparison, snapshotRun } from '../../src/services/topology/compare.js';
-import { COMPARISON_KINDS, CHANGE_KINDS, SNMP_DETAIL_CHANGE_KINDS } from '../../src/core/topology-model.js';
+import { COMPARISON_KINDS, CHANGE_KINDS, SNMP_DETAIL_CHANGE_KINDS, API_DETAIL_CHANGE_KINDS } from '../../src/core/topology-model.js';
 
 const idf = (value, source = 'snmp:ENTITY-MIB', certainty = 'confirmed') => ({ value, source, certainty, sources: [source], others: [] });
 const iface = (index, name, o = {}) => ({ index, name, descr: null, alias: null, class: 'physical', operStatus: 'up', mode: 'access', nativeVlan: null, allowedVlans: null, ...o });
@@ -20,7 +20,7 @@ function unified({ model = 'EX2300-24P', firmware = '21.4R3', modelSource, inter
 }
 
 test('tipos de cambio: los de la comparación incluyen los de los avisos y los de detalle, sin repetir', () => {
-  assert.deepEqual(COMPARISON_KINDS, [...CHANGE_KINDS, ...SNMP_DETAIL_CHANGE_KINDS]);
+  assert.deepEqual(COMPARISON_KINDS, [...CHANGE_KINDS, ...SNMP_DETAIL_CHANGE_KINDS, ...API_DETAIL_CHANGE_KINDS]);
   assert.equal(new Set(COMPARISON_KINDS).size, COMPARISON_KINDS.length);
   for (const k of SNMP_DETAIL_CHANGE_KINDS) assert.ok(!CHANGE_KINDS.includes(k), `${k} no genera avisos`);
 });

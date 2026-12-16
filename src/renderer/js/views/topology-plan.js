@@ -37,6 +37,9 @@ const EXPORTS = [
   ['snmp-capabilities', 'Capacidades de los equipos leídos (SNMP)', 'none'],
   ['snmp-interfaces', 'Interfaces de los equipos leídos (SNMP)', 'none'],
   ['discrepancies', 'Discrepancias entre fuentes (SNMP)', 'none'],
+  ['fw-zones', 'Zonas de firewall (API)', 'none'],
+  ['fw-policies', 'Políticas de firewall (API)', 'none'],
+  ['guest-isolation', 'Aislamiento de invitados', 'none'],
   ['baseline', 'Línea base (equipos aprobados)', 'none'],
 ];
 

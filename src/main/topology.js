@@ -786,8 +786,10 @@ export function createTopologyService({
     const [before, after] = [beforeRun, afterRun].map((run) => snapshotRun({ run, observations: repo.listObservations(run.id) }));
     const at = (s) => s.run.endedAt;
     const snmp = { before: repo.listSnmpReadings(networkId, { at: at(before), graceMs: SNMP_GRACE_MS }), after: repo.listSnmpReadings(networkId, { at: at(after), graceMs: SNMP_GRACE_MS }) };
+    // Las consultas por API de cada momento (15.10.3), con el mismo margen que SNMP.
+    const apiReadings = { before: repo.listApiObservations(networkId, { at: at(before), graceMs: SNMP_GRACE_MS }), after: repo.listApiObservations(networkId, { at: at(after), graceMs: SNMP_GRACE_MS }) };
     const baseline = new Set(repo.listBaseline(networkId).map((b) => b.identity));
-    return compareSnapshots({ before, after, earlier: repo.listSeenIdentities(networkId, after.run.startedAt), inventory: repo.listDevices(networkId), snmp, baseline });
+    return compareSnapshots({ before, after, earlier: repo.listSeenIdentities(networkId, after.run.startedAt), inventory: repo.listDevices(networkId), snmp, api: apiReadings, baseline });
   }
 
   /**
@@ -1254,6 +1256,9 @@ export function createTopologyService({
     const network = requireNetwork(proposal.networkId);
     const proposalFindings = getProposalSecurity({ proposalId, version: n }).findings;
     const currentFindings = getSecurity({ networkId: proposal.networkId }).findings;
+    // Firewalls leídos por API (15.10.3): zonas que sirven cada segmento propuesto y verificaciones previas.
+    const { devices: base, model: snmpModel } = currentDevices(proposal.networkId);
+    const intel = hasReadings(proposal.networkId, snmpModel) ? intelOf(proposal.networkId, base) : null;
     const document = buildPlan({
       network,
       proposal: { id: proposalId, name: proposal.name, version: n, document: v.document, note: v.note },
@@ -1266,6 +1271,7 @@ export function createTopologyService({
       generatedAt: now().toISOString(),
       appVersion,
       snmp: ctx.snmp,
+      intel,
     });
     const id = repo.savePlan({ proposalId, version: n, appVersion, title: document.title, document });
     return repo.getPlan(id);
@@ -1287,8 +1293,10 @@ export function createTopologyService({
     // pasan a «Red propia N» y «Punto N».
     const aliases = wifiRepo ? [...wifiRepo.listSsids(networkId).map((x, i) => [x.ssid, `Red propia ${i + 1}`]), ...wifiRepo.listLocations(networkId).map((x, i) => [x, `Punto ${i + 1}`])] : [];
     // Fase 15 (15.6.4): números de serie y descripciones de interfaz, también dentro de los textos.
-    if (hasReadings(networkId, snmp)) aliases.push(...intelAliases(intelOf(networkId, repo.listDevices(networkId)).devices));
-    return { names, networkName: network?.name ?? null, extra: [network?.client, network?.location].filter(Boolean), aliases };
+    // 15.10.3: nombres de zonas y de políticas de firewall, solo como valor completo o entre «».
+    const intelDevices = hasReadings(networkId, snmp) ? intelOf(networkId, repo.listDevices(networkId)).devices : [];
+    aliases.push(...intelAliases(intelDevices));
+    return { names, networkName: network?.name ?? null, extra: [network?.client, network?.location].filter(Boolean), aliases, exact: firewallAliases(intelDevices) };
   }
 
   /** Diálogo, escritura y registro de una exportación. */
@@ -1374,6 +1382,14 @@ export function createTopologyService({
       }
       return rows;
     }
+    // Fase 15 (15.10.3): zonas, políticas y aislamiento de invitados.
+    if (kind === 'fw-zones' || kind === 'fw-policies') {
+      const { devices: base, model } = currentDevices(networkId);
+      if (!hasReadings(networkId, model)) return [];
+      const seg = getSegmentation({ networkId });
+      return firewallRows(analyzeFirewalls(intelOf(networkId, base), { segments: seg.segments ?? [], profiles: listProfiles() }))[kind === 'fw-zones' ? 'zones' : 'policies'];
+    }
+    if (kind === 'guest-isolation') return guestRows(getSecurity({ networkId }).guestIsolation);
     if (kind === 'baseline') {
       // Nota del usuario como userNotes: la anonimización la quita, como las notas de los equipos.
       const inv = repo.listDevices(networkId);
@@ -1397,7 +1413,7 @@ export function createTopologyService({
     const needsProposal = ['vlans', 'addressing', 'matrix'].includes(kind);
     if (needsProposal && !proposalId) throw new VRaptorError(ErrorCode.INVALID_ARG, { message: 'Elija una propuesta para exportar esta tabla.', detail: 'sin propuesta' });
     const pv = proposalId ? proposalVersionFor(networkId, proposalId, version) : null;
-    const what = { baseline: 'linea-base', inventory: 'inventario', vlans: 'vlan', addressing: 'direccionamiento', matrix: 'matriz', findings: 'hallazgos', 'snmp-vlans': 'vlan-observadas', 'snmp-links': 'enlaces-fisicos', 'snmp-capabilities': 'capacidades', 'snmp-interfaces': 'interfaces', discrepancies: 'discrepancias' }[kind];
+    const what = { baseline: 'linea-base', inventory: 'inventario', vlans: 'vlan', addressing: 'direccionamiento', matrix: 'matriz', findings: 'hallazgos', 'snmp-vlans': 'vlan-observadas', 'snmp-links': 'enlaces-fisicos', 'snmp-capabilities': 'capacidades', 'snmp-interfaces': 'interfaces', discrepancies: 'discrepancias', 'fw-zones': 'zonas-firewall', 'fw-policies': 'politicas-firewall', 'guest-isolation': 'aislamiento-invitados' }[kind];
     const build = () => {
       let rows = tableRows(networkId, kind, pv);
       if (anon) rows = anonymize(rows, anonymizeOptions(networkId));
@@ -1450,11 +1466,15 @@ export function createTopologyService({
       };
     }
     // Fase 15 (15.6.4): capacidades e interfaces de los equipos leídos y discrepancias entre fuentes.
-    const intel = hasReadings(networkId, ctx.snmp) ? reportIntel(intelOf(networkId, repo.listDevices(networkId))) : null;
+    // 15.10.3: zonas y políticas leídas por API, y el aislamiento de invitados con sus cuatro capas.
+    const correlation = hasReadings(networkId, ctx.snmp) ? intelOf(networkId, repo.listDevices(networkId)) : null;
+    const intel = correlation ? { ...reportIntel(correlation), ...firewallRows(analyzeFirewalls(correlation, { segments: ctx.segmentation.segments ?? [], profiles: ctx.profiles })) } : null;
+    const security = getSecurity({ networkId });
     return {
       network,
       inventory: { architecture, lastRun: lastRun && { startedAt: lastRun.startedAt }, deviceCount: ctx.devices.length, segmentCount: ctx.segmentation.segments.length, typeCounts, intel },
-      findings: getSecurity({ networkId }).findings,
+      findings: security.findings,
+      guestIsolation: guestRows(security.guestIsolation),
       events: repo.listEvents(networkId, { limit: 5000 }),
       proposal,
       anonymizeOptions: anonymizeOptions(networkId),
@@ -1628,6 +1648,77 @@ export function intelAliases(devices) {
     }
   }
   return [...[...serials].map((x) => [x, '[número de serie]']), ...[...descriptions].filter((x) => !names.has(x.toLowerCase())).map((x) => [x, '[descripción]'])];
+}
+
+/**
+ * Nombres de zonas y de políticas de firewall leídos por API, numerados (15.10.3, §9): «[zona 1]»,
+ * «[política 1]». El mismo nombre en dos equipos lleva el mismo número.
+ */
+export function firewallAliases(devices) {
+  const zones = new Map();
+  const policies = new Map();
+  for (const d of devices ?? []) {
+    for (const z of d.firewall?.zones ?? []) if (z.name && !zones.has(z.name)) zones.set(z.name, `[zona ${zones.size + 1}]`);
+    for (const p of d.firewall?.policies ?? []) if (p.name && !policies.has(p.name)) policies.set(p.name, `[política ${policies.size + 1}]`);
+  }
+  // Una zona que se llama igual que una política queda como zona.
+  return [...zones, ...[...policies].filter(([k]) => !zones.has(k))];
+}
+
+/**
+ * Filas de zonas y políticas de los firewalls analizados (15.10.3), para las exportaciones y el
+ * informe. Los nombres de zonas y políticas quedan como valores sueltos (o en listas): así la
+ * anonimización los reemplaza sin tocar otros textos.
+ */
+export function firewallRows(firewalls) {
+  const segText = (s) => (s.name ? `${s.name} (${s.cidr})` : s.cidr);
+  const zones = [];
+  const policies = [];
+  for (const f of firewalls ?? []) {
+    const who = { ip: f.ip, deviceName: f.name, vdom: f.vdom, observedAt: f.observedAt };
+    for (const z of f.analysis.zones) zones.push({ ...who, zone: z.name, interfaces: z.interfaces.map((i) => ({ name: i.name, addresses: i.addresses.map((a) => (a.prefix !== null && a.prefix !== undefined ? `${a.ip}/${a.prefix}` : a.ip)) })), segments: z.segments.map(segText) });
+    for (const p of f.analysis.policies) {
+      policies.push({
+        ...who,
+        order: p.order,
+        id: p.id === null || p.id === undefined ? null : String(p.id),
+        name: p.name,
+        fromZones: p.fromZones,
+        toZones: p.toZones,
+        from: { any: p.from.any },
+        to: { any: p.to.any },
+        sources: p.sources,
+        destinations: p.destinations,
+        services: p.services,
+        action: p.action,
+        vendorAction: p.vendorAction,
+        enabled: p.enabled,
+        log: p.log,
+        nat: p.nat,
+        fromSegments: p.from.any ? [] : p.from.segments.map(segText),
+        toSegments: p.to.any ? [] : p.to.segments.map(segText),
+        evaluation: p.evaluation,
+        unevaluated: p.unevaluated,
+        shadowedBy: p.shadowedBy,
+      });
+    }
+  }
+  return { zones, policies };
+}
+
+/** Filas del aislamiento de invitados (15.10.3): un segmento por fila con sus cuatro capas. */
+export function guestRows(guestIsolation) {
+  return (guestIsolation?.segments ?? []).map((g) => ({
+    segment: g.segment.name,
+    cidr: g.segment.cidr,
+    state: g.result.state,
+    observed: g.layers.observed,
+    inferred: g.layers.inferred,
+    recommended: g.layers.recommended,
+    test: g.layers.test.text,
+    dependencies: g.layers.test.dependencies,
+    notes: g.result.notes,
+  }));
 }
 
 /** Zonas y políticas analizadas para la interfaz (15.10.1): tal cual, con su evaluación. */

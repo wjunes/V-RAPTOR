@@ -382,6 +382,38 @@ export function createTopologyRepository(db, { now = () => new Date() } = {}) {
     },
 
     /**
+     * Lectura por API de cada IP vigente en un momento (fase 15, bloque 15.10.3), como
+     * listSnmpReadings: la última observación `method = 'api'` hasta `at` o, si no hay, la primera
+     * dentro de `graceMs` después. Sin `at`, la última de cada IP.
+     */
+    listApiObservations(networkId, { at = null, graceMs = 0 } = {}) {
+      const rows = db
+        .prepare(
+          `SELECT o.run_id AS runId, o.observed_at AS observedAt, o.ip, o.data_json
+           FROM observations o JOIN discovery_runs r ON r.id = o.run_id
+           WHERE r.network_id = ? AND r.kind = 'api' AND o.method = 'api' AND o.ip IS NOT NULL
+           ORDER BY r.started_at DESC, r.id DESC, o.id`,
+        )
+        .all(networkId);
+      let ordered = rows;
+      if (at) {
+        const limit = Date.parse(at);
+        const t = (r) => Date.parse(r.observedAt);
+        const prior = rows.filter((r) => t(r) <= limit).sort((x, y) => t(y) - t(x));
+        const soon = rows.filter((r) => t(r) > limit && t(r) <= limit + graceMs).sort((x, y) => t(x) - t(y));
+        ordered = [...prior, ...soon];
+      }
+      const seen = new Set();
+      const out = [];
+      for (const r of ordered) {
+        if (seen.has(r.ip)) continue;
+        seen.add(r.ip);
+        out.push({ runId: r.runId, observedAt: r.observedAt, ip: r.ip, data: JSON.parse(r.data_json) });
+      }
+      return out;
+    },
+
+    /**
      * Última lectura por API de cada IP de la red (fase 15, bloque 15.9.3.1): la observación
      * `method = 'api'` más reciente (lo normalizado) y el último intento, aunque haya fallado sin
      * datos (`lastAttempt`, del resumen de la corrida). Una IP con intentos y sin ninguna lectura

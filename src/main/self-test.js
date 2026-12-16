@@ -734,6 +734,9 @@ async function rendererProbe(args = {}) {
     const gi = sec.data?.guestIsolation?.segments?.find((x) => x.segment.cidr === '192.168.20.0/24');
     r.guestIso = gi ? { state: gi.result.state, testDone: gi.layers.test.done, policy: gi.layers.observed.find((x) => x.topic === 'policy-internal')?.text ?? null, ssid: gi.layers.observed.find((x) => x.topic === 'client-isolation')?.text ?? null, layers: Object.keys(gi.layers) } : null;
     r.isoDns = sec.data?.isolationRuns?.[0]?.origin?.dnsServers;
+    // 15.10.3: políticas anonimizadas y aislamiento de invitados exportados.
+    r.fwExport = await window.vraptor.topo.exportTable({ networkId: topoNetId, kind: 'fw-policies', proposalId: null, version: null, format: 'json', anonymize: true });
+    r.guestExport = await window.vraptor.topo.exportTable({ networkId: topoNetId, kind: 'guest-isolation', proposalId: null, version: null, format: 'json', anonymize: false });
   }
 
   r.globalAlertHidden = document.getElementById('global-alert').hidden;
@@ -892,6 +895,25 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
         baseJson = null;
       }
       check('Monitoreo: exportación de la comparación desde la pestaña Cambios (Markdown)', /Archivo guardado/.test(r.monExportMsg ?? '') && /# Cambios entre relevamientos/.test(mdText) && /## Comparabilidad/.test(mdText), { msg: r.monExportMsg, files });
+      if (probeArgs?.api) {
+        const read = (re) => {
+          const name = files.find((x) => re.test(x));
+          try {
+            return name ? JSON.parse(readFileSync(path.join(exportDir, name), 'utf8')) : null;
+          } catch {
+            return null;
+          }
+        };
+        const fw = read(/^v-raptor-politicas-firewall-.*\.json$/);
+        const gi = read(/^v-raptor-aislamiento-invitados-.*\.json$/);
+        const fwText = fw ? JSON.stringify(fw.rows) : '';
+        check(
+          'Firewall (15.10.3): políticas exportadas anonimizadas (nombres como «[política N]» y zonas como «[zona N]») y aislamiento de invitados con sus capas',
+          r.fwExport?.data?.saved && fw?.kind === 'fw-policies' && fw.anonymized === true && fw.rows.length === 6 && fw.rows.every((x) => x['Política'] === null || /^\[política \d+\]$/.test(x['Política'])) && !/invitados-a-lan-permitido|zona-invitados/.test(fwText) && /\[zona \d+\]/.test(fwText) &&
+            r.guestExport?.data?.saved && gi?.kind === 'guest-isolation' && gi.rows.some((x) => x.Subred === '192.168.20.0/24' && x['Configuración observada'] && x['Prueba activa']),
+          { fw: fw?.rows?.map((x) => [x['Política'], x.Origen, x['Evaluación']]), gi: gi?.rows },
+        );
+      }
       check('Monitoreo: exportación de la línea base anonimizada y formato fuera de esquema rechazado', r.monExportBaseline?.data?.saved && baseJson?.kind === 'baseline' && baseJson.anonymized === true && baseJson.rows.length >= 1 && r.monExportBad?.error?.code === 'E_INVALID_ARG', { base: baseJson, bad: r.monExportBad });
     }
     if (monitorScheduler && forceSchedulesDue) {

@@ -113,9 +113,10 @@ export function snapshotRun({ run, observations }) {
  * @param {{ macs: Set<string>, ips: Set<string> }} [input.earlier] identidades vistas en relevamientos que empezaron antes del posterior
  * @param {object[]} [input.inventory] inventario actual (para nombres, tipo y criticidad del usuario)
  * @param {{ before: object[], after: object[] }} [input.snmp] lecturas SNMP de cada momento (listSnmpReadings)
+ * @param {{ before: object[], after: object[] }} [input.api] consultas por API de cada momento (listApiObservations, 15.10.3)
  * @param {Set<string>|null} [input.baseline] identidades aprobadas (fase 13, §4); null si todavía no se usa
  */
-export function compareRuns({ before, after, earlier = { macs: new Set(), ips: new Set() }, inventory = [], snmp = null, baseline = null }) {
+export function compareRuns({ before, after, earlier = { macs: new Set(), ips: new Set() }, inventory = [], snmp = null, api = null, baseline = null }) {
   const comparability = assessComparability(before, after);
   const changes = [];
   const outOfScope = [];
@@ -233,6 +234,8 @@ export function compareRuns({ before, after, earlier = { macs: new Set(), ips: n
 
   // 7. SNMP.
   const snmpResult = compareSnmp({ before, after, pairs, snmp, push, critical });
+  // 8. Políticas de firewall leídas por API (15.10.3).
+  const apiResult = compareApi({ after, api, push });
 
   const order = { true: 0, false: 1 };
   changes.sort((x, y) => order[x.review] - order[y.review] || COMPARISON_KINDS.indexOf(x.kind) - COMPARISON_KINDS.indexOf(y.kind) || ipSort(x.device.ip, y.device.ip));
@@ -247,6 +250,7 @@ export function compareRuns({ before, after, earlier = { macs: new Set(), ips: n
     review: changes.filter((c) => c.review).length,
     unchanged: pairs.length - new Set(changes.filter((c) => pairs.some(([, a]) => a.identity === c.identity)).map((c) => c.identity)).size,
     snmp: snmpResult,
+    api: apiResult,
   };
 }
 
@@ -453,6 +457,60 @@ export function compareReadings(ub, ua, { before = null, after = null } = {}) {
     }
   }
   return out;
+}
+
+/* ---------- Políticas de firewall (fase 15, bloque 15.10.3) ---------- */
+
+const POLICY_FIELDS = Object.freeze({ action: 'acción', enabled: 'estado', fromZones: 'origen (zonas)', toZones: 'destino (zonas)', sources: 'direcciones de origen', destinations: 'direcciones de destino', services: 'servicios', log: 'registro', nat: 'NAT' });
+const policyId = (p) => (p.id !== null && p.id !== undefined ? `id:${p.id}` : p.name ? `name:${p.name}` : null);
+const policyText = (p) => `${p.name ? `«${p.name}»` : 'sin nombre'}${p.id !== null && p.id !== undefined ? ` (id ${p.id})` : ''}`;
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * Políticas agregadas, quitadas y cambiadas entre dos lecturas del mismo equipo, por su id o, si no
+ * tiene, por su nombre. Una política sin id ni nombre no se puede seguir: no se compara. El cambio de
+ * posición se informa aparte del de los campos.
+ */
+export function comparePolicies(before = [], after = []) {
+  const map = (list) => new Map(list.map((p) => [policyId(p), p]).filter(([k]) => k));
+  const b = map(before);
+  const a = map(after);
+  const added = [...a.entries()].filter(([k]) => !b.has(k)).map(([k, p]) => ({ key: k, name: p.name ?? null, id: p.id ?? null, order: p.order ?? null, action: p.action ?? null, vendorAction: p.vendorAction ?? null }));
+  const removed = [...b.entries()].filter(([k]) => !a.has(k)).map(([k, p]) => ({ key: k, name: p.name ?? null, id: p.id ?? null, order: p.order ?? null, action: p.action ?? null, vendorAction: p.vendorAction ?? null }));
+  const changed = [];
+  for (const [k, pa] of a) {
+    const pb = b.get(k);
+    if (!pb) continue;
+    // La acción se compara con la del equipo tal cual: «deny» y «reject» son ambas una denegación.
+    const val = (p, f) => (f === 'action' ? p.vendorAction ?? p.action ?? null : p[f] ?? null);
+    const fields = Object.keys(POLICY_FIELDS).filter((f) => !same(val(pb, f), val(pa, f)));
+    const moved = (pb.order ?? null) !== (pa.order ?? null);
+    if (fields.length || moved) changed.push({ key: k, name: pa.name ?? null, id: pa.id ?? null, fields, before: Object.fromEntries(fields.map((f) => [f, val(pb, f)])), after: Object.fromEntries(fields.map((f) => [f, val(pa, f)])), order: moved ? { before: pb.order ?? null, after: pa.order ?? null } : null });
+  }
+  return { added, removed, changed };
+}
+
+function compareApi({ after, api, push }) {
+  if (!api?.before?.length || !api?.after?.length) return { available: false, reason: 'Hace falta una consulta por API del equipo para cada momento.' };
+  const readB = new Map(api.before.map((r) => [r.ip, r]));
+  let devicesCompared = 0;
+  for (const r of api.after) {
+    const rb = readB.get(r.ip);
+    if (!Array.isArray(rb?.data?.policies) || !Array.isArray(r.data?.policies)) continue;
+    devicesCompared++;
+    if (rb.runId === r.runId) continue;
+    const d = comparePolicies(rb.data.policies, r.data.policies);
+    if (!d.added.length && !d.removed.length && !d.changed.length) continue;
+    const h = after.hosts.find((x) => x.ip === r.ip) ?? { ip: r.ip, mac: null, macRandom: false, hostnames: r.data.system?.name ? [r.data.system.name] : [], identity: `ip:${r.ip}`, type: 'unknown' };
+    const who = r.data.system?.name ?? r.ip;
+    const parts = [
+      d.added.length && `agregadas ${listText(d.added.map(policyText))}`,
+      d.removed.length && `quitadas ${listText(d.removed.map(policyText))}`,
+      d.changed.length && `cambiadas ${listText(d.changed.map((c) => `${policyText(c)}: ${[...c.fields.map((f) => POLICY_FIELDS[f]), ...(c.order ? [`posición ${c.order.before ?? '¿?'} → ${c.order.after ?? '¿?'}`] : [])].join(', ')}`))}`,
+    ].filter(Boolean);
+    push('api-policies-changed', h, 'confirmed', `${who}: políticas de firewall (API) ${parts.join('; ')}.`, { readings: { before: { runId: rb.runId, observedAt: rb.observedAt }, after: { runId: r.runId, observedAt: r.observedAt } }, added: d.added, removed: d.removed, changed: d.changed });
+  }
+  return { available: true, readings: { before: api.before.length, after: api.after.length }, devicesCompared };
 }
 
 /**

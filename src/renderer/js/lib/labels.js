@@ -363,6 +363,7 @@ export const CHANGE_KIND = Object.freeze({
   'snmp-interface-changed': 'Interfaces con otro estado o modo (SNMP)',
   'snmp-trunk-vlans-changed': 'Otras VLAN en un troncal (SNMP)',
   'snmp-routes-changed': 'Rutas distintas (SNMP)',
+  'api-policies-changed': 'Políticas de firewall distintas (API)',
 });
 export const EVENT_STATUS = Object.freeze({
   new: ['Nuevo', 'warn'],

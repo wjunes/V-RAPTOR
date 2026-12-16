@@ -7,7 +7,7 @@
  * - Una sección elegida sin datos no se incluye vacía: se omite y el índice lo dice.
  * - Las conclusiones del técnico son el único texto que no sale de los datos, y se rotulan así.
  */
-import { documentBlocks, CHANGE_KIND_LABEL, INTEL_LABEL, LABELS, TABLES } from '../../reports/topology.js';
+import { documentBlocks, CHANGE_KIND_LABEL, INTEL_LABEL, LABELS, TABLES, fwPolicyText } from '../../reports/topology.js';
 import { analysisBlocks, coverageRows, COVERAGE_COLUMNS, SCAN_LIMITATIONS } from '../../reports/wifi.js';
 import { LIMITATIONS } from '../../reports/definitions.js';
 
@@ -98,6 +98,7 @@ export function buildClientReport({ network, author = null, generatedAt, appVers
   const date = (iso) => (iso ? df.format(new Date(iso)) : '—');
   const inv = data.inventory ?? null;
   const findings = data.findings ?? [];
+  const guest = data.guestIsolation ?? [];
   const events = data.events ?? [];
   const wifi = data.wifi?.analysis?.scans?.length ? data.wifi : null;
   const perf = performanceOf(data.performance);
@@ -107,7 +108,7 @@ export function buildClientReport({ network, author = null, generatedAt, appVers
   const has = {
     summary: true,
     inventory: Boolean(inv && (inv.deviceCount > 0 || inv.lastRun)),
-    security: findings.length > 0,
+    security: findings.length > 0 || guest.length > 0,
     changes: events.length > 0,
     wifi: Boolean(wifi),
     performance: Object.keys(perf).length > 0,
@@ -198,7 +199,7 @@ export function buildClientReport({ network, author = null, generatedAt, appVers
     sections,
     summary,
     inventory: included.has('inventory') ? { lastRun: inv.lastRun, deviceCount: inv.deviceCount, segmentCount: inv.segmentCount, typeCounts: inv.typeCounts ?? {}, architecture: inv.architecture, intel: inv.intel ?? null } : null,
-    security: included.has('security') ? { active, accepted, falsePositive, resolved } : null,
+    security: included.has('security') ? { active, accepted, falsePositive, resolved, guestIsolation: guest } : null,
     changes: included.has('changes') ? { events } : null,
     wifi: included.has('wifi') ? { analysis: wifi.analysis, findings: wifi.findings ?? [] } : null,
     performance: included.has('performance') ? perf : null,
@@ -279,6 +280,16 @@ export function clientReportBlocks(doc, { timeZone } = {}) {
       table(['Equipo', 'Interfaces', 'Activas', 'Troncales', 'De acceso', 'En dúplex medio'], i.intel.devices.map((x) => [who(x), x.interfaces.total, x.interfaces.up, x.interfaces.trunks, x.interfaces.access, x.interfaces.halfDuplex]));
       p('El detalle de cada interfaz se exporta desde el Plan de implementación (tabla «Interfaces de los equipos leídos»).');
     }
+    // 15.10.3: zonas y políticas leídas por API.
+    if (i.intel?.zones?.length) {
+      b.push({ h: 3, text: 'Zonas de firewall (API)' });
+      table(['Equipo', 'Zona', 'Interfaces', 'Segmentos'], i.intel.zones.map((z) => [[z.ip, z.deviceName, z.vdom && `VDOM ${z.vdom}`].filter(Boolean).join(' · '), z.zone, z.interfaces.map((x) => x.name).join(', ') || '—', z.segments.join('; ') || 'Sin segmento conocido']));
+    }
+    if (i.intel?.policies?.length) {
+      b.push({ h: 3, text: 'Políticas de firewall (API)' });
+      table(['Equipo', 'Orden', 'Política', 'Origen', 'Destino', 'Servicios', 'Acción', 'Estado', 'Evaluación'], i.intel.policies.map((x) => [[x.ip, x.deviceName].filter(Boolean).join(' · '), x.order, x.name ?? (x.id ? `id ${x.id}` : '—'), fwPolicyText.side(x.fromZones, x.from), fwPolicyText.side(x.toZones, x.to), x.services.join(', ') || '—', fwPolicyText.action(x), fwPolicyText.state(x), fwPolicyText.evaluation(x)]));
+      p('«Revisar a mano»: la política usa objetos de dirección o de servicio que no se leyeron; no se supone su contenido.');
+    }
     if (i.intel?.discrepancies.length) {
       const src = (s) => (typeof s === 'string' && s.startsWith('snmp:') ? `SNMP de ${s.slice(5)}` : s);
       b.push({ h: 3, text: 'Discrepancias entre fuentes' });
@@ -302,6 +313,16 @@ export function clientReportBlocks(doc, { timeZone } = {}) {
     if (other.length) {
       b.push({ h: 3, text: 'Riesgos aceptados, falsos positivos y resueltos' });
       table(['Estado', 'Severidad', 'Hallazgo', 'Nota'], other.map((f) => [STATUS[f.status] ?? f.status, SEVERITY[f.severity], f.title, f.statusNote ?? null]));
+    }
+    // 15.10.3: aislamiento de invitados con sus cuatro capas.
+    if (s.guestIsolation?.length) {
+      b.push({ h: 3, text: 'Aislamiento de invitados' });
+      for (const g of s.guestIsolation) {
+        b.push({ h: 4, text: `${g.segment ?? g.cidr} (${g.cidr}): ${INTEL_LABEL.guestResult[g.state] ?? g.state}` });
+        const layer = (title, items) => `${title}: ${(items ?? []).map((x) => x.text).join(' ') || 'sin datos.'}`;
+        list([layer('Configuración observada', g.observed), layer('Inferido', g.inferred), layer('Recomendado', g.recommended), `Prueba activa: ${g.test}`, ...(g.dependencies ?? []).map((x) => x.text)]);
+        if (g.notes.length) p(g.notes.join(' '));
+      }
     }
   }
 

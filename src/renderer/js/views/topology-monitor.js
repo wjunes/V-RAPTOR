@@ -224,7 +224,9 @@ export function createMonitorPanel({ signal, onRepeat, onChanged }) {
       : infoAlert('Sin cambios', el('p', { text: 'Los equipos y lo comparable de cada uno son iguales en los dos relevamientos.' }));
     const out = res.outOfScope.length ? el('div', {}, el('h4', { text: 'Fuera del alcance del posterior' }), el('ul', { class: 'scope-list' }, res.outOfScope.map((o) => el('li', { text: o.detail })))) : null;
     const snmp = res.snmp?.available ? null : el('p', { class: 'field-hint', text: `SNMP: ${res.snmp?.reason ?? 'sin lecturas'}` });
-    return el('div', { class: 'stack' }, head, notes, summary, table, out, snmp);
+    // Políticas de firewall (15.10.3): solo si hay consultas por API de los dos momentos.
+    const apiNote = res.api?.available ? el('p', { class: 'field-hint', text: `API: políticas de firewall comparadas en ${res.api.devicesCompared} equipo(s) con una consulta por API de cada momento.` }) : null;
+    return el('div', { class: 'stack' }, head, notes, summary, table, out, snmp, apiNote);
   }
 
   function changeRow(ch) {

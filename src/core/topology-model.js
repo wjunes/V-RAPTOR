@@ -96,7 +96,9 @@ export const CHANGE_KINDS = Object.freeze([
  */
 export const SNMP_DETAIL_CHANGE_KINDS = Object.freeze(['snmp-identity-changed', 'snmp-interface-changed', 'snmp-trunk-vlans-changed', 'snmp-routes-changed']);
 /** Todos los tipos de cambio de una comparación, en el orden en que se muestran. */
-export const COMPARISON_KINDS = Object.freeze([...CHANGE_KINDS, ...SNMP_DETAIL_CHANGE_KINDS]);
+/** Igual, de las consultas por API de los dos momentos (fase 15, 15.10.3): las políticas de firewall. */
+export const API_DETAIL_CHANGE_KINDS = Object.freeze(['api-policies-changed']);
+export const COMPARISON_KINDS = Object.freeze([...CHANGE_KINDS, ...SNMP_DETAIL_CHANGE_KINDS, ...API_DETAIL_CHANGE_KINDS]);
 export const EVENT_STATUS = Object.freeze(['new', 'reviewed', 'expected']);
 export const SCHEDULE_STATUS = Object.freeze(['active', 'paused', 'expired']);
 /** Límites de una programación (M-D3): intervalo mínimo y máximo en minutos y vigencia máxima en días. */

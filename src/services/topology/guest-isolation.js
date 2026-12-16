@@ -107,7 +107,7 @@ export function analyzeGuestIsolation({ segments = [], profiles = [], firewalls 
       observed.push(item('policy-deny', `Política ${policyName(p)} de ${fw.name ?? fw.ip}: deniega hacia ${targets.map(segName).join(', ')}.`, { source: src(fw), tone: 'ok' }));
     }
     for (const { fw, p } of toOther) {
-      observed.push(item('policy-other', `Política ${policyName(p)} de ${fw.name ?? fw.ip}: acepta hacia ${p.to.any ? 'cualquier zona' : list(p.toZones)} (servicios: ${list(p.services)}).`, { source: src(fw) }));
+      observed.push(item('policy-other', `Política ${policyName(p)} de ${fw.name ?? fw.ip}: acepta hacia ${p.to.any ? 'cualquier zona' : list(p.toZones.map((z) => `«${z}»`))} (servicios: ${list(p.services)}).`, { source: src(fw) }));
     }
     if (zones.length) {
       const anyService = [...services].some((s) => ['all', 'any'].includes(String(s).toLowerCase()));

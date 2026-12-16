@@ -50,6 +50,7 @@ export const CHANGE_KIND_LABEL = Object.freeze({
   'snmp-interface-changed': 'Interfaces con otro estado o modo (SNMP)',
   'snmp-trunk-vlans-changed': 'Otras VLAN en un troncal (SNMP)',
   'snmp-routes-changed': 'Rutas distintas (SNMP)',
+  'api-policies-changed': 'Políticas de firewall distintas (API)',
 });
 /**
  * Información de red (fase 15, 15.6.4): los mismos textos que la interfaz (renderer/js/lib/labels.js).
@@ -71,7 +72,28 @@ export const INTEL_LABEL = Object.freeze({
   discrepancyStatus: { open: 'Abierta', reviewed: 'Revisada', expected: 'Esperada', 'false-positive': 'Falsa' },
   operStatus: { up: 'Activa', down: 'Caída', testing: 'En prueba', unknown: 'Desconocido', dormant: 'En espera', notPresent: 'Ausente', lowerLayerDown: 'Caída (capa inferior)' },
   duplex: { full: 'Completo', half: 'Medio', unknown: 'Desconocido' },
+  // 15.10.3: firewall y aislamiento de invitados (mismos textos que la interfaz, lib/labels.js).
+  fwAction: { permit: 'Acepta', deny: 'Deniega' },
+  fwEvaluation: { evaluated: 'Evaluada', manual: 'Revisar a mano' },
+  fwUnevaluated: { sources: 'objetos de dirección de origen', destinations: 'objetos de dirección de destino', services: 'objetos de servicio', nat: 'NAT', action: 'acción que no es aceptar ni denegar', zones: 'zonas sin segmento conocido' },
+  guestResult: {
+    'not-isolated': 'No aislado (verificado)',
+    mismatch: 'La configuración y la prueba no coinciden',
+    'config-allows': 'La configuración permite acceso interno, sin prueba',
+    'config-compatible': 'Configuración compatible con aislamiento, sin prueba',
+    isolated: 'Aislado para lo probado (verificado)',
+    'no-data': 'Sin datos',
+  },
 });
+
+/** Textos de una política de firewall analizada (15.10.3), para las tablas y el informe. */
+export const fwPolicyText = {
+  side: (zones, side) => (side?.any ? 'Cualquiera' : (zones ?? []).join(', ') || '—'),
+  action: (p) => `${INTEL_LABEL.fwAction[p.action] ?? p.vendorAction ?? '—'}${p.vendorAction && INTEL_LABEL.fwAction[p.action] && p.vendorAction !== { permit: 'accept', deny: 'deny' }[p.action] ? ` (${p.vendorAction})` : ''}`,
+  state: (p) => (p.enabled === false ? 'Deshabilitada' : p.shadowedBy ? `Sin efecto (la cubre ${p.shadowedBy.name ? `«${p.shadowedBy.name}»` : `la de orden ${p.shadowedBy.order ?? '¿?'}`})` : 'Habilitada'),
+  evaluation: (p) => `${INTEL_LABEL.fwEvaluation[p.evaluation] ?? p.evaluation}${p.unevaluated?.length ? `: ${p.unevaluated.map((u) => INTEL_LABEL.fwUnevaluated[u] ?? u).join(', ')}` : ''}`,
+};
+const layerText = (items) => (items ?? []).map((x) => x.text).join(' ') || null;
 const sourceText = (s) => (typeof s === 'string' && s.startsWith('snmp:') ? `SNMP de ${s.slice(5)}` : ({ lldp: 'LLDP', cdp: 'CDP', fdb: 'Tabla de reenvío', discovery: 'Relevamiento' })[s] ?? s ?? null);
 const vlanList = (list) => (Array.isArray(list) ? (list.length ? list.join(' ') : '—') : null);
 
@@ -187,6 +209,15 @@ export function documentBlocks(doc, { timeZone } = {}) {
           c.ports.map((x) => [x.switchName, x.port, x.currentVlan, x.conflict ? 'Varias: ver avisos' : x.newVlan, x.segment, x.devices.join(', '), `${CERTAINTY[x.certainty] ?? 'Inferido'}${x.shared ? ' (con otros equipos en el puerto)' : ''}`]),
         );
       }
+    }
+    // Firewalls leídos por API (15.10.3): zonas por segmento propuesto y verificaciones previas.
+    for (const f of doc.changes.firewall?.devices ?? []) {
+      h(3, `Firewall ${f.label} (leído por API)`);
+      table(['Segmento propuesto', 'Subred', 'Zonas e interfaces de hoy'], f.segments.map((x) => [x.name, x.subnet, x.zones.length ? x.zones.map((z) => `${z.name}${z.interfaces.length ? ` (${z.interfaces.join(', ')})` : ''}`).join('; ') : 'Ninguna: hay que crearla']));
+      if (f.prechecks.length) {
+        p('Políticas que contradicen la matriz de la propuesta (revisarlas antes de aplicar):');
+        list(f.prechecks.map((c) => c.text));
+      } else p('Ninguna política leída contradice la matriz de la propuesta (comparación por zonas).');
     }
     if (doc.changes.guestSsid.length) {
       h(3, 'SSID de invitados');
@@ -381,6 +412,60 @@ export const TABLES = Object.freeze({
     ],
     limitations: ['Una discrepancia dice que dos fuentes informan distinto, no cuál tiene razón. Las lecturas de cada equipo pueden ser de fechas distintas.'],
   },
+  // Fase 15 (15.10.3): zonas y políticas leídas por API y aislamiento de invitados.
+  'fw-zones': {
+    title: 'Zonas de firewall (API)',
+    columns: [
+      ['IP', (z) => z.ip],
+      ['Equipo', (z) => z.deviceName],
+      ['VDOM', (z) => z.vdom],
+      ['Zona', (z) => z.zone],
+      ['Interfaces', (z) => z.interfaces.map((i) => `${i.name}${i.addresses.length ? ` (${i.addresses.join(', ')})` : ''}`).join('; ') || null],
+      ['Segmentos', (z) => z.segments.join('; ') || null],
+      ['Lectura', (z) => z.observedAt, 'date'],
+    ],
+    limitations: ['Una zona corresponde a un segmento por las direcciones leídas de sus interfaces, no por su nombre. Una zona sin segmento puede ser la de Internet o una red que no se relevó. La anonimización cambia los nombres de las zonas por «[zona N]».'],
+  },
+  'fw-policies': {
+    title: 'Políticas de firewall (API)',
+    columns: [
+      ['IP', (p) => p.ip],
+      ['Equipo', (p) => p.deviceName],
+      ['VDOM', (p) => p.vdom],
+      ['Orden', (p) => p.order, 'num'],
+      ['Id', (p) => p.id],
+      ['Política', (p) => p.name],
+      ['Origen', (p) => fwPolicyText.side(p.fromZones, p.from)],
+      ['Destino', (p) => fwPolicyText.side(p.toZones, p.to)],
+      ['Direcciones de origen', (p) => p.sources.join(', ') || null],
+      ['Direcciones de destino', (p) => p.destinations.join(', ') || null],
+      ['Servicios', (p) => p.services.join(', ') || null],
+      ['Acción', (p) => fwPolicyText.action(p)],
+      ['Estado', (p) => fwPolicyText.state(p)],
+      ['Registro', (p) => (p.log === true ? 'Sí' : p.log === false ? 'No' : null)],
+      ['NAT', (p) => (p.nat === true ? 'Sí' : p.nat === false ? 'No' : null)],
+      ['Segmentos de origen', (p) => p.fromSegments.join('; ') || null],
+      ['Segmentos de destino', (p) => p.toSegments.join('; ') || null],
+      ['Evaluación', (p) => fwPolicyText.evaluation(p)],
+      ['Lectura', (p) => p.observedAt, 'date'],
+    ],
+    limitations: ['Las políticas están en el orden del equipo. «Cualquiera» es solo el valor literal (all, any); los demás nombres son objetos que no se leyeron y quedan para revisar a mano. Solo se afirma que una política no tiene efecto si una denegación anterior la cubre con todo literal. La anonimización cambia los nombres de las políticas por «[política N]».'],
+  },
+  'guest-isolation': {
+    title: 'Aislamiento de invitados',
+    columns: [
+      ['Segmento', (g) => g.segment],
+      ['Subred', (g) => g.cidr],
+      ['Resultado', (g) => INTEL_LABEL.guestResult[g.state] ?? g.state],
+      ['Configuración observada', (g) => layerText(g.observed)],
+      ['Inferido', (g) => layerText(g.inferred)],
+      ['Recomendado', (g) => layerText(g.recommended)],
+      ['Prueba activa', (g) => g.test],
+      ['Dependencias', (g) => layerText(g.dependencies)],
+      ['Notas', (g) => g.notes.join(' ') || null],
+    ],
+    limitations: ['Solo la verificación de aislamiento hecha desde el segmento prueba el aislamiento, y vale para los destinos y puertos probados. La configuración observada sale de las lecturas por API (zonas, políticas y SSID); los objetos de dirección y de servicio no se interpretan.'],
+  },
   'snmp-vlans': {
     title: 'VLAN observadas (SNMP)',
     columns: [
@@ -535,7 +620,7 @@ export function exportComparison(result, { format, meta }) {
   const runInfo = (r) => ({ startedAt: r.startedAt, status: r.status, methods: r.methods, scope: r.scope, devices: r.hostCount });
   if (format === 'json') {
     const rows = result.changes.map((r) => Object.fromEntries(t.columns.map(([hd, get]) => [hd, get(r) ?? null])));
-    return `${JSON.stringify({ generator: { name: 'V-RAPTOR', version: meta.appVersion }, exportedAt: meta.exportedAt, kind: 'comparison', title: t.title, network: meta.network.name, anonymized: meta.anonymized, before: runInfo(result.before), after: runInfo(result.after), comparable: result.comparability.comparable, notes: result.comparability.notes.map((n) => n.text), review: result.review, unchanged: result.unchanged, count: rows.length, rows, outOfScope: result.outOfScope.map((o) => o.detail), snmp: result.snmp?.available ? 'con lecturas SNMP de los dos momentos' : (result.snmp?.reason ?? null), limitations: t.limitations }, null, 2)}\n`;
+    return `${JSON.stringify({ generator: { name: 'V-RAPTOR', version: meta.appVersion }, exportedAt: meta.exportedAt, kind: 'comparison', title: t.title, network: meta.network.name, anonymized: meta.anonymized, before: runInfo(result.before), after: runInfo(result.after), comparable: result.comparability.comparable, notes: result.comparability.notes.map((n) => n.text), review: result.review, unchanged: result.unchanged, count: rows.length, rows, outOfScope: result.outOfScope.map((o) => o.detail), snmp: result.snmp?.available ? 'con lecturas SNMP de los dos momentos' : (result.snmp?.reason ?? null), api: result.api?.available ? `políticas comparadas en ${result.api.devicesCompared} equipo(s)` : null, limitations: t.limitations }, null, 2)}\n`;
   }
   const df = new Intl.DateTimeFormat('es', { timeZone: meta.timeZone, dateStyle: 'short', timeStyle: 'short' });
   const runText = (r) => `${df.format(new Date(r.startedAt))} · ${RUN_STATUS[r.status] ?? r.status} · ${r.methods.map((m) => METHOD[m] ?? m).join(', ')} · alcance ${r.scope.join(', ')} · ${r.hostCount} equipo(s)`;
@@ -553,6 +638,7 @@ export function exportComparison(result, { format, meta }) {
   ];
   if (result.outOfScope.length) blocks.push({ h: 2, text: 'Fuera del alcance del posterior' }, { list: result.outOfScope.map((o) => o.detail) });
   blocks.push({ h: 2, text: 'SNMP' }, { p: result.snmp?.available ? 'Comparado con las lecturas SNMP de los dos momentos.' : `Sin comparación SNMP: ${result.snmp?.reason ?? 'sin lecturas'}.` });
+  if (result.api?.available) blocks.push({ h: 2, text: 'API' }, { p: `Políticas de firewall comparadas en ${result.api.devicesCompared} equipo(s) con una consulta por API de cada momento.` });
   blocks.push({ h: 2, text: 'Limitaciones' }, { list: t.limitations });
   return format === 'markdown' ? blocksToMarkdown(blocks) : blocksToHtml(blocks, { logoDataUri: meta.logoDataUri, landscape: true });
 }

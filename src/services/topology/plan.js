@@ -19,6 +19,7 @@ import { formatIp, parseCidr, usableHosts } from '../../core/cidr.js';
 import { criticalityOf, effectiveType, isSelfDevice } from './segmentation.js';
 import { ENDPOINTS, SERVICES, communicationMatrix } from './planner.js';
 import { TYPE_LABEL } from './map.js';
+import { analyzeFirewall, isActivePermit } from '../intel/firewall.js';
 
 export const PLAN_NOTICE =
   'Propuesta que requiere revisión técnica. La generó V-RAPTOR a partir de lo que se observa desde un solo equipo y de los datos que indicó el usuario. No incluye comandos de configuración: adáptela a los equipos de la red y revísela con quien los administra antes de aplicarla.';
@@ -185,8 +186,9 @@ function baseLimitations(snmp = null) {
  * @param {object[]} o.profiles
  * @param {object[]} [o.proposalFindings]  hallazgos de seguridad de la versión
  * @param {object[]} [o.currentFindings]   hallazgos de la red actual
+ * @param {{ devices?: object[] } | null} [o.intel]  correlación de intel/correlate.js: los firewalls leídos por API (15.10.3)
  */
-export function buildPlan({ network, proposal, simulation, segmentation, devices, profiles, proposalFindings = [], currentFindings = null, generatedAt, appVersion, snmp = null }) {
+export function buildPlan({ network, proposal, simulation, segmentation, devices, profiles, proposalFindings = [], currentFindings = null, generatedAt, appVersion, snmp = null, intel = null }) {
   const doc = proposal.document;
   const arch = proposedArchitecture(doc, { profiles, devices });
   const byId = new Map(devices.map((d) => [d.id, d]));
@@ -245,6 +247,10 @@ export function buildPlan({ network, proposal, simulation, segmentation, devices
     .map((l) => ({ from: `${l.from.name ?? l.from.ip}, ${l.from.port ?? 'puerto desconocido'}`, to: `${l.to.name ?? l.to.ip}${l.to.port ? `, ${l.to.port}` : ''}`, source: l.source.toUpperCase() }))
     .concat((snmp?.unsurveyed ?? []).map((n) => ({ from: `${n.from.name ?? n.from.ip}, ${n.from.port}`, to: `${n.name ?? n.chassis ?? 'vecino sin nombre'}${n.port ? `, ${n.port}` : ''} (no relevado)`, source: n.protocol })));
 
+  /* ---------- Firewalls leídos por API (bloque 15.10.3) ---------- */
+
+  const firewall = firewallPlan({ doc, arch, intel });
+
   /* ---------- Cambios por tipo de equipo (sin comandos) ---------- */
 
   const changes = {
@@ -273,9 +279,11 @@ export function buildPlan({ network, proposal, simulation, segmentation, devices
         ...arch.segments.filter((s) => s.logAccess).map((s) => `Registrar los accesos permitidos hacia ${name(s)}.`),
         wanToInternet.size ? `Salida a Internet (NAT) para: ${[...wanToInternet].map((k) => name(segByKey.get(k) ?? { name: k })).join(', ')}.` : 'Ningún segmento tiene salida a Internet en la propuesta.',
         inbound.length ? `Accesos desde Internet (publicación): ${inbound.map((r) => `hacia ${name(segByKey.get(r.to) ?? { name: ENDPOINTS[r.to] ?? r.to })}: ${r.services.map(svcLabel).join(', ')}`).join('; ')}. Publicar solo lo indicado.` : null,
+        ...firewall.devices.flatMap((d) => d.segments.map((x) => `${d.label}: ${name(segByKey.get(x.key) ?? { name: x.key })} ${x.zones.length ? `lo sirve hoy ${x.zones.map((z) => `la zona «${z.name}»${z.interfaces.length ? ` (${z.interfaces.join(', ')})` : ''}`).join(' y ')}` : 'no tiene hoy ninguna interfaz con una dirección en su subred: hay que crearla'}.`)),
         hasRetired ? `Durante la migración, reglas de transición que permiten el tráfico entre los segmentos nuevos y las subredes actuales (${retired.map((r) => r.cidr).join(', ')}); se quitan en el paso final.` : null,
       ].filter(Boolean),
     },
+    firewall,
     accessPoints: {
       detected: infraOf('access-point'),
       items: [
@@ -304,6 +312,8 @@ export function buildPlan({ network, proposal, simulation, segmentation, devices
 
   step('preparation', 'Respaldar la configuración', 'Guardar una copia de la configuración de switches, routers, firewalls y puntos de acceso, y anotar cómo restaurarla.', { items: [...changes.switches.detected, ...changes.routers.detected, ...changes.accessPoints.detected].map((d) => `${d.ip ?? ''}${d.deviceName ? ` (${d.deviceName})` : ''} · ${typeName(d.type)}`) });
   step('preparation', 'Acordar la ventana de mantenimiento', `Los pasos con corte afectan a ${affected.length} equipo(s). Avisar a los usuarios y a los responsables de los sistemas afectados.`, { items: simulation.impacts.filter((i) => ['control', 'cctv', 'voip', 'dns-ad'].includes(i.area)).map((i) => i.title) });
+  const prechecks = firewall.devices.flatMap((d) => d.prechecks.map((c) => `${d.label}: ${c.text}`));
+  if (prechecks.length) step('preparation', 'Revisar las políticas actuales del firewall', 'Políticas leídas por API que contradicen la matriz de comunicación de la propuesta. Revisarlas antes de aplicar: si quedan, el tráfico que la propuesta separa sigue pasando (o el que permite no pasa).', { items: prechecks });
   if (remoteRisk || selfMove) step('preparation', 'Asegurar el acceso de administración', 'Hacer los cambios desde un equipo que no se mueva durante la migración o desde la consola de los equipos: si el equipo desde el que se trabaja cambia de segmento, puede perder el acceso a mitad de camino.', { items: simulation.impacts.filter((i) => i.area === 'remote-admin').map((i) => i.title) });
 
   step('build', 'Crear las VLAN en los switches', 'Crear las VLAN y llevarlas por los troncales. Ningún puerto de acceso cambia todavía.', { items: changes.switches.items.slice(0, 2) });
@@ -393,9 +403,74 @@ export function buildPlan({ network, proposal, simulation, segmentation, devices
       ...baseLimitations(snmp),
       ...simulation.limitations,
       'Los pasos y las pruebas son genéricos y neutrales respecto del fabricante: no reemplazan la revisión de quien conoce los equipos.',
+      ...(firewall.devices.length ? ['Las zonas del firewall se relacionan con los segmentos propuestos por las direcciones de sus interfaces leídas por API, no por su nombre. Las verificaciones de las políticas comparan zonas con la matriz: los objetos de dirección y de servicio no se interpretan, y una política que los usa queda para revisar a mano.'] : []),
       ...(snmp?.available ? [`Los puertos de switch salen de la última lectura SNMP de la tabla de reenvío: un equipo pudo cambiar de puerto desde entonces. Verifique cada puerto en el lugar antes de cambiarlo.${snmp.staleDays ? ` Una ubicación de una lectura de hace más de ${snmp.staleDays} día(s) es histórica y no se usa.` : ''}`] : []),
     ],
   };
+}
+
+/* ---------- Firewalls leídos por API (bloque 15.10.3) ---------- */
+
+const MAX_PAIRS = 4;
+const policyLabel = (p) => `política ${p.name ? `«${p.name}»` : 'sin nombre'}${p.id !== null && p.id !== undefined ? ` (id ${p.id})` : ''}`;
+
+/**
+ * Lo que el plan dice de cada firewall leído por API, sin comandos (N-D6): las zonas e interfaces
+ * que sirven hoy la subred de cada segmento propuesto (por sus direcciones, F-D1) y las políticas
+ * leídas que contradicen la matriz de la propuesta. El análisis es el de intel/firewall.js con los
+ * segmentos propuestos en lugar de los actuales.
+ *
+ * Verificaciones previas (solo políticas habilitadas y con efecto):
+ * - **permit-outside-matrix:** acepta de un segmento propuesto a otro sin una regla de la matriz.
+ * - **permit-wider-services:** la matriz lo permite con servicios concretos y la política acepta
+ *   literalmente cualquier servicio.
+ * - **deny-blocks-matrix:** deniega todo (origen, destino y servicios literalmente «cualquiera»)
+ *   entre dos segmentos que la matriz comunica.
+ * Una política con objetos sin leer se compara por sus zonas y lo dice.
+ */
+export function firewallPlan({ doc, arch, intel }) {
+  const fws = (intel?.devices ?? []).filter((d) => d.firewall && (d.firewall.zones || d.firewall.policies));
+  if (!fws.length) return { available: false, devices: [] };
+  const trust = new Map(arch.segments.map((x) => [x.key, x.trust]));
+  const segments = arch.segments.filter((x) => x.subnet).map((x) => ({ id: x.key, cidr: x.subnet, name: x.name, profileKey: x.key }));
+  const segName = new Map(arch.segments.map((x) => [x.key, x.name]));
+  const matrix = new Map(communicationMatrix(doc).map((c) => [`${c.from}>${c.to}`, c.services]));
+  const devices = fws.map((d) => {
+    const a = analyzeFirewall(d, { segments, trustOf: (k) => trust.get(k) ?? null });
+    const label = `${d.name ?? d.ip}${d.readings?.api?.vdom ? ` (VDOM ${d.readings.api.vdom})` : ''}`;
+    const zonesOf = (key) => (a?.zones ?? []).filter((z) => z.segments.some((x) => x.id === key)).map((z) => ({ name: z.name, interfaces: z.interfaces.map((i) => i.name) }));
+    const prechecks = [];
+    for (const p of a?.policies ?? []) {
+      const enabled = p.enabled !== false && !p.shadowedBy;
+      if (!enabled) continue;
+      const pairs = [];
+      for (const f of p.from.segments) for (const t of p.to.segments) if (f.id !== t.id) pairs.push([f.id, t.id]);
+      if (!pairs.length) continue;
+      const objects = p.unevaluated.filter((u) => ['sources', 'destinations', 'services'].includes(u)).length > 0;
+      const note = objects ? ' Usa objetos que no se leyeron: la comparación es por zonas.' : '';
+      const pairText = (list) => `${list.slice(0, MAX_PAIRS).map(([x, y]) => `«${segName.get(x)}» → «${segName.get(y)}»`).join(', ')}${list.length > MAX_PAIRS ? ` y ${list.length - MAX_PAIRS} más` : ''}`;
+      const ref = { key: p.key, id: p.id, name: p.name, order: p.order };
+      if (isActivePermit(p)) {
+        const outside = pairs.filter(([x, y]) => !matrix.has(`${x}>${y}`));
+        if (outside.length) prechecks.push({ kind: 'permit-outside-matrix', policy: ref, pairs: outside, text: `la ${policyLabel(p)} acepta ${pairText(outside)}, que la matriz de la propuesta no permite: revisarla antes de aplicar.${note}` });
+        const wider = p.any.services ? pairs.filter(([x, y]) => matrix.has(`${x}>${y}`) && !matrix.get(`${x}>${y}`).includes('any')) : [];
+        if (wider.length) prechecks.push({ kind: 'permit-wider-services', policy: ref, pairs: wider, text: `la ${policyLabel(p)} acepta cualquier servicio en ${pairText(wider)}; la matriz permite solo ${[...new Set(wider.flatMap(([x, y]) => matrix.get(`${x}>${y}`)))].map(svcLabel).join(', ')}: revisarla antes de aplicar.${note}` });
+      } else if (p.action === 'deny' && p.any.sources && p.any.destinations && p.any.services) {
+        const blocked = pairs.filter(([x, y]) => matrix.has(`${x}>${y}`));
+        if (blocked.length) prechecks.push({ kind: 'deny-blocks-matrix', policy: ref, pairs: blocked, text: `la ${policyLabel(p)} deniega todo en ${pairText(blocked)}, que la matriz de la propuesta permite: revisar su posición antes de aplicar.` });
+      }
+    }
+    return {
+      ip: d.ip,
+      name: d.name ?? null,
+      vdom: d.readings?.api?.vdom ?? null,
+      observedAt: d.readings?.api?.observedAt ?? null,
+      label,
+      segments: arch.segments.map((x) => ({ key: x.key, name: x.name, subnet: x.subnet ?? null, zones: zonesOf(x.key) })),
+      prechecks,
+    };
+  });
+  return { available: true, devices };
 }
 
 /* ---------- Anonimización ---------- */
@@ -412,10 +487,12 @@ const MAC_RE = /\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b/g;
  * (justificaciones, notas) se conservan, salvo esos reemplazos.
  *
  * @param {unknown} value
- * @param {{ names: string[], networkName?: string|null, extra?: string[], aliases?: Array<[string, string]> }} known  nombres a quitar;
- *   aliases: reemplazos con nombre propio (por ejemplo, un SSID → «Red propia 1»), que se aplican antes que los demás
+ * @param {{ names: string[], networkName?: string|null, extra?: string[], aliases?: Array<[string, string]>, exact?: Array<[string, string]> }} known  nombres a quitar;
+ *   aliases: reemplazos con nombre propio (por ejemplo, un SSID → «Red propia 1»), que se aplican antes que los demás;
+ *   exact: reemplazos solo del valor completo o entre comillas angulares (nombres de zonas y políticas de
+ *   firewall, 15.10.3, que suelen ser cortos: «lan» suelto también está dentro de «plan»)
  */
-export function anonymize(value, { names = [], networkName = null, extra = [], aliases = [] } = {}) {
+export function anonymize(value, { names = [], networkName = null, extra = [], aliases = [], exact = [] } = {}) {
   const list = [...new Set([...names, ...extra].filter((n) => n && n.trim().length >= 2))].sort((a, b) => b.length - a.length);
   const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // Una sola pasada, los más largos primero, para que un reemplazo no se vuelva a reemplazar (un punto
@@ -426,10 +503,16 @@ export function anonymize(value, { names = [], networkName = null, extra = [], a
   const aliasKeys = [...aliasMap.keys()].sort((a, b) => b.length - a.length);
   const aliasRe = aliasKeys.length ? new RegExp(aliasKeys.map((k) => (k.length >= 2 ? escape(k) : `«${escape(k)}»`)).join('|'), 'g') : null;
   const aliasOf = (m) => (aliasMap.has(m) ? aliasMap.get(m) : `«${aliasMap.get(m.slice(1, -1))}»`);
+  const exactMap = new Map();
+  for (const [from, to] of exact) if (from && !exactMap.has(from)) exactMap.set(from, to);
+  const exactKeys = [...exactMap.keys()].sort((a, b) => b.length - a.length);
+  const exactRe = exactKeys.length ? new RegExp(`«(${exactKeys.map(escape).join('|')})»`, 'g') : null;
   const patterns = list.map((n) => ({ paren: new RegExp(` \\(${escape(n)}\\)`, 'g'), bare: new RegExp(escape(n), 'g') }));
   const netRe = networkName && networkName.trim().length >= 2 ? new RegExp(escape(networkName), 'g') : null;
   const text = (t) => {
+    if (exactMap.has(t)) return exactMap.get(t);
     let s = t.replace(MAC_RE, '[MAC]');
+    if (exactRe) s = s.replace(exactRe, (m, k) => `«${exactMap.get(k)}»`);
     if (aliasRe) s = s.replace(aliasRe, aliasOf);
     for (const p of patterns) s = s.replace(p.paren, '').replace(p.bare, '[nombre]');
     if (netRe) s = s.replace(netRe, 'la red');
