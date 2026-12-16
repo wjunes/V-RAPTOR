@@ -7,6 +7,9 @@
  * - Discrepancias entre fuentes (fase 15, 15.6.3): la correlación entre equipos compara lo que
  *   informa cada uno; el usuario les da un estado (abierta, revisada, esperada, falsa) que se
  *   conserva por huella. Las esperadas y las falsas dejan de marcarse en el mapa y de dar hallazgos.
+ * - Aislamiento de invitados (fase 15, 15.10.2): por segmento no confiable, las cuatro capas
+ *   (configuración observada, inferida, política recomendada y prueba activa) y el resultado. Sin
+ *   prueba activa nunca dice «aislado».
  * - Verificación de aislamiento: desde el segmento al que está conectado este equipo, un ping y
  *   una conexión TCP (sin enviar datos) a los destinos internos que indica el usuario. Exige
  *   autorización, como el relevamiento. No modifica ningún equipo.
@@ -16,7 +19,7 @@ import { el } from '../dom.js';
 import { errorState, infoAlert } from '../components/states.js';
 import { toneBadge } from '../components/metric-card.js';
 import { formatDateTime } from '../lib/format.js';
-import { CERTAINTY, DISCREPANCY_KIND, DISCREPANCY_STATUS, EVIDENCE_SOURCE, FINDING_STATUS, ISOLATION_OUTCOME, ISOLATION_TRUST, SEVERITY, labelOf, toneOf } from '../lib/labels.js';
+import { CERTAINTY, DISCREPANCY_KIND, DISCREPANCY_STATUS, EVIDENCE_SOURCE, FINDING_STATUS, GUEST_RESULT, ISOLATION_OUTCOME, ISOLATION_TRUST, SEVERITY, labelOf, toneOf } from '../lib/labels.js';
 import { check, field, selectField, setError } from './topology-forms.js';
 
 const RUN_STATUS = { completed: 'Completa', partial: 'Parcial', failed: 'Falló', cancelled: 'Cancelada', timeout: 'Tiempo agotado' };
@@ -214,6 +217,80 @@ export function createSecurityPanel({ signal, initialRunning = null, onBusyChang
     );
   }
 
+  /* ---------- Aislamiento de invitados (fase 15, 15.10.2) ---------- */
+  const guestSlot = el('section', { class: 'panel', 'aria-labelledby': 'topo-sec-guest-title', id: 'topo-sec-guest' });
+  const CERT_TEXT = { confirmed: 'confirmado', probable: 'probable', possible: 'posible' };
+
+  function guestLayer(title, items, id) {
+    return el(
+      'div',
+      { class: 'stack', dataset: { layer: id } },
+      el('h3', { text: title }),
+      items.length
+        ? el(
+            'ul',
+            { class: 'scope-list' },
+            items.map((x) =>
+              el(
+                'li',
+                { dataset: { topic: x.topic } },
+                x.tone ? toneBadge(x.tone === 'ok' ? 'Bien' : x.tone === 'danger' ? 'Riesgo' : 'Revisar', x.tone) : null,
+                x.tone ? ' ' : null,
+                x.text,
+                x.certainty ? el('span', { class: 'field-hint', text: ` (${CERT_TEXT[x.certainty] ?? x.certainty})` }) : null,
+                x.source ? el('span', { class: 'field-hint', text: ` · ${x.source}` }) : null,
+                x.manual?.length ? el('span', { class: 'field-hint', text: ' · sin evaluar: objetos o NAT, revisar a mano' }) : null,
+              ),
+            ),
+          )
+        : el('p', { class: 'field-hint', text: 'Sin datos.' }),
+    );
+  }
+
+  function guestCard(g) {
+    const t = g.layers.test;
+    const test = [
+      { topic: 'test', text: t.text, source: t.done ? `autorizó: ${t.authorizedBy ?? '¿?'}` : null },
+      ...(t.done && t.reached.length ? t.reached.map((x) => ({ topic: 'reached', text: `${x.ip}${x.label ? ` (${x.label})` : ''}${x.segment ? ` en ${x.segment}` : ''}: ${x.open.length ? `puertos ${x.open.join(', ')}` : 'respondió al ping'}.`, tone: 'danger' })) : []),
+      ...t.dependencies,
+    ];
+    const go = el('button', { type: 'button', class: 'btn', text: 'Ir a la verificación de aislamiento' });
+    go.addEventListener('click', () => {
+      if (!isoOrigin.control.value.trim()) isoOrigin.control.value = g.segment.name ?? g.segment.cidr;
+      isoTrust.control.value = 'untrusted';
+      isoOrigin.control.focus();
+    });
+    return el(
+      'li',
+      { class: 'finding', dataset: { segment: g.segment.cidr, result: g.result.state, level: ['not-isolated', 'config-allows'].includes(g.result.state) ? 'warning' : 'info' } },
+      el('div', { class: 'finding-head' }, el('strong', { text: `${g.segment.name ?? 'Segmento'} (${g.segment.cidr})${g.segment.vlan?.id ? ` · VLAN ${g.segment.vlan.id}` : ''}` }), ' ', toneBadge(labelOf(GUEST_RESULT, g.result.state), toneOf(GUEST_RESULT, g.result.state))),
+      ...g.result.notes.map((n) => el('p', { class: 'field-hint', text: n })),
+      el(
+        'details',
+        { open: ['not-isolated', 'config-allows', 'mismatch'].includes(g.result.state) },
+        el('summary', { text: 'Las cuatro capas' }),
+        guestLayer('Configuración observada', g.layers.observed, 'observed'),
+        guestLayer('Configuración inferida', g.layers.inferred, 'inferred'),
+        guestLayer('Política recomendada', g.layers.recommended, 'recommended'),
+        guestLayer('Prueba activa', test, 'test'),
+        el('div', { class: 'form-actions' }, go),
+      ),
+    );
+  }
+
+  function paintGuest() {
+    guestSlot.hidden = !data;
+    if (!data) return guestSlot.replaceChildren();
+    const gi = data.guestIsolation ?? { segments: [], limitations: [] };
+    guestSlot.replaceChildren(
+      el('div', { class: 'panel-header' }, el('h2', { id: 'topo-sec-guest-title', text: 'Aislamiento de invitados' }), el('p', { text: 'Por cada segmento no confiable, cuatro capas separadas: lo leído de los equipos, lo que se deduce, lo que se recomienda y la prueba activa. Sin prueba activa nunca se afirma que esté aislado.' })),
+      gi.segments.length
+        ? el('ul', { class: 'finding-list', id: 'topo-sec-guest-list' }, gi.segments.map(guestCard))
+        : el('p', { id: 'topo-sec-guest-empty', text: 'Ningún segmento tiene un uso no confiable. Indique en la pestaña Segmentación cuál es el de invitados (uso «Invitados» u otro perfil no confiable).' }),
+      gi.limitations.length ? infoAlert('Limitaciones', el('ul', { class: 'scope-list' }, gi.limitations.map((x) => el('li', { text: x })))) : null,
+    );
+  }
+
   /* ---------- Propuesta ---------- */
   const proposalSelect = el('select', { id: 'topo-sec-proposal', class: 'input topo-network-select' });
   const proposalSlot = el('div', {});
@@ -400,7 +477,7 @@ export function createSecurityPanel({ signal, initialRunning = null, onBusyChang
     ),
   );
 
-  const node = el('div', { class: 'stack' }, currentSlot, discSlot, proposalSection, isoSection);
+  const node = el('div', { class: 'stack' }, currentSlot, discSlot, guestSlot, proposalSection, isoSection);
 
   async function load(id) {
     networkId = id;
@@ -408,6 +485,7 @@ export function createSecurityPanel({ signal, initialRunning = null, onBusyChang
       data = null;
       currentSlot.replaceChildren(el('p', { text: 'Registre o elija una red en la parte superior.' }));
       paintDiscrepancies();
+      paintGuest();
       proposalSelect.replaceChildren();
       proposalSlot.replaceChildren();
       runsSlot.replaceChildren();
@@ -423,6 +501,7 @@ export function createSecurityPanel({ signal, initialRunning = null, onBusyChang
       isoWhere.textContent = scopes.length ? `Este equipo está conectado ahora a: ${scopes.map((s) => `${s.cidr} (${s.interfaceName})`).join(', ')}.` : 'No se detectaron subredes IPv4 activas en este equipo.';
       paintCurrent();
       paintDiscrepancies();
+      paintGuest();
       paintRuns();
       const keep = Number(proposalSelect.value);
       const active = proposals.filter((p) => !p.archivedAt);

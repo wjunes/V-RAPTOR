@@ -144,6 +144,7 @@ Las consultas hechas antes de 1.6.0 no tienen ese campo: se leen igual y se inte
   - cada interfaz suma `zone`, `role`, `vlan`, `source` (`snmp`, `snmp+api` o `api`) y `apiFields` (qué completó la API). Se unen por índice SNMP o por nombre; lo de SNMP manda;
   - direcciones, vecinos, rutas, ARP y reenvío salen de la API solo si SNMP no los leyó con datos; si no, la ruta de la API queda como fuente adicional en `provenance`;
   - `firewall`: `{ zones, policies, sources, addresses }`, tal cual y en su orden. `addresses` (desde 15.10.1) son las direcciones de las interfaces según la propia API, aunque el bloque de direcciones salga de SNMP: con ellas se relacionan las zonas con los segmentos. La función `firewall` se suma al equipo;
+  - `ssids` (desde 15.10.2): los SSID que dio la API, tal cual; los usa el análisis del aislamiento de invitados;
   - con la lectura SNMP en null, el modelo sale solo de la API, con el adaptador que respondió;
   - los hallazgos (`findings`) siguen saliendo solo de lo leído por SNMP.
 
@@ -398,12 +399,13 @@ Es lo que devuelve `normalize` y lo que se guarda en la observación (`method = 
 | `vlans` | `{ id, name, interfaces: [{ name, tagged }] }` |
 | `zones` | `{ name, interfaces }` |
 | `policies` | `{ order, name, id, global, fromZones, toZones, sources, destinations, services, action, vendorAction, enabled, log, nat }`, tal cual y en su orden (§6.5 de la especificación). `action` es `permit`, `deny` o null; `vendorAction`, la del equipo tal cual. `log` y `nat` son null si la respuesta no lo dice. FortiOS suma `logMode` |
+| `ssids` | (desde 15.10.2) `{ name, ssid, security, vlan, clientIsolation, broadcast }`: los SSID de los AP administrados. `clientIsolation` es el aislamiento entre clientes del mismo SSID; null si la respuesta no lo dice. Solo FortiOS; en Junos, null |
 | `sources` | Qué ruta dio cada bloque (`api:<ruta>`) |
 | `notes` | `{ block, path?, reason, count?, version? }`: `unrecognized`, `too-large` (más de 2000 rutas, no se guarda ninguna, como en SNMP), `truncated` (más de 10 000 filas en una lista) o `untested-version` (FortiOS posterior a 7.6) |
 
 Desde 15.9.3.1 lo leído por API se suma al modelo unificado (§6, decisión A-D2).
 
-**`blocks` de una ruta** (desde 15.9.3.1): los bloques de la lectura que da (`system`, `interfaces`, `neighbors`, `routes`, `arp`, `fdb`, `vlans`, `zones`, `policies`). Opcional; el perfil de capacidades lo usa para decir por qué falta un bloque (§8).
+**`blocks` de una ruta** (desde 15.9.3.1): los bloques de la lectura que da (`system`, `interfaces`, `neighbors`, `routes`, `arp`, `fdb`, `vlans`, `zones`, `policies` y, desde 15.10.2, `ssids`). Opcional; el perfil de capacidades lo usa para decir por qué falta un bloque (§8).
 
 ### 12.3 Junos (`junos-api.js`)
 
@@ -441,6 +443,7 @@ API REST de FortiOS, puerto 443 por omisión, con un administrador de API de per
 | `/api/v2/monitor/router/ipv4` | Rutas IPv4 activas |
 | `/api/v2/monitor/network/lldp/neighbors` | Vecinos LLDP |
 | `/api/v2/monitor/network/arp` | ARP |
+| `/api/v2/cmdb/wireless-controller/vap` | (desde 15.10.2, F-D4) SSID de los AP administrados: VLAN, seguridad y aislamiento entre clientes (`intra-vap-privacy`). **A verificar con un FortiGate real**; con 404 queda «No soportada» |
 
 - **Envoltura:** solo se interpreta una respuesta con `status: 'success'` y `results`. El número de serie y la versión salen de la envoltura de `system/status`; el modelo es `model_name-model_number` (por ejemplo, FortiGate-60F).
 - **Versiones (A-D3):** de 7.0 a 7.6, todas las rutas. Antes de 7.0 o sin versión reconocible, solo el estado. Después de 7.6, todas, con la nota `untested-version`.

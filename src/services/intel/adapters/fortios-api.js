@@ -27,6 +27,9 @@ export const FORTIOS_ROUTES = Object.freeze({
   routes: '/api/v2/monitor/router/ipv4',
   lldp: '/api/v2/monitor/network/lldp/neighbors',
   arp: '/api/v2/monitor/network/arp',
+  // 15.10.2 (F-D4): SSID de los AP administrados, con su VLAN y el aislamiento entre clientes. A verificar
+  // con un FortiGate real; con 404 queda «No soportada».
+  ssids: '/api/v2/cmdb/wireless-controller/vap',
 });
 
 /** Puerto HTTPS de la administración de FortiOS por omisión. */
@@ -287,6 +290,23 @@ export function fortiosArp(body) {
   return out;
 }
 
+/**
+ * `cmdb/wireless-controller/vap` (15.10.2, F-D4): los SSID de los AP administrados. `intra-vap-privacy`
+ * es el aislamiento entre clientes del mismo SSID: `enable` → true, `disable` → false; si no viene,
+ * null (no se supone). `vlanid` 0 es «sin VLAN».
+ */
+export function fortiosSsids(body) {
+  const r = results(body);
+  if (!Array.isArray(r)) return null;
+  const onOff = (v) => (v === 'enable' ? true : v === 'disable' ? false : null);
+  return r
+    .filter((v) => str(v?.name))
+    .map((v) => {
+      const vlan = int(v.vlanid);
+      return { name: str(v.name), ssid: str(v.ssid), security: str(v.security), vlan: vlan && vlan >= 1 && vlan <= 4094 ? vlan : null, clientIsolation: onOff(v['intra-vap-privacy']), broadcast: onOff(v['broadcast-ssid']) };
+    });
+}
+
 /* ---------- Plan y lectura completa ---------- */
 
 /**
@@ -338,6 +358,7 @@ export function fortiosNormalize({ responses = {}, version = null, query = {} } 
   }
   const neighbors = parse('neighbors', R.lldp, fortiosLldp);
   const arp = parse('arp', R.arp, fortiosArp);
+  const ssids = parse('ssids', R.ssids, fortiosSsids);
 
   const osVersion = status?.version ?? version;
   if (versionRange(osVersion) === 'above') notes.push({ block: 'system', reason: 'untested-version', version: osVersion });
@@ -365,13 +386,14 @@ export function fortiosNormalize({ responses = {}, version = null, query = {} } 
     vlans: null,
     zones: zones ? capped(zones, 'zones', notes) : null,
     policies: policies ? capped(policies, 'policies', notes) : null,
+    ssids: ssids ? capped(ssids, 'ssids', notes) : null,
     sources,
     notes,
   };
 }
 
 /** Bloque de la lectura que da cada ruta (15.9.3.1). */
-const FORTIOS_BLOCKS = Object.freeze({ status: 'system', interfaceConfig: 'interfaces', interfaceState: 'interfaces', zones: 'zones', policies: 'policies', routes: 'routes', lldp: 'neighbors', arp: 'arp' });
+const FORTIOS_BLOCKS = Object.freeze({ status: 'system', interfaceConfig: 'interfaces', interfaceState: 'interfaces', zones: 'zones', policies: 'policies', routes: 'routes', lldp: 'neighbors', arp: 'arp', ssids: 'ssids' });
 
 /** Parte `api` del adaptador de Fortinet (contrato, §3.1). Todas las rutas aceptan `vdom`. */
 export const fortiosApi = Object.freeze({

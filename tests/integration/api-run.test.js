@@ -28,7 +28,7 @@ const AUTH = { by: 'Responsable TI', confirmed: true, note: 'prueba' };
 const DIR = path.resolve(import.meta.dirname, '../fixtures/api/junos');
 const FILES = { software: 'software', chassis: 'chassis', interfaces: 'interfaces', lldp: 'lldp', routes: 'routes', arp: 'arp', fdb: 'fdb', vlans: 'vlans', zones: 'zones', policies: 'policies' };
 const FORTI_DIR = path.resolve(import.meta.dirname, '../fixtures/api/fortios');
-const FORTI_FILES = { status: 'status', interfaceConfig: 'interface-config', interfaceState: 'interface-state', zones: 'zones', policies: 'policies', routes: 'routes', lldp: 'lldp', arp: 'arp' };
+const FORTI_FILES = { status: 'status', interfaceConfig: 'interface-config', interfaceState: 'interface-state', zones: 'zones', policies: 'policies', routes: 'routes', lldp: 'lldp', arp: 'arp', ssids: 'ssids' };
 const fortiRoutes = () => Object.fromEntries(Object.entries(FORTIOS_ROUTES).map(([k, p]) => [p, JSON.parse(readFileSync(path.join(FORTI_DIR, `${FORTI_FILES[k]}.json`), 'utf8'))]));
 const junosRoutes = () => Object.fromEntries(Object.entries(JUNOS_ROUTES).map(([k, p]) => [p, JSON.parse(readFileSync(path.join(DIR, `${FILES[k]}.json`), 'utf8'))]));
 
@@ -257,7 +257,7 @@ test('consulta por API de un FortiGate (15.9.2): token, VDOM en cada petición, 
     const [last] = s.service.listApiRuns({ networkId: s.networkId });
     const lo = s.service.getApiRun({ runId: last.id }).observations[0];
     assert.equal(lo.data.version, '6.4.15');
-    assert.deepEqual(Object.entries(lo.data.routeStatus).filter(([p]) => p !== FORTIOS_ROUTES.status).map(([, r]) => r.status), Array(7).fill('unsupported-version'));
+    assert.deepEqual(Object.entries(lo.data.routeStatus).filter(([p]) => p !== FORTIOS_ROUTES.status).map(([, r]) => r.status), Array(8).fill('unsupported-version'));
     // La última lectura manda: el firewall queda «no soportado» en esa versión.
     const [again] = s.service.getIntel({ networkId: s.networkId }).devices;
     assert.equal(again.readings.api.version, '6.4.15');
@@ -296,6 +296,12 @@ test('Seguridad con un FortiGate de muestra (15.10.1): una política que acepta 
     assert.equal(g.severity, 'high');
     assert.match(g.description, /Invitados \(192\.168\.20\.0\/24\), no confiable/);
     assert.ok(g.evidence.some((e) => e.includes('VDOM root')));
+
+    // Aislamiento de invitados (15.10.2): la política permite acceso interno; el SSID de invitados aísla a los clientes.
+    const [gi] = s.service.getSecurity({ networkId: s.networkId }).guestIsolation.segments;
+    assert.deepEqual([gi.segment.cidr, gi.result.state, gi.layers.test.done], ['192.168.20.0/24', 'config-allows', false]);
+    assert.match(gi.layers.observed.find((x) => x.topic === 'policy-internal').text, /invitados-a-lan-permitido/);
+    assert.match(gi.layers.observed.find((x) => x.topic === 'client-isolation').text, /aislamiento entre clientes activado/);
   } finally {
     await s.srv.close();
   }

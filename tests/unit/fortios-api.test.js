@@ -21,7 +21,7 @@ import { createRegistry } from '../../src/services/intel/registry.js';
 
 const DIR = path.resolve(import.meta.dirname, '../fixtures/api/fortios');
 const sample = (name) => JSON.parse(readFileSync(path.join(DIR, `${name}.json`), 'utf8'));
-const FILES = { status: 'status', interfaceConfig: 'interface-config', interfaceState: 'interface-state', zones: 'zones', policies: 'policies', routes: 'routes', lldp: 'lldp', arp: 'arp' };
+const FILES = { status: 'status', interfaceConfig: 'interface-config', interfaceState: 'interface-state', zones: 'zones', policies: 'policies', routes: 'routes', lldp: 'lldp', arp: 'arp', ssids: 'ssids' };
 const allResponses = () => Object.fromEntries(Object.entries(FORTIOS_ROUTES).map(([k, p]) => [p, sample(FILES[k])]));
 const withVersion = (v) => ({ ...sample('status'), version: v });
 
@@ -30,7 +30,7 @@ test('el adaptador de Fortinet declara la API: solo GET, puerto 443, todas con v
   assert.equal(a, fortinet);
   assert.equal(a.api.defaultPort, 443);
   assert.equal(a.api.routes[0].path, '/api/v2/monitor/system/status');
-  assert.equal(a.api.routes.length, 8);
+  assert.equal(a.api.routes.length, 9);
   assert.ok(a.api.routes.every((r) => r.method === 'GET' && /^\/api\/v2\/(monitor|cmdb)\//.test(r.path) && r.query.length === 1 && r.query[0] === 'vdom'));
 });
 
@@ -96,7 +96,13 @@ test('lectura completa de las muestras sintéticas', () => {
   assert.deepEqual(r.neighbors, [{ protocol: 'lldp', localPortName: 'internal', remoteChassisIdSubtype: 'macAddress', remoteChassisId: '02:00:5E:00:10:00', remotePortIdSubtype: null, remotePortId: 'Gi1/0/48', remotePortDesc: 'GigabitEthernet1/0/48', remoteName: 'sw-acceso-sintetico', managementAddresses: ['192.168.10.2'] }]);
   assert.deepEqual(r.arp.map((a) => [a.ip, a.interface]), [['192.168.10.2', 'internal'], ['192.168.20.15', 'invitados'], ['192.168.0.1', 'wan1']]);
   assert.deepEqual([r.fdb, r.vlans], [null, null], 'FortiOS no da tabla de reenvío ni VLAN en estas rutas');
-  assert.equal(Object.keys(r.sources).length, 7);
+  assert.equal(Object.keys(r.sources).length, 8);
+  // SSID de los AP administrados (15.10.2, F-D4): el aislamiento entre clientes solo si la respuesta lo dice.
+  assert.deepEqual(r.ssids, [
+    { name: 'oficina-wifi', ssid: 'Oficina', security: 'wpa2-only-personal', vlan: null, clientIsolation: false, broadcast: true },
+    { name: 'invitados-wifi', ssid: 'Invitados', security: 'wpa2-only-personal', vlan: 20, clientIsolation: true, broadcast: true },
+    { name: 'laboratorio-wifi', ssid: 'Laboratorio', security: 'open', vlan: 30, clientIsolation: null, broadcast: false },
+  ]);
   const json = JSON.stringify(r);
   assert.ok(!json.includes('_muestra') && !json.includes('http_method'), 'lo crudo no pasa');
 });

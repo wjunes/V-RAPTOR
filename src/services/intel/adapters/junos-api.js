@@ -506,6 +506,8 @@ export function junosNormalize({ responses = {}, version = null } = {}) {
     vlans: vlans ? capped(vlans, 'vlans', notes) : null,
     zones: zones ? capped(zones, 'zones', notes) : null,
     policies: policies ? capped(policies, 'policies', notes) : null,
+    // Sin AP administrados en el SRX (15.10.2): los SSID no se leen.
+    ssids: null,
     sources,
     notes,
   };

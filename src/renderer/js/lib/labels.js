@@ -456,6 +456,16 @@ export const FW_UNEVALUATED = Object.freeze({
   zones: 'zonas sin segmento conocido',
 });
 
+/** Resultado del aislamiento de invitados (GUEST_RESULTS de services/topology/guest-isolation.js, F-D5). [texto, tono] */
+export const GUEST_RESULT = Object.freeze({
+  'not-isolated': ['No aislado (verificado)', 'danger'],
+  mismatch: ['La configuración y la prueba no coinciden', 'warn'],
+  'config-allows': ['La configuración permite acceso interno, sin prueba', 'danger'],
+  'config-compatible': ['Configuración compatible con aislamiento, sin prueba', 'warn'],
+  isolated: ['Aislado para lo probado (verificado)', 'ok'],
+  'no-data': ['Sin datos', 'neutral'],
+});
+
 /** Tipos de discrepancia (§8.3). */
 export const DISCREPANCY_KIND = Object.freeze({
   'neighbor-port-mismatch': 'Vecino y tabla de reenvío en puertos distintos',

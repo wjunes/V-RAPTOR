@@ -27,6 +27,7 @@ import { DISCOVERY_PORTS } from '../services/topology/classify.js';
 import { buildTopologyModel, layoutTopology, renderTopologySvg } from '../services/topology/map.js';
 import { analyzeSegmentation, containerLabel, deriveSegments, validateSegmentInput } from '../services/topology/segmentation.js';
 import { analyzeFirewalls } from '../services/intel/firewall.js';
+import { analyzeGuestIsolation } from '../services/topology/guest-isolation.js';
 import { ISOLATION_LIMITS, SECURITY_RULES, analyzeCurrentSecurity, analyzeProposalSecurity, runIsolation, summarize, validateIsolationTargets } from '../services/topology/security.js';
 import { simulateProposal } from '../services/topology/simulation.js';
 import { ANONYMOUS_NETWORK, anonymize, buildArchitecture, buildPlan, proposalTables } from '../services/topology/plan.js';
@@ -351,6 +352,8 @@ export function createTopologyService({
       interfaces: up.map((a) => a.name),
       subnets: up.flatMap((a) => a.ipv4.map((x) => `${x.address}/${x.prefixLength}`)),
       gateways: up.flatMap((a) => a.gateways?.ipv4 ?? []),
+      // Servidores DNS que usaba este equipo (15.10.2, F-D6): muestran si los invitados dependen de un DNS interno.
+      dnsServers: [...new Set(up.flatMap((a) => [...(a.dns?.ipv4 ?? []), ...(a.dns?.ipv6 ?? [])]))],
     };
   };
 
@@ -367,7 +370,19 @@ export function createTopologyService({
     const segmentation = analyzeSegmentation({ devices, runs, stored: repo.listSegments(networkId), ipMacs: repo.listIpMacs(networkId), snmp });
     // Correlación entre equipos (fase 15, 15.6.3): hallazgos de cada equipo leído, velocidades distintas y discrepancias.
     const intel = hasReadings(networkId, snmp) ? intelOf(networkId, base) : null;
-    const findings = repo.syncFindings({ networkId, scope: 'current', runId: runs[0]?.id ?? null }, analyzeCurrentSecurity({ devices, segmentation, isolationRuns, runs, snmp, wifi: wifiInput(networkId), intel, profiles: listProfiles() }));
+    const profiles = listProfiles();
+    const findings = repo.syncFindings({ networkId, scope: 'current', runId: runs[0]?.id ?? null }, analyzeCurrentSecurity({ devices, segmentation, isolationRuns, runs, snmp, wifi: wifiInput(networkId), intel, profiles }));
+    // Aislamiento de invitados con sus cuatro capas (15.10.2): firewalls leídos, SSID, propuesta aceptada y verificaciones.
+    const accepted = repo.listProposals(networkId).find((x) => x.acceptedVersion);
+    const acceptedDoc = accepted ? repo.getVersion(accepted.id, accepted.acceptedVersion)?.document : null;
+    const guestIsolation = analyzeGuestIsolation({
+      segments: segmentation.segments ?? [],
+      profiles,
+      firewalls: intel ? analyzeFirewalls(intel, { segments: segmentation.segments ?? [], profiles }) : [],
+      intelDevices: intel?.devices ?? [],
+      isolationRuns,
+      proposal: acceptedDoc ? { name: accepted.name, version: accepted.acceptedVersion, document: acceptedDoc } : null,
+    });
     const active = findings.filter((f) => f.status === 'open' || f.status === 'accepted');
     // Destinos sugeridos para la verificación: gateways, equipos críticos y de infraestructura del inventario.
     const suggestions = devices
@@ -383,6 +398,7 @@ export function createTopologyService({
       suggestions,
       rules: SECURITY_RULES,
       discrepancies: intel?.discrepancies ?? [],
+      guestIsolation,
       defaults: { ports: [22, 53, 80, 443, 445, 3389, 8080, 8443], limits: ISOLATION_LIMITS },
       limitations: [
         'Los hallazgos de la red actual se basan en lo que se ve desde este equipo: relevamientos, segmentación y verificaciones de aislamiento.',

@@ -457,6 +457,8 @@ export function toUnified(reading, { ip = null, observedAt = null, registry = nu
     routes,
     routing: routingSummary(routes, addresses),
     firewall,
+    // SSID de los AP administrados según la API (15.10.2): nombre, VLAN y aislamiento entre clientes.
+    ssids: Array.isArray(ad?.ssids) ? ad.ssids : null,
     capabilities: capabilityProfile(apiOnly ? { status: 'none' } : r, { adapter: reg.get(adapter.id), apiCredential: apiCredential instanceof Set ? apiCredential.has(adapter.id) : Boolean(apiCredential), api, apiAdapter }),
     provenance: provenance(r, adapter.id, Object.fromEntries(Object.entries(apiUse).filter(([, v]) => v))),
   };

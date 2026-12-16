@@ -1,0 +1,37 @@
+{
+  "_muestra": "Muestra sintética, no capturada de un equipo real (fase 15, bloque 15.10.2). Forma de GET /api/v2/cmdb/wireless-controller/vap según las guías de Fortinet; a verificar con un FortiGate real.",
+  "http_method": "GET",
+  "results": [
+    {
+      "name": "oficina-wifi",
+      "ssid": "Oficina",
+      "security": "wpa2-only-personal",
+      "intra-vap-privacy": "disable",
+      "vlanid": 0,
+      "broadcast-ssid": "enable"
+    },
+    {
+      "name": "invitados-wifi",
+      "ssid": "Invitados",
+      "security": "wpa2-only-personal",
+      "intra-vap-privacy": "enable",
+      "vlanid": 20,
+      "broadcast-ssid": "enable"
+    },
+    {
+      "name": "laboratorio-wifi",
+      "ssid": "Laboratorio",
+      "security": "open",
+      "vlanid": 30,
+      "broadcast-ssid": "disable"
+    }
+  ],
+  "vdom": "root",
+  "path": "wireless-controller",
+  "name": "vap",
+  "status": "success",
+  "http_status": 200,
+  "serial": "FGTSINTETICO001",
+  "version": "v7.4.3",
+  "build": 2573
+}

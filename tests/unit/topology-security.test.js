@@ -192,7 +192,7 @@ test('servicio: verificación con autorización registrada, hallazgos con estado
     exec: { hasTool: () => true, run: async () => ({}) },
     jobs: new JobManager({ maxConcurrent: 1 }),
     repo,
-    networkInfo: { getSnapshot: async () => ({ adapters: [{ name: 'Wi-Fi', status: 'up', ipv4: [{ address: '192.168.50.20', prefixLength: 24 }], gateways: { ipv4: ['192.168.50.1'] } }] }) },
+    networkInfo: { getSnapshot: async () => ({ adapters: [{ name: 'Wi-Fi', status: 'up', ipv4: [{ address: '192.168.50.20', prefixLength: 24 }], gateways: { ipv4: ['192.168.50.1'] }, dns: { ipv4: ['192.168.0.53'], ipv6: [] } }] }) },
     broadcast: (ch, e) => events.push(e),
     tcpProbe: async ({ host, port }) => ({ outcome: host === '192.168.0.20' && port === 445 ? 'connected' : 'timeout', timeMs: 1 }),
     testOverrides: { isolationLimits: { spacingMs: 0 } },
@@ -224,6 +224,9 @@ test('servicio: verificación con autorización registrada, hallazgos con estado
   assert.equal(breach.certainty, 'confirmed');
   assert.equal(breach.status, 'open');
   assert.equal(sec.isolationRuns[0].origin.subnets[0], '192.168.50.20/24');
+  // 15.10.2 (F-D6): el DNS que usaba este equipo queda en el origen de la verificación.
+  assert.deepEqual(sec.isolationRuns[0].origin.dnsServers, ['192.168.0.53']);
+  assert.deepEqual(sec.guestIsolation.segments, [], 'sin segmentos con uso no confiable no hay análisis de invitados');
   assert.throws(() => svc.setFindingStatus({ findingId: breach.id, status: 'false-positive', note: null }), /falso positivo/);
   svc.setFindingStatus({ findingId: breach.id, status: 'accepted', note: 'Se corrige en la próxima ventana de cambios.' });
   sec = svc.getSecurity({ networkId: net.id });

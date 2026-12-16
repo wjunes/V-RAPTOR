@@ -169,7 +169,7 @@ Lo que no se ve: lo que el equipo no publica en las tablas estándar (por ejempl
 
 #### API de los equipos
 
-Panel debajo de SNMP, para leer firewalls y routers **Juniper** (Junos) y **Fortinet** (FortiOS) por su API REST, **solo con consultas de lectura** (GET): identificación, interfaces con su **zona**, vecinos LLDP, rutas, ARP, **zonas y políticas** de firewall y, en Junos, la tabla de reenvío. No cambia ninguna configuración. **Use la API solo en equipos que tiene autorización para consultar.** **Estos adaptadores se probaron solo con datos de muestra, todavía no con un equipo real.**
+Panel debajo de SNMP, para leer firewalls y routers **Juniper** (Junos) y **Fortinet** (FortiOS) por su API REST, **solo con consultas de lectura** (GET): identificación, interfaces con su **zona**, vecinos LLDP, rutas, ARP, **zonas y políticas** de firewall, en Junos la tabla de reenvío y, en FortiOS (desde 1.7.0), los **SSID** de los AP administrados con su aislamiento entre clientes. No cambia ninguna configuración. **Use la API solo en equipos que tiene autorización para consultar.** **Estos adaptadores se probaron solo con datos de muestra, todavía no con un equipo real.**
 
 1. **Credenciales de API de esta red:** con **Nueva credencial de API** elija el equipo y la autenticación: un **token** (FortiOS) o **usuario y contraseña** (Junos). Use en el equipo un usuario o un perfil de API **de solo lectura**, limitado a la dirección de su equipo (ver la guía de abajo). El secreto se guarda **cifrado** con el almacén seguro del sistema, como el de SNMP, y la pantalla no lo vuelve a mostrar. El puerto es opcional: si queda vacío, 3443 en Junos y 443 en FortiOS. En un FortiGate con varios dominios virtuales, indique el **VDOM** (vacío: `root`).
 2. **Certificado del equipo:** escriba la IP (solo direcciones privadas) y el puerto, y pulse **Leer huella**. V-RAPTOR solo hace el saludo TLS: no envía ninguna consulta ni credencial. Muestra la **huella SHA-256**, el sujeto, el emisor (y si es autofirmado) y las fechas de validez.
@@ -263,7 +263,14 @@ Analiza cómo está dividida la red hoy. **Una subred no es necesariamente una V
   5. Resultado por puerto: *Abierto* (el destino es alcanzable: el aislamiento no funciona), *Cerrado (respondió)* (respondió el destino o un firewall que rechaza), *Sin respuesta* (bloqueado, o el destino estaba apagado).
   6. Para confirmar un bloqueo, repita la verificación desde un segmento interno: si desde ahí los destinos responden, el bloqueo de la primera queda **confirmado**.
 
-  En el gateway del propio segmento, DNS y ping son normales y no se cuentan. Las verificaciones quedan guardadas con la subred desde la que se hicieron.
+  En el gateway del propio segmento, DNS y ping son normales y no se cuentan. Las verificaciones quedan guardadas con la subred desde la que se hicieron y, desde 1.7.0, con los servidores DNS que usaba este equipo.
+- **Aislamiento de invitados** (desde 1.7.0): por cada segmento con un uso no confiable (Invitados u otro perfil propio no confiable, indicado en Segmentación), un resultado y **cuatro capas** separadas, en **Las cuatro capas**:
+  - **Configuración observada:** la VLAN del segmento, las zonas de los firewalls leídos por API que le corresponden, las políticas desde esas zonas (las que aceptan hacia segmentos internos, críticos o de gestión, las que lo deniegan y las demás), DNS y DHCP, y el **aislamiento entre clientes** de los SSID asociados (solo lo informa la API de FortiOS con AP administrados).
+  - **Configuración inferida:** por ejemplo, qué equipo leído tiene interfaces en la subred de invitados y en una interna (enruta entre ellas), o que no se conoce ninguno.
+  - **Política recomendada:** las reglas de la propuesta aceptada para ese segmento o, si no hay, el perfil del segmento.
+  - **Prueba activa:** la última verificación de aislamiento hecha desde esa subred con confianza «no confiable», con los destinos alcanzados y el DNS que usaba el equipo (si es interno, se avisa como dependencia). **Ir a la verificación de aislamiento** lleva al formulario.
+
+  Resultados: *No aislado (verificado)*, *Aislado para lo probado (verificado)*, *La configuración permite acceso interno, sin prueba*, *Configuración compatible con aislamiento, sin prueba*, *La configuración y la prueba no coinciden* o *Sin datos*. **Sin una verificación hecha desde el segmento, nunca dice «aislado»:** tener VLAN o zonas distintas no lo prueba.
 
 ### Planificador
 

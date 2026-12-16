@@ -34,7 +34,7 @@ Las APIs de los fabricantes (Juniper y Fortinet) llegan en 1.7.0:
 | Fabricante | API | Equipos reales probados | Probado con | Estado |
 | --- | --- | --- | --- | --- |
 | Juniper (Junos) | REST de Junos, 10 RPC de consulta por GET (desde 15.9.1, sin publicar) | Ninguno | Muestras sintéticas de las respuestas JSON, armadas con las etiquetas documentadas, servidas por el servidor HTTPS local de prueba | **Sin probar con equipo real** |
-| Fortinet (FortiOS) | REST de FortiOS, 8 rutas por GET con `vdom`, versiones 7.0 a 7.6 (desde 15.9.2, sin publicar) | Ninguno | Muestras sintéticas de las respuestas JSON, armadas con la forma de las guías de Fortinet y de bibliotecas de terceros, servidas por el servidor HTTPS local de prueba | **Sin probar con equipo real** |
+| Fortinet (FortiOS) | REST de FortiOS, 9 rutas por GET con `vdom` (la de los SSID de los AP administrados desde 15.10.2), versiones 7.0 a 7.6 (desde 15.9.2, sin publicar) | Ninguno | Muestras sintéticas de las respuestas JSON, armadas con la forma de las guías de Fortinet y de bibliotecas de terceros, servidas por el servidor HTTPS local de prueba | **Sin probar con equipo real** |
 
 **Riesgos conocidos de la API de Junos sin equipo real:**
 

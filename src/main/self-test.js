@@ -34,7 +34,7 @@ export async function createSelfTestTargets() {
   // empaqueta.
   const { startHttpsServer, fixtureFingerprint, TOKEN } = await import('../../tests/helpers/https-server.js');
   const { FORTIOS_ROUTES } = await import('../services/intel/adapters/fortios-api.js');
-  const FORTI_FILES = { status: 'status', interfaceConfig: 'interface-config', interfaceState: 'interface-state', zones: 'zones', policies: 'policies', routes: 'routes', lldp: 'lldp', arp: 'arp' };
+  const FORTI_FILES = { status: 'status', interfaceConfig: 'interface-config', interfaceState: 'interface-state', zones: 'zones', policies: 'policies', routes: 'routes', lldp: 'lldp', arp: 'arp', ssids: 'ssids' };
   const fortiRoutes = Object.fromEntries(Object.entries(FORTIOS_ROUTES).map(([k, p]) => [p, JSON.parse(readFileSync(fileURLToPath(new URL(`../../tests/fixtures/api/fortios/${FORTI_FILES[k]}.json`, import.meta.url)), 'utf8'))]));
   // 15.10.1: una política más, también sintética, que acepta de invitados a la LAN sin registrar.
   const policies = fortiRoutes[FORTIOS_ROUTES.policies];
@@ -490,6 +490,8 @@ async function rendererProbe(args = {}) {
   // Seguridad: hallazgos, verificación de aislamiento contra 127.0.0.1 (ping y un puerto cerrado), estado de un hallazgo.
   main.querySelector('#topo-tab-seguridad')?.click();
   r.topoSecReady = await waitFor(() => (main.querySelector('#topo-sec-summary') && !main.querySelector('#topo-panel-seguridad').hidden ? true : null), 5000);
+  // 15.10.2: la sección de aislamiento de invitados (todavía sin segmentos con uso no confiable).
+  r.guestSection = await waitFor(() => (main.querySelector('#topo-sec-guest-empty, #topo-sec-guest-list') ? { empty: Boolean(main.querySelector('#topo-sec-guest-empty')), title: main.querySelector('#topo-sec-guest-title')?.textContent ?? null } : null), 5000);
   main.querySelector('#topo-iso-origin').value = 'Prueba local';
   main.querySelector('#topo-iso-trust').value = 'untrusted';
   main.querySelector('#topo-iso-targets').value = '127.0.0.1 9 # bucle local';
@@ -727,6 +729,11 @@ async function rendererProbe(args = {}) {
     const sec = await window.vraptor.topo.getSecurity({ networkId: topoNetId });
     r.fwFindings = (sec.data?.findings ?? []).filter((x) => x.rule.startsWith('fw-')).map((x) => [x.rule, x.certainty, x.fingerprint]);
     r.fwRuleNames = ['fw-guest-to-internal', 'fw-any-any', 'fw-no-log'].every((k) => typeof sec.data?.rules?.[k] === 'string');
+    // 15.10.2: el segmento de invitados con sus cuatro capas. La verificación de aislamiento de arriba se
+    // hizo desde la subred real de este equipo: si fuera 192.168.20.0/24, el resultado sería «no aislado».
+    const gi = sec.data?.guestIsolation?.segments?.find((x) => x.segment.cidr === '192.168.20.0/24');
+    r.guestIso = gi ? { state: gi.result.state, testDone: gi.layers.test.done, policy: gi.layers.observed.find((x) => x.topic === 'policy-internal')?.text ?? null, ssid: gi.layers.observed.find((x) => x.topic === 'client-isolation')?.text ?? null, layers: Object.keys(gi.layers) } : null;
+    r.isoDns = sec.data?.isolationRuns?.[0]?.origin?.dnsServers;
   }
 
   r.globalAlertHidden = document.getElementById('global-alert').hidden;
@@ -826,7 +833,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
       const reqs = probeArgs.api.requests();
       const run = r.apiRunData?.data?.run;
       check('API (15.9.3.2): rechaza la consulta sin autorización y a una dirección pública, sin enviar nada', r.apiNoAuth?.ok === false && r.apiNoAuth.error?.code === 'E_INVALID_ARG' && r.apiPublicRun?.ok === false && r.apiPublicRun.error?.code === 'E_INVALID_ARG', { noAuth: r.apiNoAuth, publicRun: r.apiPublicRun });
-      check('API (15.9.3.2): consulta desde el panel al servidor local: solo GET, las 8 rutas de FortiOS con ?vdom=root, autorización registrada', r.apiTarget?.pinned === 'true' && /Completa/.test(r.apiRun?.summary ?? '') && /Autoverificación \(API\)/.test(r.apiRun.summary) && r.apiRun.adapter === 'fortinet' && r.apiRun.routes.length === 8 && r.apiRun.routes.every((x) => x === 'ok') && reqs.length === 8 && reqs.every((x) => x.method === 'GET' && x.query === '?vdom=root' && x.authorization) && JSON.stringify(reqs.map((x) => x.path)) === JSON.stringify(probeArgs.api.routes) && run?.kind === 'api' && run.authorizedBy === 'Autoverificación (API)', { target: r.apiTarget, run: r.apiRun, requests: reqs.map((x) => `${x.method} ${x.path}${x.query}`) });
+      check('API (15.9.3.2): consulta desde el panel al servidor local: solo GET, las 9 rutas de FortiOS con ?vdom=root, autorización registrada', r.apiTarget?.pinned === 'true' && /Completa/.test(r.apiRun?.summary ?? '') && /Autoverificación \(API\)/.test(r.apiRun.summary) && r.apiRun.adapter === 'fortinet' && r.apiRun.routes.length === 9 && r.apiRun.routes.every((x) => x === 'ok') && reqs.length === 9 && reqs.every((x) => x.method === 'GET' && x.query === '?vdom=root' && x.authorization) && JSON.stringify(reqs.map((x) => x.path)) === JSON.stringify(probeArgs.api.routes) && run?.kind === 'api' && run.authorizedBy === 'Autoverificación (API)', { target: r.apiTarget, run: r.apiRun, requests: reqs.map((x) => `${x.method} ${x.path}${x.query}`) });
       check('API (15.9.3.2): lo guardado y la pantalla no tienen el token', r.apiRunLeak === false, r.apiRunLeak);
       check(
         'Firewall (15.10.1): zonas y políticas en su orden en lo leído del equipo, con su evaluación',
@@ -841,6 +848,16 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
         'Firewall (15.10.1): con los segmentos y su uso, la política que acepta de invitados a la LAN es un hallazgo en Seguridad',
         r.fwRuleNames === true && JSON.stringify(r.fwFindings) === JSON.stringify([['fw-guest-to-internal', 'confirmed', 'fw-guest-to-internal:127.0.0.1:id:99'], ['fw-no-log', 'confirmed', 'fw-no-log:127.0.0.1:id:99']]),
         { findings: r.fwFindings, rules: r.fwRuleNames },
+      );
+      check(
+        'Invitados (15.10.2): cuatro capas, la política que acepta hacia la oficina, el SSID que aísla a los clientes y el DNS en la verificación',
+        Boolean(r.guestIso) &&
+          (r.guestIso.testDone ? r.guestIso.state === 'not-isolated' : r.guestIso.state === 'config-allows') &&
+          /invitados-a-lan-permitido/.test(r.guestIso.policy ?? '') &&
+          /aislamiento entre clientes activado/.test(r.guestIso.ssid ?? '') &&
+          JSON.stringify(r.guestIso.layers) === JSON.stringify(['observed', 'inferred', 'recommended', 'test']) &&
+          Array.isArray(r.isoDns),
+        { guest: r.guestIso, dns: r.isoDns },
       );
       check('API (15.9.3.1): el equipo leído por SNMP y por API, con zona y firewall en el modelo unificado', r.apiIntel?.snmp === true && r.apiIntel.api === '7.4.3' && r.apiIntel.policies === 6 && r.apiIntel.zone === 'zona-invitados' && r.apiIntel.firewallCap === 'verified', r.apiIntel);
       if (apiCredentials) {
@@ -910,6 +927,7 @@ export async function runSelfTest(win, outPath, { consoleErrors = [], exportDir 
     check('Planificador: rechaza un punto de partida desconocido y un documento con campos de más', r.topoPlanBadStart?.error?.code === 'E_INVALID_ARG' && r.topoPlanBadDoc?.error?.code === 'E_INVALID_ARG', { start: r.topoPlanBadStart, doc: r.topoPlanBadDoc });
     check('Planificador: una regla sin justificación es un error de validación', r.topoPlanNoJust?.data?.ok === false && r.topoPlanNoJust.data.errors.some((e) => e.code === 'rule-justification'), { errors: r.topoPlanNoJust?.data?.errors, error: r.topoPlanNoJust?.error });
     check('Seguridad: pestaña con el resumen de hallazgos', r.topoSecReady === true, r.topoSecReady);
+    check('Seguridad (15.10.2): sección de aislamiento de invitados, que pide indicar el segmento de invitados', r.guestSection?.empty === true && r.guestSection.title === 'Aislamiento de invitados', r.guestSection);
     check('Seguridad: verificación de aislamiento desde la interfaz (127.0.0.1)', /127\.0\.0\.1/.test(r.topoIsoRun ?? '') && /9: /.test(r.topoIsoRun), r.topoIsoRun);
     check('Seguridad: el ping respondido es un hallazgo confirmado de aislamiento no efectivo', /^isolation-breach:untrusted:prueba local:127\.0\.0\.1$/.test(r.topoIsoBreach ?? '') && r.topoSecApi?.data?.findings.find((f) => f.fingerprint === r.topoIsoBreach)?.certainty === 'confirmed', r.topoIsoBreach);
     check('Seguridad: el estado asignado se conserva al repetir el análisis', r.topoIsoAccepted === true && r.topoSecApi?.data?.findings.find((f) => f.fingerprint === r.topoIsoBreach)?.status === 'accepted', r.topoIsoAccepted);

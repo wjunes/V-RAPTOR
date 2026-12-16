@@ -47,7 +47,7 @@ const LIMIT_FIELDS = new Set(['pauseMs', 'maxRepetitions', 'maxValues']);
 const HTTP_METHODS = new Set(['GET']);
 const ROUTE_FIELDS = new Set(['method', 'path', 'query', 'blocks']);
 /** Bloques de la lectura de API que una ruta puede dar (`blocks`, desde 15.9.3.1): para el perfil de capacidades. */
-export const API_BLOCKS = Object.freeze(['system', 'interfaces', 'neighbors', 'routes', 'arp', 'fdb', 'vlans', 'zones', 'policies']);
+export const API_BLOCKS = Object.freeze(['system', 'interfaces', 'neighbors', 'routes', 'arp', 'fdb', 'vlans', 'zones', 'policies', 'ssids']);
 const API_FIELDS = new Set(['routes', 'defaultPort', 'plan', 'normalize']);
 const QUERY_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,31}$/;
 
