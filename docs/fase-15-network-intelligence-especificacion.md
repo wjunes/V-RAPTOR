@@ -519,7 +519,7 @@ No se avanza sin validar el anterior. La tabla muestra a qué bloques del pedido
 | 15.8 | Cliente HTTPS de solo lectura, credenciales de API, huellas TLS, servidor de prueba | 4, 5 (API) | 1.7.0 |
 | 15.9 | En tres sub-bloques (ver §17): 15.9.1 ✔ (consulta por API y adaptador de Junos), 15.9.2 ✔ (adaptador de FortiOS), 15.9.3 en dos sub-bloques: 15.9.3.1 ✔ (lo leído por API en el modelo unificado) y 15.9.3.2 ✔ (pantalla). API REST de Junos (SRX) y de FortiOS: inventario, interfaces, LLDP, rutas, zonas y políticas | 4, 5 (API) | 1.7.0 |
 | 15.10 | En tres sub-bloques (ver §17): 15.10.1 ✔ (análisis de las políticas), 15.10.2 ✔ (aislamiento de invitados), 15.10.3 ✔ (planificador, comparación, informe y exportaciones). Análisis de firewall, aislamiento de invitados con sus cuatro capas, integración con el planificador y el informe | 12, §16 | 1.7.0 |
-| 15.11 | Validación final; versión 1.7.0 | 13, 14 | 1.7.0 |
+| 15.11 ✔ | **Hecho** (2026-12-16), ver §17. Validación final; versión 1.7.0 | 13, 14 | 1.7.0 |
 
 Las APIs de los demás fabricantes (bloque 6 del pedido original) se especifican aparte cuando haya un equipo real de cada uno.
 
@@ -1303,3 +1303,12 @@ El bloque toca el motor y casi todas las pantallas de Topología. Se divide en c
   - unitarias: `compare-api.test.js` (7: agregadas, quitadas y cambiadas por id y por nombre, la acción del equipo, sin cambios, la comparación con una consulta por API en cada momento sin avisos, la misma consulta y sin consultas), `plan-firewall.test.js` (4: sin firewall el plan no cambia, zonas por segmento propuesto, las tres verificaciones previas y el informe del plan con su anonimización) y `firewall-report.test.js` (6: etiquetas, filas de zonas y políticas, tabla del aislamiento, tipos exportables y esquema IPC, anonimización y el informe para el cliente);
   - autoverificación de Electron: al final, con los segmentos de oficina e invitados, la exportación de las políticas anonimizada (las 6 políticas del FortiGate de muestra con «[política N]» y «[zona N]», sin los nombres) y la del aislamiento de invitados.
 - **Resultado:** `npm test` completo: 719 pruebas de unitarias e integración (714 pasan, 0 fallan, 5 se omiten, las mismas que antes) y las 2 de Electron, con la autoverificación (171 verificaciones). **Pendiente:** la revisión visual del plan, del informe y de las exportaciones con zonas, políticas y aislamiento de invitados.
+
+### 15.11 (2026-12-16)
+
+- **Documentación:** CHANGELOG (1.7.0), README, manual, limitaciones (lo que leen las APIs, objetos sin leer, zona → segmento, aislamiento solo con prueba, F-D3 pendiente), privacidad (lo guardado de las consultas por API, el DNS de la verificación de aislamiento, la anonimización de zonas y políticas, y lo que sale del equipo en una lectura SNMP y en una consulta por API), matriz de compatibilidad, base de datos y auditoría de seguridad.
+- **Versión 1.7.0** en `package.json`.
+- **Resultado:** ver [validacion.md §11](validacion.md#11-network-intelligence-multi-vendor-fase-15). Las pruebas unitarias, de integración, de Electron (con la autoverificación), de empaquetado y del instalador pasan. **Pendientes:**
+  - la revisión visual de las pantallas de 15.8 a 15.10;
+  - la aceptación con un SRX345 y un FortiGate reales (N-D8), con la detección de una credencial con permiso de escritura (F-D3);
+  - la API en Linux.

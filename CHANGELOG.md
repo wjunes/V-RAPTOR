@@ -4,6 +4,23 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+## [1.7.0] - 2026-12-16
+
+Para Windows. **Ningún equipo real se probó todavía** (N-D8): las APIs de Junos y FortiOS se validaron solo con muestras sintéticas de sus respuestas, servidas por un servidor HTTPS local de prueba. Lo probado está en la [matriz de compatibilidad](docs/compatibilidad.md). La aceptación con un Juniper SRX345 y un FortiGate reales, la revisión visual de las pantallas nuevas y Linux están pendientes (ver [validacion.md §11](docs/validacion.md#11-network-intelligence-multi-vendor-fase-15)).
+
+### Agregado
+
+- **APIs de los fabricantes, solo lectura** (fase 15, bloques 15.8 a 15.10; ver [la especificación](docs/fase-15-network-intelligence-especificacion.md)):
+  - 15.8: **cliente HTTPS de solo lectura** (solo GET a rutas fijas del adaptador, a una IP privada, sin dependencias nuevas). La validación del certificado es su **huella SHA-256 fijada**: el usuario la compara con la del equipo y la acepta; sin huella aceptada no se envía nada. **Credenciales de API** cifradas con el almacén seguro del sistema, como las de SNMP, y panel «API de los equipos» en Relevamiento.
+  - 15.9: **consulta por API** con autorización y registro, y adaptadores de la **API REST de Junos** (10 RPC) y de **FortiOS** (9 rutas, plan por versión de 7.0 a 7.6, VDOM en la credencial). Migraciones v9 y v10 de la base. Lo leído por API se suma al modelo unificado: identificación confirmada, zona de cada interfaz, vecinos LLDP en el mapa, firewall, y equipos leídos solo por API en el inventario.
+  - 15.10: **análisis de firewall:** cada zona se relaciona con los segmentos por las direcciones de sus interfaces, no por su nombre; «cualquiera» es solo el valor literal y los demás objetos quedan para revisar a mano; políticas sin efecto; reglas de Seguridad `fw-guest-to-internal`, `fw-any-any` y `fw-no-log`; tablas de zonas y políticas en el inventario.
+  - 15.10: **aislamiento de invitados** con cuatro capas (configuración observada, inferida, política recomendada y prueba activa) y seis resultados; «aislado» solo con una verificación hecha desde el segmento. SSID de los AP administrados por FortiOS con su aislamiento entre clientes, y servidores DNS del origen en la verificación de aislamiento.
+  - 15.10: en el **plan**, la zona que sirve hoy cada segmento propuesto y las políticas que contradicen la matriz, para revisar antes de aplicar; en la **comparación** entre relevamientos, las políticas agregadas, quitadas y cambiadas (informativo); en el **informe para el cliente** y las **exportaciones**, zonas, políticas y aislamiento de invitados. La anonimización cambia los nombres de zonas y políticas por «[zona N]» y «[política N]».
+
+### Pendiente
+
+- Detectar una credencial de API con permiso de escritura (F-D3): queda para cuando haya un equipo real, porque las rutas para leerlo no se pudieron verificar. La guía del manual pide un usuario o token de solo lectura.
+
 ## [1.6.0] - 2026-12-15
 
 Para Windows. **Ningún equipo real se probó todavía** (N-D8): los adaptadores de Juniper, Fortinet, Cisco y MikroTik se validaron solo con muestras sintéticas armadas desde la documentación de sus MIB, y lo estándar con el agente SNMP de prueba local. Lo que se probó, por fabricante, está en la [matriz de compatibilidad](docs/compatibilidad.md). La aceptación con equipos reales (SRX345, FortiGate, TP-Link) y SNMP en Linux están pendientes (ver [validacion.md §11](docs/validacion.md#11-network-intelligence-multi-vendor-fase-15)).

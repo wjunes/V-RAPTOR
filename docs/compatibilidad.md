@@ -1,6 +1,6 @@
 # Matriz de compatibilidad con equipos de red
 
-> Versión 1.6.0 (2026-12-15). Fase 15, bloque 15.7. Especificación: [fase-15-network-intelligence-especificacion.md](fase-15-network-intelligence-especificacion.md) §11 y N-D8. Adaptadores: [adaptadores.md](adaptadores.md).
+> Versión 1.7.0 (2026-12-16). Fase 15, bloques 15.7 (1.6.0) y 15.11 (1.7.0). Especificación: [fase-15-network-intelligence-especificacion.md](fase-15-network-intelligence-especificacion.md) §11 y N-D8. Adaptadores: [adaptadores.md](adaptadores.md).
 
 Esta matriz dice, por fabricante, modelo y firmware, **qué se probó de verdad** y qué solo con muestras.
 
@@ -29,12 +29,12 @@ Solo Windows 11 (equipo de desarrollo). SNMP en Linux no se validó todavía.
 | Ubiquiti | Sin adaptador (genérico) | Ninguno | Igual que TP-Link | **Sin probar con equipo real** |
 | Otros | Genérico | Ninguno | Agente de prueba local | **Sin probar con equipo real** |
 
-Las APIs de los fabricantes (Juniper y Fortinet) llegan en 1.7.0:
+APIs de los fabricantes (Juniper y Fortinet), desde 1.7.0:
 
 | Fabricante | API | Equipos reales probados | Probado con | Estado |
 | --- | --- | --- | --- | --- |
-| Juniper (Junos) | REST de Junos, 10 RPC de consulta por GET (desde 15.9.1, sin publicar) | Ninguno | Muestras sintéticas de las respuestas JSON, armadas con las etiquetas documentadas, servidas por el servidor HTTPS local de prueba | **Sin probar con equipo real** |
-| Fortinet (FortiOS) | REST de FortiOS, 9 rutas por GET con `vdom` (la de los SSID de los AP administrados desde 15.10.2), versiones 7.0 a 7.6 (desde 15.9.2, sin publicar) | Ninguno | Muestras sintéticas de las respuestas JSON, armadas con la forma de las guías de Fortinet y de bibliotecas de terceros, servidas por el servidor HTTPS local de prueba | **Sin probar con equipo real** |
+| Juniper (Junos) | REST de Junos, 10 RPC de consulta por GET (desde 1.7.0) | Ninguno | Muestras sintéticas de las respuestas JSON, armadas con las etiquetas documentadas, servidas por el servidor HTTPS local de prueba | **Sin probar con equipo real** |
+| Fortinet (FortiOS) | REST de FortiOS, 9 rutas por GET con `vdom` (la de los SSID de los AP administrados desde 15.10.2), versiones 7.0 a 7.6 (desde 1.7.0) | Ninguno | Muestras sintéticas de las respuestas JSON, armadas con la forma de las guías de Fortinet y de bibliotecas de terceros, servidas por el servidor HTTPS local de prueba | **Sin probar con equipo real** |
 
 **Riesgos conocidos de la API de Junos sin equipo real:**
 

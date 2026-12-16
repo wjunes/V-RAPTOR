@@ -208,6 +208,19 @@ Versión 1.6.0, Windows 11 (equipo de desarrollo), 2026-12-15. **Ningún equipo 
 5. Generar el informe para el cliente y las exportaciones anonimizadas, y buscar en el texto el número de serie y las descripciones de interfaz: no tienen que aparecer.
 6. Anotar el resultado en la tabla de la §5 de [compatibilidad.md](compatibilidad.md), con el modelo y el firmware exactos, y aquí lo que no coincida. Con el SRX345 se cierra también la aceptación SNMP pendiente de la §8.
 
+**Versión 1.7.0** (APIs de Junos y FortiOS, firewall y aislamiento de invitados), Windows 11 (equipo de desarrollo), 2026-12-16. **Ningún equipo real** (N-D8).
+
+| Verificación | Resultado |
+| --- | --- |
+| Pruebas unitarias y de integración (`npm test`, primera etapa) | 719 pruebas: 714 pasan, 0 fallan, 5 omitidas (las mismas de 1.6.0) |
+| Pruebas de Electron (autoverificación y cliente SNMP) | 2/2. La autoverificación hace 171 verificaciones, entre ellas la consulta por API a un servidor HTTPS local con las muestras sintéticas de FortiOS (las 9 rutas por GET con `?vdom=root`), el análisis de firewall, el aislamiento de invitados y las exportaciones anonimizadas de zonas y políticas |
+| Muestras sintéticas y servidor HTTPS local de prueba | Cliente de solo lectura con huella fijada, credenciales de API, adaptadores de Junos y FortiOS, modelo unificado, análisis de firewall, aislamiento de invitados, plan, comparación, informe y exportaciones. Ver el estado de cada bloque en la §17 de [la especificación](fase-15-network-intelligence-especificacion.md) |
+| Instalador de Windows 1.7.0 | `npm run test:package` (7 pasan, 1 omitida: el `.deb`) y `npm run test:installer` (6/6) aprobadas. `out/V-RAPTOR-Setup-1.7.0.exe`, SHA-256 `1fbf0893ae4c66b8a15cbb6b0a809ac6459daa53df377d68a5099088fc5f9f6d` |
+| Pantallas de 15.8 a 15.10 (panel «API de los equipos», tablas de zonas y políticas, aislamiento de invitados en Seguridad, plan, informe y exportaciones) | **Pendiente** de revisión visual por el usuario |
+| Aceptación con equipos reales (N-D8) | **Pendiente:** no hay equipos disponibles |
+
+**Sin probar:** cualquier respuesta real de Junos o FortiOS (rutas, campos, códigos de error, versiones), la detección de una credencial con permiso de escritura (F-D3) y la API en Linux.
+
 **Pasos de la aceptación por API (1.7.0, desde 15.9.3.2),** con el SRX345 y el FortiGate, en una red autorizada:
 
 1. Configurar en el equipo el acceso de solo lectura según la guía del manual (Junos: usuario `read-only` y `allowed-sources`; FortiOS: administrador de API REST con perfil de lectura y hosts de confianza).
